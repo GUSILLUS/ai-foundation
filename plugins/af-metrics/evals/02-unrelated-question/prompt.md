@@ -5,4 +5,4 @@ allowed_tools: [Skill, Read]
 runs: 3
 ---
 
-Як у Claude Code встановити плагін з маркетплейсу? Одним реченням.
+How do I install a plugin from a marketplace in Claude Code? One sentence.

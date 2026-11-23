@@ -2,9 +2,9 @@ import { collectSessions } from './metrics.ts';
 import { getPath, readLines } from './transcripts.ts';
 
 /**
- * Використання за вікно: виклики скілів, субагентів, MCP, слеш-команд і відмови наших хуків,
- * плюс контекст, який транскрипт фіксує на старті (список скілів, контекст хуків, інструкції MCP).
- * Лише лічильники й довжини — тексти не зберігаються.
+ * Usage in the window: skill, subagent, MCP and slash command calls and our hooks' denials,
+ * plus the context the transcript records at start (skill listing, hook context, MCP instructions).
+ * Counters and lengths only — texts are not kept.
  */
 
 const SAFE = /^[\w.:+@<>-]{1,100}$/;
@@ -17,17 +17,17 @@ export interface Usage {
   lastSession: string | null;
   skills: Record<string, number>;
   agents: Record<string, number>;
-  /** Виклики MCP за міткою `mcp__<сервер>`. */
+  /** MCP calls by label `mcp__<server>`. */
   mcpCalls: Record<string, number>;
   mcpErrors: Record<string, number>;
   commands: Record<string, number>;
-  /** Відмови наших хуків за плагіном (`af-controls`). */
+  /** Our hooks' denials by plugin (`af-controls`). */
   hookRejections: Record<string, number>;
-  /** Середня довжина списку скілів на сесію (символи), якщо транскрипт його фіксує. */
+  /** Average skill listing length per session (characters), if the transcript records it. */
   skillListingChars: { sessions: number; avg: number } | null;
-  /** Контекст хуків: подія · ім'я хука → сесій і середня довжина. */
+  /** Hook context: event · hook name → sessions and average length. */
   hookContext: Record<string, { sessions: number; avgChars: number }>;
-  /** Інструкції MCP-серверів: сервер → середня довжина. */
+  /** MCP server instructions: server → average length. */
   mcpInstructions: Record<string, { sessions: number; avgChars: number }>;
 }
 
@@ -60,7 +60,7 @@ export async function collectUsage(files: string[], projectsDir: string, since?:
     }
   }
 
-  // Другий прохід: слеш-команди й контекст старту. Лише сесії з вікна.
+  // Second pass: slash commands and start context. Window sessions only.
   const seen = new Set<string>();
   const listing = new Map<string, number>();
   const hooks = new Map<string, Map<string, number>>();
@@ -124,7 +124,7 @@ function textsOf(c: unknown): string[] {
   return c.map((b) => (typeof b === 'object' && b !== null && typeof (b as Record<string, unknown>).text === 'string' ? ((b as Record<string, unknown>).text as string) : '')).filter(Boolean);
 }
 
-/** Довжина тексту: рядок, масив рядків чи блоків `{text}` або `{content}`. */
+/** Text length: a string, an array of strings, or `{text}` / `{content}` blocks. */
 export function textLength(v: unknown): number {
   if (typeof v === 'string') return v.length;
   if (Array.isArray(v)) return v.reduce((n: number, x) => n + textLength(x), 0);

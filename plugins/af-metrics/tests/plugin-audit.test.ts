@@ -10,8 +10,8 @@ import { collectUsage, textLength } from '../lib/audit-usage.ts';
 import { findTranscriptFiles } from '../lib/transcripts.ts';
 
 /**
- * Усе синтетичне й генерується в тимчасовій теці: installPath у installed_plugins.json
- * мусить бути абсолютним, а реальних шляхів у фікстурах git ми не тримаємо.
+ * Everything is synthetic and generated in a temp folder: installPath in installed_plugins.json
+ * must be absolute, and we keep no real paths in git fixtures.
  */
 
 const CLI = path.join(import.meta.dirname, '..', 'scripts', 'plugin-audit.ts');
@@ -32,12 +32,12 @@ function skillMd(name: string, description: string, extra = '', body = 'Body.'):
   return `---\nname: ${name}\ndescription: ${description}\n${extra}---\n\n${body}\n`;
 }
 
-/** Повний синтетичний ~/.claude: плагіни, особисті скіли, MCP, транскрипти. */
+/** A full synthetic ~/.claude: plugins, personal skills, MCP, transcripts. */
 function makeConfig(dir: string): { config: string; claudeJson: string } {
   const config = path.join(dir, '.claude');
   const plugins = path.join(dir, 'installed');
 
-  // alpha: два скіли (один використовується), агент, MCP-сервер, хуки SessionStart і PreToolUse, згадка субагентів.
+  // alpha: two skills (one used), an agent, an MCP server, SessionStart and PreToolUse hooks, a subagent mention.
   const alpha = path.join(plugins, 'alpha');
   write(path.join(alpha, '.claude-plugin', 'plugin.json'), { name: 'alpha', version: '1.2.0' });
   write(path.join(alpha, 'skills', 'used-skill', 'SKILL.md'), skillMd('used-skill', 'Does a thing.'));
@@ -46,13 +46,13 @@ function makeConfig(dir: string): { config: string; claudeJson: string } {
   write(path.join(alpha, '.mcp.json'), { mcpServers: { tracker: { command: 'node', env: { TOKEN: SENTINEL } } } });
   write(path.join(alpha, 'hooks', 'hooks.json'), { hooks: { SessionStart: [{ hooks: [{ type: 'command', command: 'node' }] }], PreToolUse: [{ matcher: 'Read|Grep', hooks: [] }] } });
 
-  // beta: лише команда, використана слешем; хуки на Stop — з шляху в маніфесті.
+  // beta: only a command, used via slash; Stop hooks — from a path in the manifest.
   const beta = path.join(plugins, 'beta');
   write(path.join(beta, '.claude-plugin', 'plugin.json'), { name: 'beta', version: '0.1.0', hooks: './extra-hooks.json' });
   write(path.join(beta, 'commands', 'cmd.md'), '---\ndescription: A command.\n---\n');
   write(path.join(beta, 'extra-hooks.json'), { hooks: { Stop: [{ hooks: [] }] } });
 
-  // gamma: вимкнений. hooksonly: лише хук. ghost: тека не існує. af-controls: наш, лише хук.
+  // gamma: disabled. hooksonly: a hook only. ghost: the folder does not exist. af-controls: ours, a hook only.
   const gamma = path.join(plugins, 'gamma');
   write(path.join(gamma, 'skills', 'used-skill', 'SKILL.md'), skillMd('used-skill', 'Same short name as alpha.'));
   const hooksonly = path.join(plugins, 'hooksonly');
@@ -74,7 +74,7 @@ function makeConfig(dir: string): { config: string; claudeJson: string } {
   });
   write(path.join(config, 'settings.json'), { enabledPlugins: { 'alpha@mkt': true, 'beta@mkt': true, 'gamma@mkt': false, 'hooksonly@mkt': true, 'af-controls@ai-foundation': true } });
 
-  // Особисті: скіл з disable-model-invocation (не в списку) і скіл без використань у вікні.
+  // Personal: a skill with disable-model-invocation (not in the listing) and a skill unused in the window.
   write(path.join(config, 'skills', 'mine', 'SKILL.md'), skillMd('mine', 'Personal.', 'disable-model-invocation: true\n'));
   write(path.join(config, 'skills', 'unused-mine', 'SKILL.md'), skillMd('unused-mine', 'Personal unused.'));
 
@@ -84,7 +84,7 @@ function makeConfig(dir: string): { config: string; claudeJson: string } {
     projects: { [CLIENT_PATH]: { mcpServers: { docs: { command: 'x' }, localdb: { command: 'y', env: { PASS: SENTINEL } } } } },
   });
 
-  // Транскрипти: стара сесія (поза вікном 30 днів) і нова.
+  // Transcripts: an old session (outside the 30-day window) and a new one.
   const s1 = '00000000-0000-4000-8000-00000000a001';
   const s2 = '00000000-0000-4000-8000-00000000a002';
   let n = 0;
@@ -129,11 +129,11 @@ const full = makeConfig(path.join(root, 'full'));
 const files = findTranscriptFiles(full.config);
 const projects = path.join(full.config, 'projects');
 
-describe('інвентар', () => {
+describe('inventory', () => {
   const inst = collectInstalled({ configDir: full.config, claudeJson: full.claudeJson });
   const byId = (id: string) => inst.sources.find((s) => s.id === id);
 
-  test('плагіни: компоненти, хуки, MCP і версії', () => {
+  test('plugins: components, hooks, MCP and versions', () => {
     const alpha = byId('alpha@mkt');
     assert.ok(alpha);
     assert.deepEqual(alpha.skills.map((s) => s.name).sort(), ['idle-skill', 'used-skill']);
@@ -146,16 +146,16 @@ describe('інвентар', () => {
     assert.deepEqual(byId('beta@mkt')?.hooks.map((h) => h.event), ['Stop']);
     assert.deepEqual(byId('beta@mkt')?.commands.map((c) => c.name), ['cmd']);
     assert.equal(byId('gamma@mkt')?.enabled, false);
-    assert.deepEqual(byId('ghost@mkt')?.problems, ['тека встановлення не знайдена']);
+    assert.deepEqual(byId('ghost@mkt')?.problems, ['install folder not found']);
   });
 
-  test('особисті скіли: disable-model-invocation не додає символів у список', () => {
+  test('personal skills: disable-model-invocation adds no characters to the listing', () => {
     const personal = byId('personal');
     assert.equal(personal?.skills.find((s) => s.name === 'mine')?.listingChars, 0);
     assert.ok((personal?.skills.find((s) => s.name === 'unused-mine')?.listingChars ?? 0) > 0);
   });
 
-  test('MCP із ~/.claude.json: лише імена й рівні, без env, заголовків і шляхів проєктів', () => {
+  test('MCP from ~/.claude.json: names and scopes only, no env, headers or project paths', () => {
     assert.equal(byId('docs')?.scope, 'user,local');
     assert.equal(byId('localdb')?.scope, 'local');
     const dump = JSON.stringify(inst);
@@ -165,8 +165,8 @@ describe('інвентар', () => {
   });
 });
 
-describe('використання', () => {
-  test('вікно відсікає старі сесії', async () => {
+describe('usage', () => {
+  test('the window drops old sessions', async () => {
     const u = await collectUsage(files, projects, SINCE);
     assert.equal(u.sessions, 1);
     assert.equal(u.skills['unused-mine'], undefined);
@@ -175,7 +175,7 @@ describe('використання', () => {
     assert.equal(all.skills['unused-mine'], 1);
   });
 
-  test('скіли, агенти, MCP з помилками, слеш-команди, відмови наших хуків', async () => {
+  test('skills, agents, MCP with errors, slash commands, our hook denials', async () => {
     const u = await collectUsage(files, projects, SINCE);
     assert.equal(u.skills['alpha:used-skill'], 1);
     assert.equal(u.agents['alpha:helper'], 1);
@@ -186,81 +186,81 @@ describe('використання', () => {
     assert.equal(u.hookRejections['af-controls'], 1);
   });
 
-  test('контекст старту з транскрипту — лише довжини', async () => {
+  test('start context from the transcript — lengths only', async () => {
     const u = await collectUsage(files, projects, SINCE);
     assert.deepEqual(u.skillListingChars, { sessions: 1, avg: 300 });
     assert.deepEqual(u.hookContext['SessionStart:startup'], { sessions: 1, avgChars: 120 });
     assert.deepEqual(u.mcpInstructions['plugin:alpha:tracker'], { sessions: 1, avgChars: 2500 });
   });
 
-  test('textLength: рядки, масиви, блоки', () => {
+  test('textLength: strings, arrays, blocks', () => {
     assert.equal(textLength('abc'), 3);
     assert.equal(textLength(['ab', { text: 'cde' }, { content: [{ text: 'f' }] }]), 6);
     assert.equal(textLength(42), 0);
   });
 });
 
-describe('вердикти', async () => {
+describe('verdicts', async () => {
   const inst = collectInstalled({ configDir: full.config, claudeJson: full.claudeJson });
   const usage = await collectUsage(files, projects, SINCE);
   const report = buildAudit(inst, usage, { since: SINCE, now: NOW, analyzer: 'test' });
   const unit = (id: string) => report.units.find((u) => u.id === id) as Unit;
 
-  test('вікно в днях від since', () => {
+  test('window in days from since', () => {
     assert.equal(report.window.days, 30);
   });
 
-  test('використаний плагін з конфліктами — переглянути, з переліком причин', () => {
+  test('a used plugin with conflicts — review, with the reasons listed', () => {
     const a = unit('alpha@mkt');
-    assert.equal(a.uses, 4); // скіл, агент, 2 виклики MCP
+    assert.equal(a.uses, 4); // skill, agent, 2 MCP calls
     assert.deepEqual(a.usedParts, { 'skill:used-skill': 1, 'agent:helper': 1, 'mcp:tracker': 2 });
     assert.deepEqual(a.unusedParts, ['skill:idle-skill']);
-    assert.ok(a.startupChars >= 2500, 'інструкції MCP враховано');
-    assert.equal(a.verdict, 'переглянути');
-    assert.ok(a.conflicts.some((c) => c.startsWith('хук SessionStart')));
-    assert.ok(a.conflicts.some((c) => c.includes('env-guard')), 'PreToolUse на Read перетинається з env-guard');
-    assert.ok(a.conflicts.some((c) => c.includes('субагентів')));
-    assert.ok(a.conflicts.some((c) => c.includes('скіл «used-skill» є також у: gamma')));
+    assert.ok(a.startupChars >= 2500, 'MCP instructions counted');
+    assert.equal(a.verdict, 'review');
+    assert.ok(a.conflicts.some((c) => c.startsWith('SessionStart hook')));
+    assert.ok(a.conflicts.some((c) => c.includes('env-guard')), 'PreToolUse on Read overlaps with env-guard');
+    assert.ok(a.conflicts.some((c) => c.includes('subagents')));
+    assert.ok(a.conflicts.some((c) => c.includes('skill "used-skill" also exists in: gamma')));
   });
 
-  test('beta: команда використана, Stop не конфліктує — лишити', () => {
+  test('beta: command used, Stop does not conflict — keep', () => {
     assert.equal(unit('beta@mkt').uses, 1);
-    assert.equal(unit('beta@mkt').verdict, 'лишити');
+    assert.equal(unit('beta@mkt').verdict, 'keep');
   });
 
-  test('вимкнений і порожній — переглянути', () => {
-    assert.equal(unit('gamma@mkt').verdict, 'переглянути');
-    assert.equal(unit('gamma@mkt').reason, 'вимкнено, але встановлено');
-    assert.equal(unit('ghost@mkt').verdict, 'переглянути');
-    assert.match(unit('ghost@mkt').reason, /компонентів не знайдено; не прочитано: тека встановлення не знайдена/);
+  test('disabled and empty — review', () => {
+    assert.equal(unit('gamma@mkt').verdict, 'review');
+    assert.equal(unit('gamma@mkt').reason, 'disabled but installed');
+    assert.equal(unit('ghost@mkt').verdict, 'review');
+    assert.match(unit('ghost@mkt').reason, /no components found; not read: install folder not found/);
   });
 
-  test('сторонній плагін лише з хуками без конфліктів — лишити', () => {
-    assert.equal(unit('hooksonly@mkt').verdict, 'лишити');
-    assert.match(unit('hooksonly@mkt').reason, /лише хуки/);
+  test('a third-party hooks-only plugin without conflicts — keep', () => {
+    assert.equal(unit('hooksonly@mkt').verdict, 'keep');
+    assert.match(unit('hooksonly@mkt').reason, /hooks only/);
   });
 
-  test('особистий скіл без використань за 30 днів — прибрати, з шляхом для перенесення', () => {
+  test('a personal skill unused for 30 days — remove, with a path to move', () => {
     const u = unit('personal:skill:unused-mine');
-    assert.equal(u.verdict, 'прибрати');
+    assert.equal(u.verdict, 'remove');
     assert.match(u.removeCommand ?? '', /~\/\.claude\/skills\/unused-mine\//);
   });
 
-  test('наш плагін лише з хуками — лишити, з відмовами', () => {
+  test('our hooks-only plugin — keep, with denials', () => {
     const u = unit('af-controls@ai-foundation');
     assert.equal(u.own, true);
-    assert.equal(u.verdict, 'лишити');
-    assert.match(u.reason, /відмов хуків: 1/);
+    assert.equal(u.verdict, 'keep');
+    assert.match(u.reason, /hook denials: 1/);
   });
 
-  test('окремий MCP: виклики рахуються, команда видалення за рівнями', () => {
+  test('standalone MCP: calls are counted, removal command per scope', () => {
     assert.equal(unit('docs').uses, 1);
-    assert.equal(unit('docs').verdict, 'лишити');
-    assert.equal(unit('localdb').verdict, 'прибрати');
-    assert.equal(unit('localdb').removeCommand, 'claude mcp remove localdb -s local (у теці проєкту)');
+    assert.equal(unit('docs').verdict, 'keep');
+    assert.equal(unit('localdb').verdict, 'remove');
+    assert.equal(unit('localdb').removeCommand, 'claude mcp remove localdb -s local (in the project folder)');
   });
 
-  test('звіт без секретів і шляхів клієнта; команди видалення лише для «прибрати»', () => {
+  test('report without secrets or client paths; removal commands only for "remove"', () => {
     const md = formatAudit(report);
     const json = JSON.stringify(report);
     for (const s of [md, json]) {
@@ -268,13 +268,13 @@ describe('вердикти', async () => {
       assert.ok(!s.includes(CLIENT_PATH));
       assert.ok(!s.includes(root));
     }
-    assert.match(md, /## Команди для видалення/);
+    assert.match(md, /## Removal commands/);
     assert.match(md, /claude mcp remove localdb -s local/);
     assert.ok(!md.includes('claude plugin uninstall beta@mkt'));
   });
 });
 
-describe('правила decide', () => {
+describe('decide rules', () => {
   const base = (over: Partial<Unit> = {}): Unit => ({
     kind: 'plugin',
     id: 'p@m',
@@ -292,67 +292,67 @@ describe('правила decide', () => {
     startupChars: 100,
     hookEvents: [],
     conflicts: [],
-    verdict: 'лишити',
+    verdict: 'keep',
     reason: '',
     removeCommand: null,
     ...over,
   });
 
-  test('коротке вікно не радить «прибрати»', () => {
+  test('a short window does not advise "remove"', () => {
     const u = base();
     decide(u, THRESHOLDS.minWindowDays - 1);
-    assert.equal(u.verdict, 'переглянути');
+    assert.equal(u.verdict, 'review');
     decide(u, THRESHOLDS.minWindowDays);
-    assert.equal(u.verdict, 'прибрати');
+    assert.equal(u.verdict, 'remove');
   });
 
-  test('наш невикористаний плагін — переглянути, не прибрати', () => {
+  test('our unused plugin — review, not remove', () => {
     const u = base({ own: true });
     decide(u, 60);
-    assert.equal(u.verdict, 'переглянути');
+    assert.equal(u.verdict, 'review');
   });
 
-  test('помилки MCP від порогу', () => {
+  test('MCP errors from the threshold', () => {
     const mcp = { skills: 0, agents: 0, commands: 0, mcpServers: 1, hooks: 0 };
     const u = base({ uses: 10, mcpCalls: 10, mcpErrors: 5, parts: mcp });
     decide(u, 30);
-    assert.equal(u.verdict, 'переглянути');
-    assert.match(u.reason, /помилки MCP: 5 з 10/);
+    assert.equal(u.verdict, 'review');
+    assert.match(u.reason, /MCP errors: 5 of 10/);
     const ok = base({ uses: 10, mcpCalls: 10, mcpErrors: 4, parts: mcp });
     decide(ok, 30);
-    assert.equal(ok.verdict, 'лишити');
+    assert.equal(ok.verdict, 'keep');
   });
 
-  test('рідко й дорого — переглянути', () => {
+  test('rare and expensive — review', () => {
     const u = base({ uses: THRESHOLDS.rareUses, startupChars: THRESHOLDS.expensiveChars });
     decide(u, 30);
-    assert.equal(u.verdict, 'переглянути');
-    assert.match(u.reason, /^рідко/);
+    assert.equal(u.verdict, 'review');
+    assert.match(u.reason, /^rare/);
   });
 });
 
 describe('frontmatter', () => {
-  test('блокові скаляри й лапки', () => {
+  test('block scalars and quotes', () => {
     const fm = parseYamlFrontmatter('---\nname: "x"\ndescription: |\n  line one\n  line two\nwhen_to_use: >-\n  folded\n  text\nother: plain\n---\nbody');
     assert.deepEqual(fm, { name: 'x', description: 'line one\nline two', when_to_use: 'folded text', other: 'plain' });
   });
 
-  test('без frontmatter — порожньо', () => {
+  test('no frontmatter — empty', () => {
     assert.deepEqual(parseYamlFrontmatter('# title'), {});
   });
 });
 
-describe('CLI і деградація', () => {
+describe('CLI and degradation', () => {
   const run = (args: string[]) => spawnSync(process.execPath, [CLI, ...args], { encoding: 'utf8' });
 
-  test('--print з --all: звіт без запису файлів', () => {
+  test('--print with --all: report without writing files', () => {
     const r = run(['--all', '--print', '--config-dir', full.config, '--claude-json', full.claudeJson]);
     assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stdout, /# Аудит плагінів/);
-    assert.match(r.stdout, /усі наявні транскрипти/);
+    assert.match(r.stdout, /# Plugin, skill and MCP audit/);
+    assert.match(r.stdout, /all available transcripts/);
   });
 
-  test('запис звіту в --out', () => {
+  test('writing the report to --out', () => {
     const out = path.join(root, 'out');
     const r = run(['--days', '30', '--out', out, '--config-dir', full.config, '--claude-json', full.claudeJson]);
     assert.equal(r.status, 0, r.stderr);
@@ -361,26 +361,26 @@ describe('CLI і деградація', () => {
     assert.ok(JSON.parse(readFileSync(path.join(out, `${name}.json`), 'utf8')).units.length > 0);
   });
 
-  test('неправильні прапорці — код 2', () => {
+  test('invalid flags — exit 2', () => {
     assert.equal(run(['--all', '--days', '5']).status, 2);
     assert.equal(run(['--since', '2026-13-45']).status, 2);
     assert.equal(run(['--days', '0']).status, 2);
   });
 
-  test('порожня тека Claude Code — звіт без падіння, діагностика', () => {
+  test('empty Claude Code folder — a report without crashing, diagnostics', () => {
     const empty = path.join(root, 'empty');
     mkdirSync(empty, { recursive: true });
     const r = run(['--print', '--config-dir', empty, '--claude-json', path.join(empty, 'none.json')]);
     assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stdout, /Не знайдено: .*installed_plugins\.json/);
+    assert.match(r.stdout, /Not found: .*installed_plugins\.json/);
   });
 
-  test('зламаний JSON — діагностика, не падіння', () => {
+  test('broken JSON — diagnostics, no crash', () => {
     const broken = path.join(root, 'broken');
     write(path.join(broken, 'plugins', 'installed_plugins.json'), '{not json');
     write(path.join(broken, 'settings.json'), '[]');
     const r = run(['--print', '--config-dir', broken, '--claude-json', path.join(broken, 'none.json')]);
     assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stdout, /installed_plugins\.json: не розбирається як JSON/);
+    assert.match(r.stdout, /installed_plugins\.json: does not parse as JSON/);
   });
 });

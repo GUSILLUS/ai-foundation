@@ -1,7 +1,7 @@
 {
   "name": "af-core",
-  "version": "0.4.1",
-  "description": "Контекст проєкту, init, шаблони й робочий ланцюг для AI Foundation",
+  "version": "0.5.0",
+  "description": "Project context, init, templates and the workflow chain for AI Foundation",
   "author": {
     "name": "Ivan Ivakhnenko",
     "url": "https://github.com/GUSILLUS"

@@ -1,16 +1,16 @@
 #!/usr/bin/env node
 /**
- * Аудит встановлених плагінів, особистих скілів і MCP-серверів (af-metrics, скіл plugin-audit).
- * Лише читає; нічого не видаляє. Звіт — агрегати й назви, без вмісту транскриптів і конфігів.
+ * Audit of installed plugins, personal skills and MCP servers (af-metrics, plugin-audit skill).
+ * Read-only; removes nothing. The report — aggregates and names, no transcript or config contents.
  *
- *   (без прапорців)       вікно — останні 30 днів
- *   --days <n>            вікно — останні n днів
- *   --since <YYYY-MM-DD>  вікно — з дати
- *   --all                 усі наявні транскрипти
- *   --config-dir <dir>    тека Claude Code (за замовчуванням CLAUDE_CONFIG_DIR або ~/.claude)
- *   --claude-json <file>  ~/.claude.json з MCP-серверами (за замовчуванням поруч з домашньою текою)
- *   --out <dir>           куди писати звіт (за замовчуванням ~/ai-foundation-data/metrics)
- *   --print               лише вивести markdown, без запису файлів
+ *   (no flags)            window — the last 30 days
+ *   --days <n>            window — the last n days
+ *   --since <YYYY-MM-DD>  window — since a date
+ *   --all                 all available transcripts
+ *   --config-dir <dir>    Claude Code folder (default CLAUDE_CONFIG_DIR or ~/.claude)
+ *   --claude-json <file>  ~/.claude.json with MCP servers (default — in the home folder)
+ *   --out <dir>           where to write the report (default ~/ai-foundation-data/metrics)
+ *   --print               only print markdown, write no files
  */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
@@ -38,15 +38,15 @@ const { values } = parseArgs({
 const now = new Date();
 let since: string | null;
 if ([values.all, values.since !== undefined, values.days !== undefined].filter(Boolean).length > 1) {
-  fail('--all, --since і --days — взаємовиключні');
+  fail('--all, --since and --days are mutually exclusive');
 }
 if (values.all) since = null;
 else if (values.since !== undefined) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(values.since) || Number.isNaN(Date.parse(values.since))) fail('--since очікує дату у форматі YYYY-MM-DD');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(values.since) || Number.isNaN(Date.parse(values.since))) fail('--since expects a date in YYYY-MM-DD format');
   since = new Date(values.since).toISOString();
 } else {
   const days = values.days === undefined ? DEFAULT_DAYS : Number(values.days);
-  if (!Number.isInteger(days) || days <= 0) fail('--days очікує ціле число більше 0');
+  if (!Number.isInteger(days) || days <= 0) fail('--days expects an integer greater than 0');
   since = new Date(now.getTime() - days * 86_400_000).toISOString();
 }
 
@@ -68,8 +68,8 @@ if (values.print) {
   writeFileSync(`${base}.json`, JSON.stringify(report, null, 2) + '\n');
   writeFileSync(`${base}.md`, md);
   const s = report.summary;
-  console.log(`Вікно: ${report.window.days} дн., сесій: ${report.window.sessions}. Елементів: ${report.units.length} — прибрати ${s['прибрати']}, переглянути ${s['переглянути']}, лишити ${s['лишити']}.`);
-  console.log(`Звіт: ${base}.md і .json`);
+  console.log(`Window: ${report.window.days} days, sessions: ${report.window.sessions}. Items: ${report.units.length} — remove ${s.remove}, review ${s.review}, keep ${s.keep}.`);
+  console.log(`Report: ${base}.md and .json`);
 }
 
 function fail(msg: string): never {

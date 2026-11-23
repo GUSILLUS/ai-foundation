@@ -5,4 +5,4 @@ allowed_tools: [Skill, Read]
 runs: 3
 ---
 
-Поясни різницю між git merge і git rebase у двох реченнях.
+Explain the difference between git merge and git rebase in two sentences.

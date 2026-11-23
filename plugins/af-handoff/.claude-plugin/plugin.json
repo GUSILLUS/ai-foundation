@@ -1,7 +1,7 @@
 {
   "name": "af-handoff",
-  "version": "0.2.0",
-  "description": "Передача контексту між сесіями для AI Foundation",
+  "version": "0.3.0",
+  "description": "Context handoff between sessions for AI Foundation",
   "author": {
     "name": "Ivan Ivakhnenko",
     "url": "https://github.com/GUSILLUS"

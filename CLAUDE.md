@@ -1,64 +1,65 @@
 # CLAUDE.md — AI Foundation
 
-## Проєкт
+## Project
 
-AI Foundation — набір плагінів Claude Code для моєї комерційної розробки й самонавчання. Інструмент особистий, але професійного рівня: його збої коштують часу й грошей на реальних проєктах.
+AI Foundation is a set of Claude Code plugins for my commercial development and self-learning. The tool is personal but production-grade: its failures cost time and money on real projects.
 
-## Принципи
+## Principles
 
-1. Контекст один раз: агент знає проєкт з першого повідомлення.
-2. Нічого зайвого в клієнтських репозиторіях; клієнтські дані — поза цим репо.
-3. Якість продакшн-рівня: тести, версіонування, CI.
-4. Спершу виміряй, потім покращуй.
-5. Самопокращення — лише через пропозиції, які я затверджую.
-6. Безпечна деградація: збій хука пропускає перевірку й не блокує роботу.
-7. Нове — лише з реальної потреби; невикористане видаляється.
-8. Ізоляція клієнтів: дані й облікові дані одного клієнта не потрапляють у сесію іншого.
-9. Спершу вбудовані можливості Claude Code; власне — лише там, де їх бракує.
+1. Context once: the agent knows the project from the first message.
+2. Nothing extra in client repositories; client data lives outside this repo.
+3. Production-grade quality: tests, versioning, CI.
+4. Measure first, then improve.
+5. Self-improvement only through proposals I approve.
+6. Safe degradation: a failing hook skips its check and does not block work.
+7. New things only from real need; unused things are removed.
+8. Client isolation: one client's data and credentials never reach another client's session.
+9. Claude Code built-ins first; our own only where they fall short.
 
-## Архітектурні правила
+## Architecture rules
 
-- Плагіни поділені за можливостями: `af-core`, `af-controls`, `af-handoff`, `af-metrics`. Новий плагін — лише коли можливість справді окрема.
-- Ядро й controls ні від кого не залежать. Залежності — `dependencies` за іменем із semver-діапазоном, ніколи за шляхом.
-- Компоненти плагіна — в його корені, не в `.claude-plugin/`. Плагін не постачає `CLAUDE.md` і правила; папку `bin/` не використовуємо; стан не зберігаємо в `${CLAUDE_PLUGIN_ROOT}`.
-- Спільний код: канонічне джерело в `shared/`, копії в плагінах, `sync-shared --check` має проходити. Файли поза папкою плагіна не потрапляють у кеш; симлінків не використовуємо.
-- Хуки й скрипти — TypeScript на Node 22.18+ (CI: 22 і 24) без кроку збірки, лише «стираний» синтаксис, розширення `.ts` в імпортах, `import type` для типів.
-- Хуки реєструються в exec-формі (`node` + шлях у `args`) з явним коротким `timeout`. Exit 2 — лише свідоме блокування; внутрішня помилка → exit 0 і повідомлення про деградацію. Шлях проєкту — з `cwd`, не з `${CLAUDE_PROJECT_DIR}`.
-- Windows і Linux: лише прямі слеші в маніфестах і `hooks.json`; у коді — `node:path` і `os.homedir()`; імена файлів у нижньому регістрі; кінці рядків LF.
-- Ніколи не читати й не виводити секрети: файли з токенами, `.env`, змінні середовища. Транскрипти й клієнтські дані — лише агрегатами, ніколи вміст.
-- Фікстури тестів — лише синтетичні або очищені. Сторонні скіли й плагіни не встановлювати без сканування SkillSpector у статичному режимі.
-- Постійний контекст — бюджет: умовні інструкції — скіли з `paths`, обов’язкові правила — хуки. Контекст від хука на старті сесії — до 10 000 символів на хук; наш бюджет: `af-core` до ~8 000 (правила ≤ 2 000 + картка ≤ 6 000), `af-handoff` до ~4 100 (знімок після стиснення), разом до ~12 000.
-- `SKILL.md` до 500 рядків, найважливіше на початку; `description` + `when_to_use` до 1 536 символів; шаблони — в `assets/`, деталі — в `references/`.
-- Спершу вбудоване: `claude plugin validate`, `plugin tag`, `plugin eval`, worktrees, `/init`, OTel. Власне — лише там, де їх бракує.
-- Кожна зміна поведінки плагіна — з тестом і записом у `CHANGELOG.md`.
+- Plugins are split by capability: `af-core`, `af-controls`, `af-handoff`, `af-metrics`. A new plugin only when a capability is truly separate.
+- Core and controls depend on nothing. Dependencies — `dependencies` by name with a semver range, never by path.
+- Plugin components live at the plugin root, not in `.claude-plugin/`. A plugin ships no `CLAUDE.md` and no rules; no `bin/` folder; no state in `${CLAUDE_PLUGIN_ROOT}`.
+- Shared code: canonical source in `shared/`, copies in plugins, `sync-shared --check` must pass. Files outside the plugin folder do not reach the cache; no symlinks.
+- Hooks and scripts — TypeScript on Node 22.18+ (CI: 22 and 24) without a build step, erasable syntax only, `.ts` extensions in imports, `import type` for types.
+- Hooks are registered in exec form (`node` + path in `args`) with an explicit short `timeout`. Exit 2 only for deliberate blocking; an internal error → exit 0 and a degradation message. Project path from `cwd`, not `${CLAUDE_PROJECT_DIR}`.
+- Windows and Linux: forward slashes only in manifests and `hooks.json`; `node:path` and `os.homedir()` in code; lower-case file names; LF line endings.
+- Never read or print secrets: token files, `.env`, environment variables. Transcripts and client data — aggregates only, never content.
+- Test fixtures — synthetic or scrubbed only. Third-party skills and plugins are not installed without a SkillSpector static scan.
+- Persistent context is a budget: conditional instructions — skills with `paths`, mandatory rules — hooks. Hook context at session start — up to 10,000 characters per hook; our budget: `af-core` up to ~8,000 (rules ≤ 2,000 + card ≤ 6,000), `af-handoff` up to ~4,100 (snapshot after compaction), ~12,000 in total.
+- `SKILL.md` up to 500 lines, the most important first; `description` + `when_to_use` up to 1,536 characters; templates in `assets/`, details in `references/`.
+- Built-ins first: `claude plugin validate`, `plugin tag`, `plugin eval`, worktrees, `/init`, OTel. Our own only where they fall short.
+- Every plugin behavior change comes with a test and a `CHANGELOG.md` entry.
+- Language: everything in the repository is English — code, comments, docs, messages, commits. The agent replies in the user's language.
 
-## Структура
+## Structure
 
-- `plugins/` — плагіни; `shared/` — спільний код; `scripts/` — перевірка й синхронізація
-- `docs/` — бачення, технічний старт, рішення (`docs/decisions/`)
-- Клієнтські дані — у `~/ai-foundation-data/` (реєстр `projects.json`, `projects/<клієнт>/<проєкт>/`), не тут
+- `plugins/` — plugins; `shared/` — shared code; `scripts/` — checks and sync
+- `docs/` — vision, tech start, decisions (`docs/decisions/`)
+- Client data — in `~/ai-foundation-data/` (registry `projects.json`, `projects/<client>/<project>/`), not here
 
-## Команди
+## Commands
 
-- `npm run validate` — уся перевірка: `claude plugin validate --strict` для маркетплейсу й кожного плагіна, наші перевірки, `tsc --noEmit`, sync `--check`, тести, фікстури, секрети. Запускати перед кожним комітом.
-- `npm test` — усі тести (хуки й скрипти) без решти перевірок. `npm run validate -- --only <id>` / `--skip <id>` — вибіркові перевірки.
-- `npm run sync` — оновити копії спільного коду з `shared/`.
-- `npm run names:update` — оновити `.private-names.json` після зміни списку назв `~/ai-foundation-data/private-names.txt`; `npm run hooks:install` — підключити хук `pre-push` (раз на машину).
-- `npm run metrics:baseline` / `npm run metrics:inventory` — базова лінія метрик / опис транскриптів; `npm run metrics:audit` — аудит плагінів, скілів і MCP (`--all` для всіх транскриптів); звіти в `~/ai-foundation-data/metrics/`.
-- `claude --plugin-dir ./plugins` — сесія з локальними плагінами; після змін хуків чи агентів — `/reload-plugins`.
-- Реліз: підняти `version` лише в `plugin.json`, запис у `CHANGELOG.md`, `claude plugin tag plugins/<плагін>`.
+- `npm run validate` — all checks: `claude plugin validate --strict` for the marketplace and every plugin, our checks, `tsc --noEmit`, sync `--check`, tests, fixtures, secrets. Run before every commit.
+- `npm test` — all tests (hooks and scripts) without the other checks. `npm run validate -- --only <id>` / `--skip <id>` — selected checks.
+- `npm run sync` — update shared code copies from `shared/`.
+- Client and project names are checked against the local list `~/ai-foundation-data/private-names.txt` (one name per line); nothing about it is in the repo. `npm run hooks:install` — enable the `pre-push` hook (once per machine). CI has no list and skips the check.
+- `npm run metrics:baseline` / `npm run metrics:inventory` — metrics baseline / transcript description; `npm run metrics:audit` — plugin, skill and MCP audit (`--all` for all transcripts); reports in `~/ai-foundation-data/metrics/`.
+- `claude --plugin-dir ./plugins` — a session with local plugins; after hook or agent changes — `/reload-plugins`.
+- Release: bump `version` only in `plugin.json`, a `CHANGELOG.md` entry, `claude plugin tag plugins/<plugin>`.
 
-## Поточний етап
+## Current stage
 
-Етап 1 — каркас — завершено 2026-11-20 (реліз 0.1.0). Базова лінія метрик — `docs/decisions/0002-metrics-baseline.md`.
+Stage 1 — scaffold — completed 2026-11-20 (release 0.1.0). Metrics baseline — `docs/decisions/0002-metrics-baseline.md`.
 
-Етап 2 — контекст один раз, потім handoff; чекліст — `docs/tech-start.md`, рішення — ADR 0004 (прийнято). Код етапу готовий (`af-core` 0.4.1, `af-handoff` 0.2.0, `af-metrics` 0.3.0 з аудитом плагінів, `af-controls` 0.1.3); лишились експеримент із графом коду, перевірка на реальних проєктах і реліз. Назви клієнтів і їхніх проєктів у репо не пишемо — лише в `~/ai-foundation-data/`. Робочий ланцюг, рев'ю коду, worktree, ролі, self-learning і нові метрики — **не** на цьому етапі: зупинитися й спитати.
+Stage 2 — context once, then handoff; checklist — `docs/tech-start.md`, decisions — ADR 0004 (accepted). Stage code is ready (`af-core` 0.5.0, `af-handoff` 0.3.0, `af-metrics` 0.4.0 with the plugin audit, `af-controls` 0.2.0); remaining: the code graph experiment, the check on real projects, the English translation of docs, and the release. Client and project names are never written in the repo — only in `~/ai-foundation-data/`. The workflow chain, code review, worktrees, roles, self-learning and new metrics are **not** in this stage: stop and ask.
 
-## Де деталі
+## Where the details are
 
-Читати лише тоді, коли задача цього потребує:
+Read only when the task needs it:
 
-- `docs/vision.md` — що і навіщо: напрями, цілі, скоуп, звірка з матеріалами друга
-- `docs/tech-start.md` — рішення до першого рядка коду, середовище, перевірки, критерії готовності етапів, звірка з документацією
-- `docs/decisions/` — окремі рішення з поясненням «чому»; нове рішення — новий файл (0001 — факти Claude Code, 0002 — базова лінія метрик, 0003 — рев'ю коду, 0004 — контекст проєкту і база знань)
-- `docs/install-check.md` — перевірка встановлення з маркетплейсу
+- `docs/vision.md` — what and why: directions, goals, scope, comparison with a friend's materials
+- `docs/tech-start.md` — decisions before the first line of code, environment, checks, stage readiness criteria, comparison with the docs
+- `docs/decisions/` — individual decisions with the "why"; a new decision — a new file (0001 — Claude Code facts, 0002 — metrics baseline, 0003 — code review, 0004 — project context and knowledge base)
+- `docs/install-check.md` — checking installation from the marketplace

@@ -2,31 +2,31 @@ import path from 'node:path';
 import { getPath, readLines } from './transcripts.ts';
 
 /**
- * Базова лінія метрик з транскриптів (ADR 0002, п. 3–5).
+ * Metrics baseline from transcripts (ADR 0002, items 3–5).
  *
- * Читаємо лише записи assistant, user, system і cost-state і лише поля з визначень ADR.
- * З вхідних даних інструментів — назву скіла, тип субагента й шлях змінюваного файлу;
- * шлях живе тільки в пам’яті як ключ для «повторно змінених файлів» і ніколи не виводиться.
+ * Only assistant, user, system and cost-state records are read, and only the fields from the ADR definitions.
+ * From tool inputs — the skill name, subagent type and the path of the changed file;
+ * the path lives only in memory as a key for "re-edited files" and is never printed.
  */
 
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
-/** Пошук і читання — те, що картка й база знань мають скоротити (ADR 0004, п. 9). */
+/** Search and reading — what the card and knowledge base should reduce (ADR 0004, item 9). */
 const EXPLORE_TOOLS = new Set(['Read', 'Grep', 'Glob']);
-/** Запис бази знань: `…/ai-foundation-data/projects/<клієнт>/<проєкт|_shared>/knowledge/<шлях>.md`. */
+/** Knowledge record: `…/ai-foundation-data/projects/<client>/<project|_shared>/knowledge/<path>.md`. */
 const KNOWLEDGE_PATH = /ai-foundation-data[\\/]projects[\\/][^\\/]+[\\/]([^\\/]+)[\\/]knowledge[\\/](.+)\.md$/;
 const AGENT_TOOLS = new Set(['Agent', 'Task']);
 const SAFE = /^[\w.:+@<>-]{1,80}$/;
-/** Ім'я нашого хука в причині відмови: `[af-плагін/хук]`. */
+/** Our hook's name in a denial reason: `[af-plugin/hook]`. */
 const HOOK_MARKER = /\[(af-[a-z0-9-]{1,40}\/[a-z0-9-]{1,40})\]/;
 
-/** Текст результату інструмента: рядок або масив блоків `{type: 'text', text}`. */
+/** Tool result text: a string or an array of `{type: 'text', text}` blocks. */
 function resultText(block: Record<string, unknown>): string {
   const c = block.content;
   if (typeof c === 'string') return c;
   if (Array.isArray(c)) return c.map((b) => (typeof b?.text === 'string' ? b.text : '')).join('\n');
   return '';
 }
-/** promptSource, які означають введення людиною — для версій без origin.kind. */
+/** promptSource values that mean human input — for versions without origin.kind. */
 const HUMAN_PROMPT_SOURCES = new Set(['typed', 'suggestion_accepted']);
 
 export interface TokenTotals {
@@ -45,12 +45,12 @@ export interface SessionStats {
   end: string;
   versions: string[];
   humanPrompts: number;
-  /** За яким правилом визнано промпт людини: origin, promptSource або fallback (без обох полів). */
+  /** Rule by which a human prompt was recognized: origin, promptSource or fallback (neither field). */
   promptBasis: Record<string, number>;
   otherPrompts: Record<string, number>;
-  /** user-записи без результатів інструментів, відкинуті як службові: meta, compact-summary, sidechain. */
+  /** user records without tool results dropped as service records: meta, compact-summary, sidechain. */
   excludedUserRecords: Record<string, number>;
-  /** Діагностика промптів без позначок: правило, версія Claude Code і форма вмісту (без тексту). */
+  /** Diagnostics of unlabeled prompts: rule, Claude Code version and content shape (no text). */
   fallbackPrompts: Record<string, number>;
   responses: number;
   subagentResponses: number;
@@ -70,11 +70,11 @@ export interface SessionStats {
   editRounds: number;
   filesEdited: number;
   filesReedited: number;
-  /** Обсяг результатів інструментів у символах (текстові блоки), за інструментом. */
+  /** Tool result volume in characters (text blocks), by tool. */
   toolResultChars: Record<string, number>;
-  /** Read/Grep/Glob основної сесії до першої успішної правки; null — правок у сесії не було. */
+  /** Main-session Read/Grep/Glob before the first successful edit; null — no edits in the session. */
   exploreBeforeEdit: { calls: number; chars: number } | null;
-  /** Прочитані записи бази знань: `проєкт: гілка/запис` чи `клієнт: …` — без назв клієнтів і проєктів. */
+  /** Knowledge records read: `project: branch/record` or `client: …` — without client or project names. */
   knowledgeReads: Record<string, number>;
 }
 
@@ -87,7 +87,7 @@ interface PendingTool {
 
 interface SessionState {
   stats: SessionStats;
-  /** Чи взято мітку проєкту з cwd (інакше — назва теки транскрипту). */
+  /** Whether the project label was taken from cwd (otherwise — the transcript folder name). */
   labelled: boolean;
   turn: number;
   tools: Map<string, PendingTool>;
@@ -99,18 +99,18 @@ interface SessionState {
 }
 
 export interface CollectOptions {
-  /** Сесії, що почалися раніше, ігноруються (ISO-дата). */
+  /** Sessions that started earlier are ignored (ISO date). */
   since?: string;
 }
 
-/** Збирає статистику по сесіях з усіх файлів. Дедуплікація — глобальна (ADR 0002, п. 1). */
+/** Collects per-session stats from all files. Deduplication is global (ADR 0002, item 1). */
 export async function collectSessions(files: string[], projectsDir: string, opts: CollectOptions = {}): Promise<SessionStats[]> {
   const seenUuid = new Set<string>();
   const seenMessage = new Set<string>();
   const seenTool = new Set<string>();
   const sessions = new Map<string, SessionState>();
 
-  // Попередній прохід: у яких сесіях промпти вже позначені origin.kind (ADR 0002, «Промпт людини»).
+  // Pre-pass: which sessions already label prompts with origin.kind (ADR 0002, "Human prompt").
   const labelledSessions = new Set<string>();
   for (const file of files) {
     for await (const line of readLines(file)) {
@@ -129,7 +129,7 @@ export async function collectSessions(files: string[], projectsDir: string, opts
       if (type !== 'user' && type !== 'assistant' && type !== 'system' && type !== 'cost-state') continue;
       if (typeof r.sessionId !== 'string') continue;
       if (typeof r.uuid === 'string') {
-        if (seenUuid.has(r.uuid)) continue; // копія історії після /branch, fork чи resume
+        if (seenUuid.has(r.uuid)) continue; // a history copy after /branch, fork or resume
         seenUuid.add(r.uuid);
       }
       const s = sessionFor(sessions, r, projectDir);
@@ -209,19 +209,19 @@ function sessionFor(map: Map<string, SessionState>, r: Record<string, unknown>, 
       firstEditDone: false,
       explore: { calls: 0, chars: 0 },
     };
-    s.stats.project = projectDir; // запасна мітка; уточнюється з cwd
+    s.stats.project = projectDir; // fallback label; refined from cwd
     map.set(id, s);
   }
   return s;
 }
 
-/** Мітка проєкту — остання частина робочої теки. Назви лишаються локально (ADR 0002, п. 5). */
+/** Project label — the last part of the working folder. Names stay local (ADR 0002, item 5). */
 export function projectLabel(cwd: string): string {
   const parts = cwd.split(/[\\/]/).filter(Boolean);
   return parts[parts.length - 1] ?? cwd;
 }
 
-/** Форма вмісту повідомлення без тексту: `string` або перелік типів блоків, наприклад `text+image`. */
+/** Message content shape without text: `string` or a list of block types, e.g. `text+image`. */
 export function contentShape(r: Record<string, unknown>): string {
   const c = getPath(r, 'message.content');
   if (typeof c === 'string') return 'string';
@@ -247,7 +247,7 @@ function onUser(s: SessionState, r: Record<string, unknown>, sessionLabelled: bo
         .map((v) => (typeof v === 'string' && SAFE.test(v) ? v : null))
         .filter(Boolean);
       if (getPath(r, 'permissionDecision.source') === 'hook') {
-        // Наші хуки пишуть ім'я в причині відмови: `[af-controls/env-guard] …` (shared/hook-runtime.ts).
+        // Our hooks write their name into the denial reason: `[af-controls/env-guard] …` (shared/hook-runtime.ts).
         const name = results.map(resultText).join('\n').match(HOOK_MARKER)?.[1];
         if (name) parts.push(name);
       }
@@ -264,7 +264,7 @@ function onUser(s: SessionState, r: Record<string, unknown>, sessionLabelled: bo
           s.explore.chars += size;
         }
         const k = tool.readPath && res.is_error !== true ? KNOWLEDGE_PATH.exec(tool.readPath) : null;
-        if (k) bump(s.stats.knowledgeReads, `${k[1] === '_shared' ? 'клієнт' : 'проєкт'}: ${(k[2] as string).replace(/\\/g, '/')}`);
+        if (k) bump(s.stats.knowledgeReads, `${k[1] === '_shared' ? 'client' : 'project'}: ${(k[2] as string).replace(/\\/g, '/')}`);
       }
       if (res.is_error === true) {
         bump(s.stats.toolErrors, tool?.name ?? 'unknown');
@@ -289,8 +289,8 @@ function onUser(s: SessionState, r: Record<string, unknown>, sessionLabelled: bo
   if (r.isCompactSummary === true) return bump(s.stats.excludedUserRecords, `compact-summary${originTag}`);
   const source = r.promptSource;
   const basis = typeof kind === 'string' ? 'origin' : typeof source === 'string' ? 'promptSource' : 'fallback';
-  // Запасне правило — лише для сесій, де origin.kind ще не існував (старі версії Claude Code).
-  // У сесіях з позначками запис без них створила не людина: переривання, розгорнута команда тощо.
+  // The fallback rule — only for sessions where origin.kind did not exist yet (old Claude Code versions).
+  // In labeled sessions a record without labels was not created by a human: an interruption, an expanded command, etc.
   if (basis === 'fallback' && sessionLabelled) {
     bump(s.stats.otherPrompts, 'unlabeled');
     bump(s.stats.fallbackPrompts, `unlabeled · ${typeof r.version === 'string' && SAFE.test(r.version) ? r.version : 'no-version'} · ${contentShape(r)}`);
@@ -338,16 +338,16 @@ function onAssistant(s: SessionState, r: Record<string, unknown>, seenMessage: S
     if (name === 'Skill' && typeof input.skill === 'string' && SAFE.test(input.skill)) bump(s.stats.skills, input.skill);
     if (AGENT_TOOLS.has(name)) bump(s.stats.subagents, typeof input.subagent_type === 'string' && SAFE.test(input.subagent_type) ? input.subagent_type : 'general-purpose');
     const pending: PendingTool = { name, turn: s.turn };
-    if (name === 'Read' && typeof input.file_path === 'string') pending.readPath = input.file_path; // лише в пам'яті
+    if (name === 'Read' && typeof input.file_path === 'string') pending.readPath = input.file_path; // in memory only
     if (EDIT_TOOLS.has(name)) {
       const p = typeof input.file_path === 'string' ? input.file_path : typeof input.notebook_path === 'string' ? input.notebook_path : undefined;
-      if (p) pending.fileKey = p; // лише ключ у пам’яті
+      if (p) pending.fileKey = p; // a key in memory only
     }
     s.tools.set(b.id, pending);
   }
 }
 
-/** MCP-інструменти групуємо за сервером: mcp__jira__get → mcp__jira. */
+/** MCP tools are grouped by server: mcp__jira__get → mcp__jira. */
 export function toolLabel(name: string): string {
   if (name.startsWith('mcp__')) {
     const server = name.split('__')[1];
@@ -364,7 +364,7 @@ function onSystem(s: SessionState, r: Record<string, unknown>): void {
   } else if (r.subtype === 'stop_hook_summary' && Array.isArray(r.hookErrors)) s.stats.hookErrors += r.hookErrors.length;
 }
 
-/** cost-state — накопичувальні знімки одного процесу; беремо максимум на процес і сумуємо процеси. */
+/** cost-state — cumulative snapshots of one process; take the max per process and sum processes. */
 function onCost(s: SessionState, r: Record<string, unknown>): void {
   if (typeof r.totalCostUSD !== 'number') return;
   const key = String(r.startTime ?? '');
@@ -381,7 +381,7 @@ function finalize(s: SessionState): void {
   st.filesReedited = [...s.fileTurns.values()].filter((turns) => turns.size >= 2).length;
   if (s.costByProcess.size > 0) st.costUSD = round([...s.costByProcess.values()].reduce((a, b) => a + b, 0));
   st.exploreBeforeEdit = s.firstEditDone ? { ...s.explore } : null;
-  s.fileTurns.clear(); // шляхи не виходять за межі збору
+  s.fileTurns.clear(); // paths never leave collection
 }
 
 function num(v: unknown): number {

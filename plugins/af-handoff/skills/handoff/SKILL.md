@@ -1,29 +1,29 @@
 ---
 name: handoff
-description: Зафіксувати стан роботи для наступної сесії — що зроблено, рішення, відкриті питання, наступний крок, що вже вивчено. Пише ручний handoff поза репозиторієм; нова сесія в проєкті отримує на нього вказівку.
-when_to_use: Коли користувач просить handoff, «зафіксуй стан», «збережи, на чому зупинились», перед перервою чи перед /clear, або коли контекст близький до заповнення й задача не завершена.
+description: Capture the state of work for the next session — what is done, decisions, open questions, the next step, what was already studied. Writes a manual handoff outside the repository; a new session in the project gets a pointer to it.
+when_to_use: When the user asks for a handoff, "capture the state", "save where we stopped", before a break or before /clear, or when the context is nearly full and the task is not finished.
 allowed-tools: Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/handoff.ts *)
 ---
 
 # handoff
 
-Ручний handoff — документ, з якого нова сесія продовжує роботу без повторних пояснень. Автоматичні знімки перед стисненням і `/clear` плагін робить сам; ручний — коли важливі рішення й наступний крок, яких з транскрипту не видно.
+A manual handoff is a document a new session continues from without repeated explanations. The plugin takes automatic snapshots before compaction and `/clear` by itself; a manual one is for decisions and the next step that the transcript does not show.
 
-## Стан зараз
+## Current state
 
 !`node ${CLAUDE_PLUGIN_ROOT}/scripts/handoff.ts where`
 
-## Кроки
+## Steps
 
-1. `node ${CLAUDE_PLUGIN_ROOT}/scripts/handoff.ts snapshot --session ${CLAUDE_SESSION_ID}` — факти сесії: останні запити, задачі, змінені й прочитані файли, записи знань. Це сировина, а не handoff.
-2. Заповни шаблон `${CLAUDE_PLUGIN_ROOT}/templates/handoff.md`: стан, рішення з причинами, відкриті питання, **один** наступний крок, що вже вивчено (файли й висновки з них), кандидати знань.
-3. **Узгодь із користувачем перед записом.** Наступний крок і відкриті питання — його рішення, а не твоє. Покажи лише їх (наступний крок одним реченням, питання списком) і спитай вибором (AskUserQuestion): «Зберегти» / «Змінити наступний крок чи питання» / «Не зберігати». Якщо є 2–3 рівноцінні наступні кроки — запропонуй їх варіантами вибору замість одного. Решту розділів показуй, лише якщо користувач попросить.
-4. Після «Зберегти» — запиши у файл з рядка «Новий ручний handoff» вище. Після «Змінити» — внеси правки й спитай ще раз. Користувачу — один рядок: шлях.
+1. `node ${CLAUDE_PLUGIN_ROOT}/scripts/handoff.ts snapshot --session ${CLAUDE_SESSION_ID}` — session facts: recent requests, tasks, changed and read files, knowledge records. This is raw material, not the handoff.
+2. Fill the template `${CLAUDE_PLUGIN_ROOT}/templates/handoff.md`: state, decisions with reasons, open questions, **one** next step, what was already studied (files and conclusions from them), knowledge candidates.
+3. **Agree with the user before writing.** The next step and open questions are the user's decision, not yours. Show only them (the next step in one sentence, questions as a list) and ask with a choice (AskUserQuestion): "Save" / "Change the next step or questions" / "Do not save". If there are 2–3 equally good next steps — offer them as choices instead of one. Show the other sections only if the user asks.
+4. After "Save" — write to the file from the "New manual handoff" line above. After "Change" — apply the edits and ask again. To the user — one line: the path.
 
-## Правила
+## Rules
 
-- Лише те, що нова сесія не відновить з коду, git і бази знань. Без переказу диффу.
-- Рішення — з причиною й джерелом; здогади позначай як питання.
-- Без «Зберегти» нічого не записуєш; мовчання чи зміна теми — не згода.
-- Жодних секретів і значень змінних оточення. Нічого в репозиторій проєкту.
-- Стійке знання про проєкт (як працює фіча, процес) — не в handoff, а кандидатом у базу знань.
+- Only what a new session cannot recover from the code, git and the knowledge base. No retelling of the diff.
+- Decisions — with a reason and a source; mark guesses as questions.
+- Without "Save" nothing is written; silence or a change of topic is not consent.
+- No secrets or environment variable values. Nothing in the project repository.
+- Durable knowledge about the project (how a feature works, a process) goes not into the handoff but into a knowledge base candidate.

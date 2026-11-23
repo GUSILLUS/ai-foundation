@@ -2,23 +2,23 @@ import type { Installed, Source } from './audit-inventory.ts';
 import type { Usage } from './audit-usage.ts';
 
 /**
- * Вердикт «лишити / переглянути / прибрати» для кожного плагіна, окремого MCP-сервера
- * й особистого скіла, агента чи команди. Пороги — тут і в тестах; видаляє лише людина.
+ * Verdict "keep / review / remove" for every plugin, standalone MCP server
+ * and personal skill, agent or command. Thresholds — here and in tests; only a human removes.
  */
 
 export const THRESHOLDS = {
-  /** Коротше вікно — замало даних, щоб радити «прибрати». */
+  /** A shorter window is too little data to advise "remove". */
   minWindowDays: 14,
-  /** «Рідко»: не більше стількох використань за вікно. */
+  /** "Rare": at most this many uses in the window. */
   rareUses: 2,
-  /** «Дорого на старті»: від стількох символів у списку скілів, агентів, команд і інструкцій MCP. */
+  /** "Expensive at start": from this many characters in the skill, agent, command listing and MCP instructions. */
   expensiveChars: 2000,
-  /** Помилки MCP: від стількох і від такої частки викликів. */
+  /** MCP errors: from this many and from this share of calls. */
   minErrors: 5,
   errorRate: 0.2,
 };
 
-export type Verdict = 'лишити' | 'переглянути' | 'прибрати';
+export type Verdict = 'keep' | 'review' | 'remove';
 
 export interface Unit {
   kind: 'plugin' | 'mcp' | 'skill' | 'agent' | 'command';
@@ -27,16 +27,16 @@ export interface Unit {
   version: string | null;
   enabled: boolean | null;
   own: boolean;
-  /** Склад: скілів, агентів, команд, MCP-серверів, хуків. */
+  /** Composition: skills, agents, commands, MCP servers, hooks. */
   parts: { skills: number; agents: number; commands: number; mcpServers: number; hooks: number };
   uses: number;
-  /** Використання за компонентами: `skill:x` → n. Невикористані не вказуються. */
+  /** Usage by component: `skill:x` → n. Unused ones are not listed. */
   usedParts: Record<string, number>;
   unusedParts: string[];
   mcpCalls: number;
   mcpErrors: number;
   hookRejections: number;
-  /** Оцінка символів на старті: список скілів, агентів, команд + інструкції MCP з транскриптів. */
+  /** Estimated characters at start: skill, agent, command listing + MCP instructions from transcripts. */
   startupChars: number;
   hookEvents: string[];
   conflicts: string[];
@@ -84,25 +84,25 @@ export function buildAudit(inst: Installed, usage: Usage, opts: AuditOptions): A
     } else units.push(sourceUnit(src, usage));
   }
 
-  // Однакові короткі назви скілів у різних джерелах — модель може взяти не той.
+  // Same short skill names in different sources — the model may pick the wrong one.
   const owners = new Map<string, string[]>();
   for (const src of inst.sources) {
-    const label = src.kind === 'personal' ? 'особисті' : src.name;
+    const label = src.kind === 'personal' ? 'personal' : src.name;
     for (const s of src.skills) owners.set(s.name, [...(owners.get(s.name) ?? []), label]);
   }
   for (const u of units) {
     const names = u.kind === 'skill' ? [u.name] : u.kind === 'plugin' ? skillNamesOf(inst, u.id) : [];
     for (const n of names) {
       const o = owners.get(n) ?? [];
-      if (o.length > 1) u.conflicts.push(`скіл «${n}» є також у: ${o.filter((x) => x !== (u.kind === 'skill' ? 'особисті' : u.name)).join(', ')}`);
+      if (o.length > 1) u.conflicts.push(`skill "${n}" also exists in: ${o.filter((x) => x !== (u.kind === 'skill' ? 'personal' : u.name)).join(', ')}`);
     }
   }
 
   for (const u of units) decide(u, days);
-  const order: Record<Verdict, number> = { прибрати: 0, переглянути: 1, лишити: 2 };
+  const order: Record<Verdict, number> = { remove: 0, review: 1, keep: 2 };
   units.sort((a, b) => order[a.verdict] - order[b.verdict] || b.startupChars - a.startupChars || a.id.localeCompare(b.id));
 
-  const summary: Record<Verdict, number> = { лишити: 0, переглянути: 0, прибрати: 0 };
+  const summary: Record<Verdict, number> = { keep: 0, review: 0, remove: 0 };
   for (const u of units) summary[u.verdict]++;
   return {
     generatedAt: opts.now.toISOString(),
@@ -126,7 +126,7 @@ function emptyUnit(kind: Unit['kind'], id: string, name: string): Unit {
     kind, id, name, version: null, enabled: null, own: false,
     parts: { skills: 0, agents: 0, commands: 0, mcpServers: 0, hooks: 0 },
     uses: 0, usedParts: {}, unusedParts: [], mcpCalls: 0, mcpErrors: 0, hookRejections: 0,
-    startupChars: 0, hookEvents: [], conflicts: [], verdict: 'лишити', reason: '', removeCommand: null,
+    startupChars: 0, hookEvents: [], conflicts: [], verdict: 'keep', reason: '', removeCommand: null,
   };
 }
 
@@ -177,16 +177,16 @@ function sourceUnit(src: Source, usage: Usage): Unit {
   u.hookEvents = [...new Set(src.hooks.map((h) => h.event))].sort();
 
   if (!u.own) {
-    for (const ev of u.hookEvents) if (CONTEXT_EVENTS.has(ev)) u.conflicts.push(`хук ${ev} може додавати контекст поруч з af-core (бюджет старту)`);
+    for (const ev of u.hookEvents) if (CONTEXT_EVENTS.has(ev)) u.conflicts.push(`${ev} hook may add context next to af-core (start budget)`);
     const guard = src.hooks.filter((h) => h.event === 'PreToolUse' && (h.matcher === '*' || OUR_GUARDED_TOOLS.some((t) => new RegExp(`(^|[|(])${t}([|)]|$)`).test(h.matcher))));
-    if (guard.length) u.conflicts.push('PreToolUse на Read/Edit/Write — перетин з env-guard');
+    if (guard.length) u.conflicts.push('PreToolUse on Read/Edit/Write — overlaps with env-guard');
     const sub = [...src.skills, ...src.agents, ...src.commands].filter((c) => c.mentionsSubagents).length;
-    if (sub) u.conflicts.push(`${sub} інструкц. згадують субагентів — у нас субагентів не використовуємо (евристика)`);
+    if (sub) u.conflicts.push(`${sub} instruction(s) mention subagents — we do not use subagents (heuristic)`);
   }
-  if (src.problems.length) u.conflicts.push(...src.problems.map((x) => `не прочитано: ${x}`));
+  if (src.problems.length) u.conflicts.push(...src.problems.map((x) => `not read: ${x}`));
 
   if (src.kind === 'plugin') u.removeCommand = `claude plugin uninstall ${src.id}`;
-  else u.removeCommand = (src.scope ?? 'user').split(',').map((s) => `claude mcp remove ${src.name} -s ${s}${s === 'local' ? ' (у теці проєкту)' : ''}`).join('; ');
+  else u.removeCommand = (src.scope ?? 'user').split(',').map((s) => `claude mcp remove ${src.name} -s ${s}${s === 'local' ? ' (in the project folder)' : ''}`).join('; ');
   return u;
 }
 
@@ -198,84 +198,84 @@ function personalUnit(kind: 'skill' | 'agent' | 'command', name: string, chars: 
   if (u.uses) u.usedParts[`${kind}:${name}`] = u.uses;
   else u.unusedParts.push(`${kind}:${name}`);
   u.startupChars = chars;
-  if (subagents) u.conflicts.push('інструкція згадує субагентів — у нас субагентів не використовуємо (евристика)');
+  if (subagents) u.conflicts.push('the instruction mentions subagents — we do not use subagents (heuristic)');
   const where = kind === 'skill' ? `~/.claude/skills/${name}/` : kind === 'agent' ? `~/.claude/agents/${name}.md` : `~/.claude/commands/${name.replace(/:/g, '/')}.md`;
-  u.removeCommand = `перенести ${where} у ~/.claude/_removed/`;
+  u.removeCommand = `move ${where} to ~/.claude/_removed/`;
   return u;
 }
 
-/** Правила вердикту — по черзі, перше спрацьоване вирішує. */
+/** Verdict rules — in order, the first that fires decides. */
 export function decide(u: Unit, days: number): void {
   const t = THRESHOLDS;
   const invocable = u.parts.skills + u.parts.agents + u.parts.commands + u.parts.mcpServers > 0;
-  const cost = u.startupChars ? `, на старті ~${u.startupChars} сим.` : '';
+  const cost = u.startupChars ? `, ~${u.startupChars} chars at start` : '';
   const set = (v: Verdict, r: string) => {
     u.verdict = v;
     u.reason = r;
   };
-  if (u.enabled === false) return set('переглянути', 'вимкнено, але встановлено');
+  if (u.enabled === false) return set('review', 'disabled but installed');
   if (invocable && u.uses === 0) {
-    if (days >= t.minWindowDays) return set(u.own ? 'переглянути' : 'прибрати', `0 використань за ${days} дн.${cost}${u.own ? ' (наш плагін — вирішити в репозиторії)' : ''}`);
-    return set('переглянути', `0 використань, але вікно ${days} дн. < ${t.minWindowDays}${cost}`);
+    if (days >= t.minWindowDays) return set(u.own ? 'review' : 'remove', `0 uses in ${days} days${cost}${u.own ? ' (our plugin — decide in the repository)' : ''}`);
+    return set('review', `0 uses, but the window is ${days} days < ${t.minWindowDays}${cost}`);
   }
   if (!invocable && u.parts.hooks === 0) {
-    return set('переглянути', `компонентів не знайдено${u.conflicts.length ? `; ${u.conflicts.join('; ')}` : ''}`);
+    return set('review', `no components found${u.conflicts.length ? `; ${u.conflicts.join('; ')}` : ''}`);
   }
   if (!invocable) {
-    const note = u.hookRejections ? `, відмов хуків: ${u.hookRejections}` : '';
-    if (u.conflicts.length && !u.own) return set('переглянути', `лише хуки (використання не видно в транскриптах)${note}; ${u.conflicts.join('; ')}`);
-    return set('лишити', `лише хуки (використання не видно в транскриптах)${note}`);
+    const note = u.hookRejections ? `, hook denials: ${u.hookRejections}` : '';
+    if (u.conflicts.length && !u.own) return set('review', `hooks only (usage is not visible in transcripts)${note}; ${u.conflicts.join('; ')}`);
+    return set('keep', `hooks only (usage is not visible in transcripts)${note}`);
   }
   if (u.mcpErrors >= t.minErrors && u.mcpCalls > 0 && u.mcpErrors / u.mcpCalls >= t.errorRate) {
-    return set('переглянути', `помилки MCP: ${u.mcpErrors} з ${u.mcpCalls} викликів (${Math.round((u.mcpErrors / u.mcpCalls) * 100)}%)`);
+    return set('review', `MCP errors: ${u.mcpErrors} of ${u.mcpCalls} calls (${Math.round((u.mcpErrors / u.mcpCalls) * 100)}%)`);
   }
-  if (u.uses <= t.rareUses && u.startupChars >= t.expensiveChars) return set('переглянути', `рідко: ${u.uses} за ${days} дн.${cost}`);
-  if (u.conflicts.length) return set('переглянути', `${u.uses} використань; ${u.conflicts.join('; ')}`);
-  return set('лишити', `${u.uses} використань за ${days} дн.${cost}`);
+  if (u.uses <= t.rareUses && u.startupChars >= t.expensiveChars) return set('review', `rare: ${u.uses} in ${days} days${cost}`);
+  if (u.conflicts.length) return set('review', `${u.uses} uses; ${u.conflicts.join('; ')}`);
+  return set('keep', `${u.uses} uses in ${days} days${cost}`);
 }
 
 export function formatAudit(r: AuditReport): string {
   const L: string[] = [];
   const w = r.window;
-  L.push(`# Аудит плагінів, скілів і MCP — ${r.generatedAt.slice(0, 10)}`, '');
-  L.push(`Вікно: ${w.since ? `з ${w.since.slice(0, 10)}` : 'усі наявні транскрипти'} (${w.days} дн.), сесій: ${w.sessions}${w.firstSession ? `, перша ${w.firstSession.slice(0, 10)}, остання ${w.lastSession?.slice(0, 10)}` : ''}. ${r.analyzer}.`, '');
-  L.push(`Підсумок: прибрати — ${r.summary['прибрати']}, переглянути — ${r.summary['переглянути']}, лишити — ${r.summary['лишити']}.`, '');
-  if (w.days < r.thresholds.minWindowDays) L.push(`> Вікно коротше ${r.thresholds.minWindowDays} днів — «прибрати» не радиться.`, '');
-  L.push('| Вердикт | Тип | Назва | Версія | Використань | На старті, сим. | Причина |', '| --- | --- | --- | --- | ---: | ---: | --- |');
+  L.push(`# Plugin, skill and MCP audit — ${r.generatedAt.slice(0, 10)}`, '');
+  L.push(`Window: ${w.since ? `since ${w.since.slice(0, 10)}` : 'all available transcripts'} (${w.days} days), sessions: ${w.sessions}${w.firstSession ? `, first ${w.firstSession.slice(0, 10)}, last ${w.lastSession?.slice(0, 10)}` : ''}. ${r.analyzer}.`, '');
+  L.push(`Summary: remove — ${r.summary.remove}, review — ${r.summary.review}, keep — ${r.summary.keep}.`, '');
+  if (w.days < r.thresholds.minWindowDays) L.push(`> Window shorter than ${r.thresholds.minWindowDays} days — "remove" is not advised.`, '');
+  L.push('| Verdict | Type | Name | Version | Uses | At start, chars | Reason |', '| --- | --- | --- | --- | ---: | ---: | --- |');
   for (const u of r.units) {
-    L.push(`| ${u.verdict} | ${u.kind}${u.own ? ' (наш)' : ''} | ${esc(u.id)} | ${u.version ?? '—'} | ${u.uses} | ${u.startupChars || '—'} | ${esc(u.reason)} |`);
+    L.push(`| ${u.verdict} | ${u.kind}${u.own ? ' (ours)' : ''} | ${esc(u.id)} | ${u.version ?? '—'} | ${u.uses} | ${u.startupChars || '—'} | ${esc(u.reason)} |`);
   }
-  L.push('', '## Деталі', '');
+  L.push('', '## Details', '');
   for (const u of r.units) {
     if (u.kind !== 'plugin' && u.kind !== 'mcp') continue;
-    const parts = Object.entries(u.parts).filter(([, n]) => n).map(([k, n]) => `${k} ${n}`).join(', ') || 'порожній';
+    const parts = Object.entries(u.parts).filter(([, n]) => n).map(([k, n]) => `${k} ${n}`).join(', ') || 'empty';
     const used = Object.entries(u.usedParts).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join(', ');
-    L.push(`- **${esc(u.id)}** — ${parts}${u.hookEvents.length ? `; хуки: ${u.hookEvents.join(', ')}` : ''}${u.mcpCalls ? `; MCP: ${u.mcpCalls} викликів, ${u.mcpErrors} помилок` : ''}`);
-    if (used) L.push(`  - використано: ${used}`);
-    if (u.unusedParts.length && used) L.push(`  - не використано: ${u.unusedParts.join(', ')}`);
+    L.push(`- **${esc(u.id)}** — ${parts}${u.hookEvents.length ? `; hooks: ${u.hookEvents.join(', ')}` : ''}${u.mcpCalls ? `; MCP: ${u.mcpCalls} calls, ${u.mcpErrors} errors` : ''}`);
+    if (used) L.push(`  - used: ${used}`);
+    if (u.unusedParts.length && used) L.push(`  - unused: ${u.unusedParts.join(', ')}`);
     for (const c of u.conflicts) L.push(`  - ⚠ ${c}`);
   }
-  L.push('', '## Що транскрипти фіксують на старті', '');
+  L.push('', '## What transcripts record at start', '');
   const o = r.observed;
-  L.push(o.skillListingChars ? `- Список скілів: у середньому ${o.skillListingChars.avg} сим. (${o.skillListingChars.sessions} сесій)` : '- Список скілів: у транскриптах не знайдено');
+  L.push(o.skillListingChars ? `- Skill listing: ${o.skillListingChars.avg} chars on average (${o.skillListingChars.sessions} sessions)` : '- Skill listing: not found in transcripts');
   const hooks = Object.entries(o.hookContext).sort((a, b) => b[1].avgChars - a[1].avgChars);
-  if (hooks.length) for (const [k, v] of hooks) L.push(`- Контекст хука ${esc(k)}: ~${v.avgChars} сим. (${v.sessions} сесій)`);
-  else L.push('- Контекст хуків: у транскриптах не знайдено');
+  if (hooks.length) for (const [k, v] of hooks) L.push(`- Hook context ${esc(k)}: ~${v.avgChars} chars (${v.sessions} sessions)`);
+  else L.push('- Hook context: not found in transcripts');
   const mcp = Object.entries(o.mcpInstructions).sort((a, b) => b[1].avgChars - a[1].avgChars);
-  for (const [k, v] of mcp) L.push(`- Інструкції MCP ${esc(k)}: ~${v.avgChars} сим. (${v.sessions} сесій)`);
-  L.push('', 'Оцінка «на старті» — за описами в списку скілів, агентів і команд та інструкціями MCP. Схеми інструментів MCP і контекст хуків тут не розподілені за плагінами — точні числа дає `/context` у живій сесії.');
-  const remove = r.units.filter((u) => u.verdict === 'прибрати' && u.removeCommand);
+  for (const [k, v] of mcp) L.push(`- MCP instructions ${esc(k)}: ~${v.avgChars} chars (${v.sessions} sessions)`);
+  L.push('', 'The "at start" estimate is based on descriptions in the skill, agent and command listing and on MCP instructions. MCP tool schemas and hook context are not split by plugin here — `/context` in a live session gives exact numbers.');
+  const remove = r.units.filter((u) => u.verdict === 'remove' && u.removeCommand);
   if (remove.length) {
-    L.push('', '## Команди для видалення (виконувати лише після підтвердження)', '');
+    L.push('', '## Removal commands (run only after confirmation)', '');
     for (const u of remove) L.push(`- ${esc(u.id)}: \`${u.removeCommand}\``);
   }
   const missing = Object.entries(r.found).filter(([, v]) => !v).map(([k]) => k);
   if (missing.length || r.problems.length) {
-    L.push('', '## Діагностика', '');
-    if (missing.length) L.push(`- Не знайдено: ${missing.join(', ')}`);
+    L.push('', '## Diagnostics', '');
+    if (missing.length) L.push(`- Not found: ${missing.join(', ')}`);
     for (const p of r.problems) L.push(`- ${p}`);
   }
-  L.push('', `Пороги: вікно ≥ ${r.thresholds.minWindowDays} дн. для «прибрати»; «рідко» ≤ ${r.thresholds.rareUses}; «дорого» ≥ ${r.thresholds.expensiveChars} сим.; помилки MCP ≥ ${r.thresholds.minErrors} і ≥ ${r.thresholds.errorRate * 100}%.`);
+  L.push('', `Thresholds: window ≥ ${r.thresholds.minWindowDays} days for "remove"; "rare" ≤ ${r.thresholds.rareUses}; "expensive" ≥ ${r.thresholds.expensiveChars} chars; MCP errors ≥ ${r.thresholds.minErrors} and ≥ ${r.thresholds.errorRate * 100}%.`);
   return L.join('\n') + '\n';
 }
 

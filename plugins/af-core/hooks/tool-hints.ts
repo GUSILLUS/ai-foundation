@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/** PostToolUse: підказка, коли агент працює з файлом під `paths` запису знань (ADR 0004, п. 2). */
+/** PostToolUse: hint when the agent works with a file under a knowledge record's `paths` (ADR 0004, item 2). */
 import { toolHints } from '../lib/hints.ts';
 import { runHook } from '../lib/shared/hook-runtime.ts';
 

@@ -1,9 +1,9 @@
 /**
- * Контекст на старті сесії (ADR 0004): глобальні правила + картка проєкту.
+ * Context at session start (ADR 0004): global rules + project card.
  *
- * Проєкт визначається лише за реєстром ~/ai-foundation-data/projects.json — за git remote,
- * запасний варіант — за шляхом. Вгадувати за назвою теки не можна (принцип 8, ізоляція клієнтів).
- * Читаються лише файли: git не запускається, мережі немає.
+ * The project is identified only by the registry ~/ai-foundation-data/projects.json — by git remote,
+ * falling back to the path. Guessing by folder name is not allowed (principle 8, client isolation).
+ * Only files are read: git is not run, no network.
  */
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -15,9 +15,9 @@ export * from './shared/project-registry.ts';
 export const SESSION_START_LIMIT = 10_000;
 export const CARD_LIMIT = 6_000;
 
-// ---------- збирання контексту ----------
+// ---------- building the context ----------
 
-/** Обрізати картку по межі розділу `## ` в межах ліміту. */
+/** Cut the card at a `## ` section boundary within the limit. */
 export function truncateCard(text: string, limit = CARD_LIMIT): { text: string; truncated: boolean } {
   if (text.length <= limit) return { text, truncated: false };
   const head = text.slice(0, limit);
@@ -41,21 +41,21 @@ export function buildSessionContext(input: HookInput, opts: BuildOptions): HookO
   };
 
   const cwd = typeof input.cwd === 'string' && input.cwd ? input.cwd : undefined;
-  if (!cwd) return finish('немає cwd у вході — контекст проєкту не додано');
+  if (!cwd) return finish('no cwd in input — project context not added');
 
   const reg = readRegistry(dir);
   if (!reg.ok) {
     if (reg.missing) {
-      parts.push('Контекст проєкту: реєстру проєктів ще немає (projects.json в ai-foundation-data).');
+      parts.push('Project context: there is no project registry yet (projects.json in ai-foundation-data).');
       return finish();
     }
-    return finish(`${reg.error} — контекст проєкту не додано`);
+    return finish(`${reg.error} — project context not added`);
   }
 
   const res = resolveProject(cwd, reg.projects);
-  if (res.kind === 'ambiguous') return finish('тека відповідає кільком проєктам у projects.json — контекст проєкту не додано');
+  if (res.kind === 'ambiguous') return finish('the folder matches several projects in projects.json — project context not added');
   if (res.kind === 'unknown') {
-    parts.push('Контекст проєкту: ця тека не зареєстрована в projects.json — картки проєкту немає, базові речі доведеться з’ясувати.');
+    parts.push('Project context: this folder is not registered in projects.json — there is no project card, the basics will have to be discovered.');
     return finish();
   }
 
@@ -63,15 +63,15 @@ export function buildSessionContext(input: HookInput, opts: BuildOptions): HookO
   const projectDir = path.join(dir, 'projects', client, project);
   const cardFile = path.join(projectDir, 'context.md');
   const knowledge = [
-    `База знань: ${path.join(projectDir, 'knowledge')}`,
-    `спільне клієнта: ${path.join(dir, 'projects', client, '_shared', 'knowledge')}`,
+    `Knowledge base: ${path.join(projectDir, 'knowledge')}`,
+    `client shared: ${path.join(dir, 'projects', client, '_shared', 'knowledge')}`,
   ].join('; ');
   if (!existsSync(cardFile)) {
-    parts.push(`# Проєкт ${client}/${project}\n\nКартки проєкту ще немає (${cardFile}). ${knowledge}.`);
-    return finish(`картки проєкту ${client}/${project} ще немає`);
+    parts.push(`# Project ${client}/${project}\n\nNo project card yet (${cardFile}). ${knowledge}.`);
+    return finish(`no project card for ${client}/${project} yet`);
   }
   const card = truncateCard(readFileSync(cardFile, 'utf8').replace(/^﻿/, '').trim());
-  const note = card.truncated ? `\n\n_(Картку обрізано до ${CARD_LIMIT} символів; повна — ${cardFile}.)_` : '';
-  parts.push(`# Проєкт ${client}/${project}\n\n${card.text}${note}\n\n${knowledge}.`);
-  return finish(card.truncated ? `картка ${client}/${project} довша за ${CARD_LIMIT} символів — обрізано` : undefined);
+  const note = card.truncated ? `\n\n_(Card cut to ${CARD_LIMIT} characters; full card — ${cardFile}.)_` : '';
+  parts.push(`# Project ${client}/${project}\n\n${card.text}${note}\n\n${knowledge}.`);
+  return finish(card.truncated ? `card ${client}/${project} is longer than ${CARD_LIMIT} characters — cut` : undefined);
 }

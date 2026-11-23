@@ -1,11 +1,11 @@
 /**
- * Підказки на записи знань (ADR 0004, п. 2): без моделі, детерміновано, лише коли є збіг.
+ * Hints at knowledge records (ADR 0004, item 2): no model, deterministic, only on a match.
  *
- * - UserPromptSubmit: слова промпту ↔ назви й `aliases` записів → «релевантно: …».
- * - PostToolUse (Read/Edit/Write): файл під `paths` запису, який ще не читали → підказка.
+ * - UserPromptSubmit: prompt words ↔ record names and `aliases` → "relevant: …".
+ * - PostToolUse (Read/Edit/Write): a file under a record's `paths` that was not read yet → hint.
  *
- * Стан на сесію (що вже підказано чи прочитано) — у CLAUDE_PLUGIN_DATA; власник — af-core.
- * SessionStart (clear/compact) скидає його: після стиснення підказки знову корисні.
+ * Per-session state (what was already hinted or read) — in CLAUDE_PLUGIN_DATA; owner — af-core.
+ * SessionStart (clear/compact) resets it: after compaction hints are useful again.
  */
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -19,7 +19,7 @@ const GENERIC_STEMS = new Set(['overview', 'edge-cases', 'edge_cases', 'decision
 const MIN_WORD = 3;
 const EDIT_TOOLS = new Set(['Read', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 
-// ---------- стан сесії ----------
+// ---------- session state ----------
 
 interface HintState {
   hinted: string[];
@@ -49,15 +49,15 @@ export function resetState(sessionId: string, env: NodeJS.ProcessEnv = process.e
   rmSync(stateFile(sessionId, env), { force: true });
 }
 
-// ---------- теми ----------
+// ---------- topics ----------
 
 export interface Topic {
-  /** Шлях для агента: абсолютний файл запису. */
+  /** Path for the agent: absolute record file. */
   file: string;
-  /** Коротка мітка: `process/deploy` чи `спільне: process/deploy`. */
+  /** Short label: `process/deploy` or `shared: process/deploy`. */
   label: string;
   summary: string;
-  terms: string[][]; // кожен термін — послідовність слів
+  terms: string[][]; // each term is a sequence of words
   paths: string[];
 }
 
@@ -78,10 +78,10 @@ function topicOf(r: Record_, shared: boolean): Topic {
   const paths = Array.isArray(r.fields.paths) ? r.fields.paths : [];
   return {
     file: r.file,
-    label: `${shared ? 'спільне: ' : ''}${r.rel.replace(/\.md$/, '')}`,
+    label: `${shared ? 'shared: ' : ''}${r.rel.replace(/\.md$/, '')}`,
     summary: typeof r.fields.summary === 'string' ? r.fields.summary : '',
     terms: [name, ...aliases].map(words).filter((t) => t.length > 0 && t.join('').length >= MIN_WORD),
-    paths: shared ? [] : paths, // paths спільних записів не прив'язані до конкретного репозиторію
+    paths: shared ? [] : paths, // paths of shared records are not tied to a specific repository
   };
 }
 
@@ -98,9 +98,9 @@ export function loadTopics(cwd: string, env: NodeJS.ProcessEnv = process.env): {
 }
 
 /**
- * Слово промпту відповідає слову терміна з урахуванням закінчень: спільний початок — усе слово
- * терміна, крім останньої літери (щонайменше 4), а довжини різняться не більше ніж на 3.
- * «деплою» ~ «деплой», «релізу» ~ «реліз», але «деплойментний» ≁ «деплой».
+ * A prompt word matches a term word allowing for inflection (useful for Ukrainian and similar languages):
+ * the common prefix is the whole term word except its last letter (at least 4), and lengths differ by at most 3.
+ * "деплою" ~ "деплой", "релізу" ~ "реліз", but "деплойментний" ≁ "деплой".
  */
 export function wordMatches(promptWord: string, termWord: string): boolean {
   if (promptWord === termWord) return true;
@@ -127,7 +127,7 @@ export function matchPrompt(prompt: string, topics: Topic[]): Topic[] {
     .map((x) => x.t);
 }
 
-/** Мінімальний glob: `**`, `*`, `?`; шляхи з прямими слешами відносно кореня репозиторію. */
+/** Minimal glob: `**`, `*`, `?`; forward-slash paths relative to the repository root. */
 export function globToRegExp(glob: string): RegExp {
   let re = '';
   const g = glob.replace(/\\/g, '/').replace(/^\.\//, '');
@@ -142,13 +142,13 @@ export function globToRegExp(glob: string): RegExp {
     } else if (c === '?') re += '[^/]';
     else re += c.replace(/[.+^${}()|[\]]/g, '\\$&');
   }
-  // `dir` чи `dir/` охоплює все всередині
+  // `dir` or `dir/` covers everything inside
   return new RegExp(`^${re}${g.endsWith('/') || !/[*?.]/.test(g.split('/').pop() ?? '') ? '(?:/.*)?' : ''}$`);
 }
 
 const line = (t: Topic) => `${t.label}${t.summary ? ` — ${t.summary}` : ''} (${t.file})`;
 
-// ---------- обробники ----------
+// ---------- handlers ----------
 
 export function promptHints(input: HookInput, env: NodeJS.ProcessEnv = process.env): HookOutcome {
   const cwd = typeof input.cwd === 'string' ? input.cwd : undefined;
@@ -161,7 +161,7 @@ export function promptHints(input: HookInput, env: NodeJS.ProcessEnv = process.e
   const fresh = matchPrompt(prompt, loaded.topics).filter((t) => !state.read.includes(t.file) && !state.hinted.includes(t.file));
   if (fresh.length === 0) return { kind: 'pass' };
   if (file) saveState(file, { ...state, hinted: [...state.hinted, ...fresh.map((t) => t.file)] });
-  return { kind: 'context', text: `Релевантні записи знань (af-core): ${fresh.map(line).join('; ')}` };
+  return { kind: 'context', text: `Relevant knowledge records (af-core): ${fresh.map(line).join('; ')}` };
 }
 
 export function toolHints(input: HookInput, env: NodeJS.ProcessEnv = process.env): HookOutcome {
@@ -176,7 +176,7 @@ export function toolHints(input: HookInput, env: NodeJS.ProcessEnv = process.env
   const state = loadState(file);
   const abs = path.resolve(cwd, target);
 
-  // Читання самого запису знань — запам'ятовуємо, щоб більше не підказувати.
+  // Reading the record itself — remember it so it is not hinted again.
   const n = normalizePath(abs);
   if (loaded.knowledgeRoots.some((k) => n.startsWith(normalizePath(k) + '/'))) {
     if (!state.read.includes(abs)) saveState(file, { ...state, read: [...state.read, abs] });
@@ -193,6 +193,6 @@ export function toolHints(input: HookInput, env: NodeJS.ProcessEnv = process.env
     .slice(0, MAX_HINTS);
   if (hits.length === 0) return { kind: 'pass' };
   saveState(file, { ...state, hinted: [...state.hinted, ...hits.map((t) => t.file)] });
-  return { kind: 'context', text: `Файл ${relPath} описано в записах знань (af-core): ${hits.map(line).join('; ')}` };
+  return { kind: 'context', text: `File ${relPath} is described in knowledge records (af-core): ${hits.map(line).join('; ')}` };
 }
 

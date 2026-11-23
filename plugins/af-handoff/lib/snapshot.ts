@@ -1,12 +1,12 @@
 /**
- * Знімок сесії для handoff: детерміновано з транскрипту, без моделі.
+ * Session snapshot for handoff: deterministic, from the transcript, no model.
  *
- * - PreCompact і SessionEnd(clear) зберігають знімок у теку handoff проєкту;
- * - SessionStart(compact) повертає знімок цієї сесії в контекст;
- * - SessionStart(clear) і новий старт лише вказують на знімок чи ручний handoff — /clear лишається /clear.
+ * - PreCompact and SessionEnd(clear) save a snapshot into the project's handoff folder;
+ * - SessionStart(compact) returns this session's snapshot into the context;
+ * - SessionStart(clear) and a fresh start only point to the snapshot or manual handoff — /clear stays /clear.
  *
- * Транскрипт містить мої промпти й шляхи файлів; знімок лягає поряд з іншими даними проєкту
- * в ~/ai-foundation-data (поза git). Вміст файлів і результати інструментів у знімок не потрапляють.
+ * The transcript holds my prompts and file paths; the snapshot sits next to the project's other data
+ * in ~/ai-foundation-data (outside git). File contents and tool results never reach the snapshot.
  */
 import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -23,14 +23,14 @@ const KNOWLEDGE = /ai-foundation-data[\\/]projects[\\/][^\\/]+[\\/]([^\\/]+)[\\/
 
 export type Trigger = 'compact' | 'clear' | 'manual';
 
-// ---------- де лежать знімки ----------
+// ---------- where snapshots live ----------
 
 export interface Place {
   dir: string;
-  label: string; // `клієнт/проєкт` або `незареєстрована тека`
+  label: string; // `client/project` or `unregistered folder`
 }
 
-/** Тека handoff: проєкту з реєстру або `unregistered/<корінь репо>` — щоб не змішувати з клієнтами. */
+/** Handoff folder: the project's from the registry, or `unregistered/<repo root>` — so it does not mix with clients. */
 export function handoffPlace(cwd: string, env: NodeJS.ProcessEnv = process.env): Place {
   const reg = readRegistry(dataDir(env));
   if (reg.ok) {
@@ -38,12 +38,12 @@ export function handoffPlace(cwd: string, env: NodeJS.ProcessEnv = process.env):
     if (res.kind === 'found') return { dir: path.join(projectDir(res.entry, env), 'handoff'), label: `${res.entry.client}/${res.entry.project}` };
   }
   const root = findRepoRoot(cwd) ?? path.resolve(cwd);
-  return { dir: path.join(dataDir(env), 'unregistered', root.replace(/[^a-zA-Z0-9]/g, '-').slice(-120), 'handoff'), label: 'незареєстрована тека' };
+  return { dir: path.join(dataDir(env), 'unregistered', root.replace(/[^a-zA-Z0-9]/g, '-').slice(-120), 'handoff'), label: 'unregistered folder' };
 }
 
-// ---------- транскрипт ----------
+// ---------- transcript ----------
 
-/** Останні TAIL_BYTES файлу цілими рядками — SessionEnd має обмежений час. */
+/** The last TAIL_BYTES of the file as whole lines — SessionEnd has limited time. */
 export function readTail(file: string, bytes = TAIL_BYTES): string[] {
   const fd = openSync(file, 'r');
   try {
@@ -52,7 +52,7 @@ export function readTail(file: string, bytes = TAIL_BYTES): string[] {
     const buf = Buffer.alloc(size - start);
     readSync(fd, buf, 0, buf.length, start);
     const lines = buf.toString('utf8').split(/\r?\n/);
-    if (start > 0) lines.shift(); // перший рядок обрізаний
+    if (start > 0) lines.shift(); // the first line is cut
     return lines.filter(Boolean);
   } finally {
     closeSync(fd);
@@ -79,14 +79,14 @@ function textOf(content: unknown): string {
   return '';
 }
 
-/** Запис бази знань: під `<дані>/projects/<клієнт>/<проєкт|_shared>/knowledge/` або за типовим шляхом. */
+/** Knowledge record: under `<data>/projects/<client>/<project|_shared>/knowledge/` or the default path. */
 function knowledgeKey(p: string, env: NodeJS.ProcessEnv): string | undefined {
   const rel = path.relative(path.join(dataDir(env), 'projects'), path.resolve(p)).split(path.sep);
   if (rel.length >= 4 && rel[0] !== '..' && rel[2] === 'knowledge' && p.endsWith('.md')) {
-    return `${rel[1] === '_shared' ? 'клієнт' : 'проєкт'}: ${rel.slice(3).join('/').replace(/\.md$/, '')}`;
+    return `${rel[1] === '_shared' ? 'client' : 'project'}: ${rel.slice(3).join('/').replace(/\.md$/, '')}`;
   }
   const k = KNOWLEDGE.exec(p);
-  return k ? `${k[1] === '_shared' ? 'клієнт' : 'проєкт'}: ${(k[2] as string).replace(/\\/g, '/')}` : undefined;
+  return k ? `${k[1] === '_shared' ? 'client' : 'project'}: ${(k[2] as string).replace(/\\/g, '/')}` : undefined;
 }
 
 export function extractFacts(lines: string[], cwd: string, env: NodeJS.ProcessEnv = process.env): SessionFacts {
@@ -161,7 +161,7 @@ export function extractFacts(lines: string[], cwd: string, env: NodeJS.ProcessEn
   return f;
 }
 
-/** Гілка з .git/HEAD без запуску git. */
+/** Branch from .git/HEAD without running git. */
 export function branchOf(cwd: string): string | undefined {
   const gitDir = findGitDir(cwd);
   if (!gitDir || !existsSync(path.join(gitDir, 'HEAD'))) return undefined;
@@ -171,30 +171,30 @@ export function branchOf(cwd: string): string | undefined {
 }
 
 export function renderSnapshot(f: SessionFacts, meta: { trigger: Trigger; when: Date; label: string; branch?: string; candidates: number }): string {
-  const title = { compact: 'перед стисненням контексту', clear: 'перед /clear', manual: 'на вимогу' }[meta.trigger];
+  const title = { compact: 'before context compaction', clear: 'before /clear', manual: 'on request' }[meta.trigger];
   const mark = (s: string) => (s === 'completed' ? '[x]' : s === 'in_progress' ? '[~]' : '[ ]');
   const list = (xs: string[], max: number) => {
     const shown = xs.slice(-max);
     const more = xs.length - shown.length;
-    return shown.map((x) => `- ${x}`).join('\n') + (more > 0 ? `\n- … ще ${more}` : '');
+    return shown.map((x) => `- ${x}`).join('\n') + (more > 0 ? `\n- … ${more} more` : '');
   };
   const parts = [
-    `# Знімок сесії ${title} — ${meta.when.toISOString().slice(0, 16).replace('T', ' ')} UTC`,
-    `Проєкт: ${meta.label}${meta.branch ? ` · гілка: ${meta.branch}` : ''}`,
-    f.prompts.length ? `## Останні запити\n${list(f.prompts, 5)}` : '',
-    f.tasks.length ? `## Задачі\n${f.tasks.map((t) => `- ${mark(t.status)} ${t.text}`).join('\n')}` : '',
-    f.changed.length ? `## Змінені файли\n${list(f.changed, 20)}` : '',
-    f.read.length ? `## Прочитані файли\n${list(f.read, 15)}` : '',
-    f.knowledge.length ? `## Прочитані записи знань\n${list(f.knowledge, 10)}` : '',
-    meta.candidates ? `## Кандидати знань\n${meta.candidates} у _inbox — не затверджені.` : '',
-    f.lastReply ? `## Остання відповідь агента\n${oneLine(f.lastReply, 800)}` : '',
+    `# Session snapshot ${title} — ${meta.when.toISOString().slice(0, 16).replace('T', ' ')} UTC`,
+    `Project: ${meta.label}${meta.branch ? ` · branch: ${meta.branch}` : ''}`,
+    f.prompts.length ? `## Recent requests\n${list(f.prompts, 5)}` : '',
+    f.tasks.length ? `## Tasks\n${f.tasks.map((t) => `- ${mark(t.status)} ${t.text}`).join('\n')}` : '',
+    f.changed.length ? `## Changed files\n${list(f.changed, 20)}` : '',
+    f.read.length ? `## Read files\n${list(f.read, 15)}` : '',
+    f.knowledge.length ? `## Knowledge records read\n${list(f.knowledge, 10)}` : '',
+    meta.candidates ? `## Knowledge candidates\n${meta.candidates} in _inbox — not approved.` : '',
+    f.lastReply ? `## Last agent reply\n${oneLine(f.lastReply, 800)}` : '',
   ].filter(Boolean);
   let out = parts.join('\n\n');
   if (out.length > SNAPSHOT_LIMIT) out = out.slice(0, SNAPSHOT_LIMIT - 1) + '…';
   return out + '\n';
 }
 
-// ---------- збереження й відновлення ----------
+// ---------- saving and restoring ----------
 
 const stamp = (d: Date) => d.toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-');
 const shortId = (id: string) => id.replace(/[^\w-]/g, '').slice(0, 8) || 'nosession';
@@ -207,8 +207,8 @@ function countCandidates(place: Place): number {
 export function saveSnapshot(input: HookInput, trigger: Exclude<Trigger, 'manual'>, env: NodeJS.ProcessEnv = process.env, now = new Date()): HookOutcome {
   const cwd = typeof input.cwd === 'string' ? input.cwd : undefined;
   const transcript = typeof input.transcript_path === 'string' ? input.transcript_path : undefined;
-  if (!cwd || !transcript) return { kind: 'degrade', reason: 'у вході немає cwd чи transcript_path — знімок не збережено' };
-  if (!existsSync(transcript)) return { kind: 'degrade', reason: 'транскрипт не знайдено — знімок не збережено' };
+  if (!cwd || !transcript) return { kind: 'degrade', reason: 'no cwd or transcript_path in input — snapshot not saved' };
+  if (!existsSync(transcript)) return { kind: 'degrade', reason: 'transcript not found — snapshot not saved' };
   const place = handoffPlace(cwd, env);
   const facts = extractFacts(readTail(transcript), cwd, env);
   const text = renderSnapshot(facts, { trigger, when: now, label: place.label, branch: branchOf(cwd), candidates: countCandidates(place) });
@@ -218,7 +218,7 @@ export function saveSnapshot(input: HookInput, trigger: Exclude<Trigger, 'manual
   return { kind: 'pass' };
 }
 
-/** Лишає останні KEEP_AUTO автоматичних знімків; ручні handoff не чіпає. */
+/** Keeps the last KEEP_AUTO automatic snapshots; manual handoffs are not touched. */
 export function prune(dir: string): void {
   const auto = readdirSync(dir).filter((x) => /-(compact|clear)-[\w-]+\.md$/.test(x)).sort();
   for (const old of auto.slice(0, Math.max(0, auto.length - KEEP_AUTO))) rmSync(path.join(dir, old), { force: true });
@@ -242,14 +242,14 @@ export function restore(input: HookInput, env: NodeJS.ProcessEnv = process.env, 
     const id = shortId(String(input.session_id ?? ''));
     const file = latest(place.dir, new RegExp(`-compact-${id}\\.md$`), 3_600_000, now);
     if (!file) return { kind: 'pass' };
-    return { kind: 'context', text: `Знімок af-handoff, збережений перед стисненням (доповнює підсумок стиснення):\n\n${readFileSync(file, 'utf8').trim()}` };
+    return { kind: 'context', text: `af-handoff snapshot saved before compaction (complements the compaction summary):\n\n${readFileSync(file, 'utf8').trim()}` };
   }
   if (source === 'clear') {
     const file = latest(place.dir, /-clear-[\w-]+\.md$/, CLEAR_WINDOW_MS, now);
-    return file ? { kind: 'context', text: `Є знімок попередньої сесії перед /clear: ${file}. Прочитай його, лише якщо користувач продовжує ту саму роботу.` } : { kind: 'pass' };
+    return file ? { kind: 'context', text: `There is a snapshot of the previous session before /clear: ${file}. Read it only if the user continues the same work.` } : { kind: 'pass' };
   }
   const manual = latest(place.dir, /-manual(-[\w-]+)?\.md$/, MANUAL_WINDOW_MS, now);
-  return manual ? { kind: 'context', text: `Останній handoff проєкту: ${manual}. Прочитай, якщо користувач повертається до незавершеної роботи.` } : { kind: 'pass' };
+  return manual ? { kind: 'context', text: `Latest project handoff: ${manual}. Read it if the user returns to unfinished work.` } : { kind: 'pass' };
 }
 
 export { KNOWLEDGE as KNOWLEDGE_PATH_RE };

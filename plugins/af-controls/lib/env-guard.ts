@@ -1,13 +1,13 @@
 /**
- * env-guard (PreToolUse): забороняє агенту читати й редагувати файли оточення (.env),
- * щоб секрети не потрапляли в контекст (CLAUDE.md: «Ніколи не читати й не виводити секрети»).
+ * env-guard (PreToolUse): forbids the agent to read and edit environment files (.env)
+ * so secrets never reach the context (CLAUDE.md: "Never read or print secrets").
  *
- * Блокуються: `.env`, `.env.<будь-що>`, `<будь-що>.env` і `.envrc` (direnv).
- * Дозволені шаблони без секретів: `.env.example`, `.env.sample`, `.env.template`, `.env.dist`.
+ * Blocked: `.env`, `.env.<anything>`, `<anything>.env` and `.envrc` (direnv).
+ * Allowed secret-free templates: `.env.example`, `.env.sample`, `.env.template`, `.env.dist`.
  *
- * Обмеження: команди Bash (наприклад, `cat .env`) цей хук не розбирає.
+ * Limitation: Bash commands (e.g. `cat .env`) are not parsed by this hook.
  *
- * Точка входу хука — hooks/env-guard.ts.
+ * Hook entry point — hooks/env-guard.ts.
  */
 import path from 'node:path';
 import type { HookInput, HookOutcome } from './shared/hook-runtime.ts';
@@ -16,10 +16,10 @@ export const GUARDED_TOOLS = new Set(['Read', 'Edit', 'Write', 'MultiEdit', 'Not
 const SAFE_SUFFIXES = new Set(['example', 'sample', 'template', 'dist']);
 
 export const DENY_REASON =
-  'Читання й редагування файлів оточення (.env) заборонене — секрети не мають потрапляти в контекст. ' +
-  'Якщо потрібна структура змінних, використайте .env.example або спитайте користувача.';
+  'Reading and editing environment files (.env) is forbidden — secrets must not reach the context. ' +
+  'If you need the variable structure, use .env.example or ask the user.';
 
-/** Чи є ім’я файлу файлом оточення з потенційними секретами. */
+/** Whether a file name is an environment file that may hold secrets. */
 export function isEnvFile(filePath: string): boolean {
   const base = path.basename(filePath.replace(/\\/g, '/')).toLowerCase();
   if (base === '.env' || base === '.envrc') return true;
@@ -28,15 +28,15 @@ export function isEnvFile(filePath: string): boolean {
 }
 
 export function decide(input: HookInput): HookOutcome {
-  if (typeof input.tool_name !== 'string') return { kind: 'degrade', reason: 'у вході немає tool_name' };
+  if (typeof input.tool_name !== 'string') return { kind: 'degrade', reason: 'no tool_name in input' };
   if (!GUARDED_TOOLS.has(input.tool_name)) return { kind: 'pass' };
   const toolInput = input.tool_input;
   if (typeof toolInput !== 'object' || toolInput === null) {
-    return { kind: 'degrade', reason: `у вході ${input.tool_name} немає tool_input` };
+    return { kind: 'degrade', reason: `no tool_input in ${input.tool_name} input` };
   }
   const target = (toolInput as Record<string, unknown>)[input.tool_name === 'NotebookEdit' ? 'notebook_path' : 'file_path'];
   if (typeof target !== 'string' || target === '') {
-    return { kind: 'degrade', reason: `у вході ${input.tool_name} немає шляху до файлу` };
+    return { kind: 'degrade', reason: `no file path in ${input.tool_name} input` };
   }
   return isEnvFile(target) ? { kind: 'deny', reason: DENY_REASON } : { kind: 'pass' };
 }

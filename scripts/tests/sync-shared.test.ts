@@ -23,7 +23,7 @@ test('sync створює копії із заголовком, після чо�
   const r = syncShared(repo.root, 'write');
   assert.deepEqual(r.errors, []);
   assert.equal(r.changed.length, 2);
-  assert.match(readFileSync(copy('af-core'), 'utf8'), /^\/\/ Згенеровано з shared\/util\.ts/);
+  assert.match(readFileSync(copy('af-core'), 'utf8'), /^\/\/ Generated from shared\/util\.ts/);
   assert.equal(check().status, 0);
 });
 

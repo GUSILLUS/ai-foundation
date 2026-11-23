@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 /**
- * Аналізатор історії сесій Claude Code (af-metrics, ADR 0002). Лише читає транскрипти.
+ * Claude Code session history analyzer (af-metrics, ADR 0002). Reads transcripts only.
  *
- *   (без прапорців)      базова лінія метрик → baseline-<дата>.json і .md
- *   --inventory          опис даних агрегатами (звіт можна пересилати для аналізу схеми)
- *   --since <YYYY-MM-DD> лише сесії, що почалися з цієї дати
- *   --anonymize          назви проєктів → project-1, project-2, …
- *   --config-dir <dir>   тека Claude Code (за замовчуванням CLAUDE_CONFIG_DIR або ~/.claude)
- *   --out <dir>          куди писати звіт (за замовчуванням ~/ai-foundation-data/metrics)
+ *   (no flags)           metrics baseline → baseline-<date>.json and .md
+ *   --inventory          data description in aggregates (the report can be shared for schema analysis)
+ *   --since <YYYY-MM-DD> only sessions that started on or after this date
+ *   --anonymize          project names → project-1, project-2, …
+ *   --config-dir <dir>   Claude Code folder (default CLAUDE_CONFIG_DIR or ~/.claude)
+ *   --out <dir>          where to write the report (default ~/ai-foundation-data/metrics)
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -30,7 +30,7 @@ const { values } = parseArgs({
 let since: string | undefined;
 if (values.since !== undefined) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(values.since) || Number.isNaN(Date.parse(values.since))) {
-    console.error('--since очікує дату у форматі YYYY-MM-DD');
+    console.error('--since expects a date in YYYY-MM-DD format');
     process.exit(2);
   }
   since = new Date(values.since).toISOString();
@@ -39,7 +39,7 @@ if (values.since !== undefined) {
 const config = resolveConfigDir(values['config-dir']);
 const projectsDir = path.join(config.dir, 'projects');
 if (!existsSync(projectsDir)) {
-  console.error(`Транскриптів не знайдено: немає теки projects у ${config.source === 'default' ? '~/.claude' : 'вказаній теці Claude Code'}.`);
+  console.error(`No transcripts found: no projects folder in ${config.source === 'default' ? '~/.claude' : 'the given Claude Code folder'}.`);
   process.exit(1);
 }
 
@@ -53,8 +53,8 @@ if (values.inventory) {
   const outFile = path.join(outDir, `inventory-${today}.json`);
   writeFileSync(outFile, JSON.stringify(inv, null, 2) + '\n');
   console.log(formatInventory(inv));
-  console.log(`\nЗвіт: ${outFile}`);
-  console.log('Звіт не містить текстів, шляхів і назв проєктів — його можна пересилати для аналізу схеми.');
+  console.log(`\nReport: ${outFile}`);
+  console.log('The report contains no texts, paths or project names — it can be shared for schema analysis.');
 } else {
   const sessions = await collectSessions(files, projectsDir, { since });
   const report = buildReport(sessions, { anonymize: values.anonymize, analyzer: analyzerName() });
@@ -62,13 +62,13 @@ if (values.inventory) {
   writeFileSync(`${base}.json`, JSON.stringify(report, null, 2) + '\n');
   writeFileSync(`${base}.md`, formatReport(report));
   const t = report.totals;
-  console.log(`Сесій: ${t.sessions}, промптів людини: ${t.humanPrompts}, активних годин: ${t.activeHours}`);
-  console.log(`  промпти за origin.kind: ${t.promptBasis.origin ?? 0}, за promptSource: ${t.promptBasis.promptSource ?? 0}, без позначок: ${t.promptBasis.fallback ?? 0}; інші: ${JSON.stringify(t.otherPrompts)}; відкинуті службові: ${JSON.stringify(t.excludedUserRecords)}`);
-  if (t.promptBasis.fallback) console.log(`  без позначок (версія · форма вмісту): ${JSON.stringify(t.fallbackPrompts)}`);
-  console.log(`Вартість (оцінка Claude Code): $${t.costUSD.toFixed(2)}; відмов: ${t.rejections}; помилок інструментів: ${t.toolErrors}`);
-  console.log(`Ходи з правками: ${t.editTurns}, раунди правок: ${t.editRounds} (${t.editRoundRate === null ? '—' : (t.editRoundRate * 100).toFixed(1) + '%'})`);
-  console.log(`\nЗвіт: ${base}.md і .json`);
-  if (!values.anonymize) console.log('Звіт містить назви проєктів. Щоб поділитися, запустіть з --anonymize.');
+  console.log(`Sessions: ${t.sessions}, human prompts: ${t.humanPrompts}, active hours: ${t.activeHours}`);
+  console.log(`  prompts by origin.kind: ${t.promptBasis.origin ?? 0}, by promptSource: ${t.promptBasis.promptSource ?? 0}, unlabeled: ${t.promptBasis.fallback ?? 0}; other: ${JSON.stringify(t.otherPrompts)}; dropped service records: ${JSON.stringify(t.excludedUserRecords)}`);
+  if (t.promptBasis.fallback) console.log(`  unlabeled (version · content shape): ${JSON.stringify(t.fallbackPrompts)}`);
+  console.log(`Cost (Claude Code estimate): $${t.costUSD.toFixed(2)}; denials: ${t.rejections}; tool errors: ${t.toolErrors}`);
+  console.log(`Edit turns: ${t.editTurns}, edit rounds: ${t.editRounds} (${t.editRoundRate === null ? '—' : (t.editRoundRate * 100).toFixed(1) + '%'})`);
+  console.log(`\nReport: ${base}.md and .json`);
+  if (!values.anonymize) console.log('The report contains project names. To share it, run with --anonymize.');
 }
 
 function analyzerName(): string {

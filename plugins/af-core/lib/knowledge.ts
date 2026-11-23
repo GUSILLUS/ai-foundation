@@ -1,6 +1,6 @@
 /**
- * База знань проєкту (ADR 0004): реєстр, дерево записів, індекси, застарівання, auto memory.
- * Детерміновані частини скіла project-knowledge; зміст записів пише агент з мого затвердження.
+ * Project knowledge base (ADR 0004): registry, record tree, indexes, staleness, auto memory.
+ * Deterministic parts of the project-knowledge skill; the agent writes record content with the user's approval.
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
@@ -31,13 +31,13 @@ export const CARD_END = '<!-- af:knowledge:end -->';
 // ---------- frontmatter ----------
 
 export interface Record_ {
-  file: string; // абсолютний шлях
-  rel: string; // від кореня knowledge/, зі слешами
+  file: string; // absolute path
+  rel: string; // from the knowledge/ root, with forward slashes
   fields: Record<string, string | string[]>;
   lines: number;
 }
 
-/** Мінімальний YAML: `key: value`, `key: [a, b]`, списки `- item`. */
+/** Minimal YAML: `key: value`, `key: [a, b]`, `- item` lists. */
 export function parseFrontmatter(text: string): { fields: Record<string, string | string[]>; present: boolean } {
   const lines = text.replace(/^﻿/, '').replace(/\r\n/g, '\n').split('\n');
   const fields: Record<string, string | string[]> = {};
@@ -73,7 +73,7 @@ function unquote(s: string): string {
 const str = (v: string | string[] | undefined) => (typeof v === 'string' ? v : '');
 const list = (v: string | string[] | undefined) => (Array.isArray(v) ? v : typeof v === 'string' && v ? [v] : []);
 
-// ---------- розташування ----------
+// ---------- locations ----------
 
 export interface Location {
   client: string;
@@ -97,7 +97,7 @@ export function locate(entry: Pick<ProjectEntry, 'client' | 'project'>, env: Nod
   };
 }
 
-/** Git remote (origin першим) для теки; порожньо, якщо немає git. */
+/** Git remotes (origin first) for a folder; empty without git. */
 export function remotesOf(cwd: string): string[] {
   const gitDir = findGitDir(cwd);
   if (!gitDir) return [];
@@ -105,15 +105,15 @@ export function remotesOf(cwd: string): string[] {
   return existsSync(cfg) ? readRemotes(readFileSync(cfg, 'utf8')) : [];
 }
 
-// ---------- реєстрація ----------
+// ---------- registration ----------
 
 export type RegisterResult =
   | { ok: true; created: boolean; entry: ProjectEntry; message: string }
   | { ok: false; message: string };
 
 /**
- * Дописати проєкт у projects.json. Наявні записи ніколи не перезаписуються:
- * якщо remote чи шлях уже зареєстровано — повертається наявний запис.
+ * Append a project to projects.json. Existing entries are never overwritten:
+ * if the remote or path is already registered, the existing entry is returned.
  */
 export function registerProject(
   cwd: string,
@@ -122,22 +122,22 @@ export function registerProject(
   env: NodeJS.ProcessEnv = process.env,
 ): RegisterResult {
   if (!SLUG.test(client) || !SLUG.test(project)) {
-    return { ok: false, message: 'client і project — slug: a-z, 0-9, -, _ (до 64 символів), з літери чи цифри' };
+    return { ok: false, message: 'client and project are slugs: a-z, 0-9, -, _ (up to 64 characters), starting with a letter or digit' };
   }
-  if (project === '_shared') return { ok: false, message: '_shared — зарезервована назва для спільних знань клієнта' };
+  if (project === '_shared') return { ok: false, message: '_shared is reserved for client-shared knowledge' };
   const root = dataDir(env);
   const file = path.join(root, 'projects.json');
   const reg = readRegistry(root);
-  if (!reg.ok && !reg.missing) return { ok: false, message: `${reg.error}; виправте файл вручну — скіл його не перезаписує` };
+  if (!reg.ok && !reg.missing) return { ok: false, message: `${reg.error}; fix the file by hand — the skill does not overwrite it` };
   const projects = reg.ok ? reg.projects : [];
 
   const existing = resolveProject(cwd, projects);
   if (existing.kind === 'found') {
-    return { ok: true, created: false, entry: existing.entry, message: `уже зареєстровано як ${existing.entry.client}/${existing.entry.project}` };
+    return { ok: true, created: false, entry: existing.entry, message: `already registered as ${existing.entry.client}/${existing.entry.project}` };
   }
-  if (existing.kind === 'ambiguous') return { ok: false, message: 'тека вже відповідає кільком записам у projects.json — виправте реєстр вручну' };
+  if (existing.kind === 'ambiguous') return { ok: false, message: 'the folder already matches several entries in projects.json — fix the registry by hand' };
   if (projects.some((p) => p.client === client && p.project === project)) {
-    return { ok: false, message: `${client}/${project} уже є в реєстрі з іншим remote чи шляхом — оберіть іншу назву або виправте реєстр вручну` };
+    return { ok: false, message: `${client}/${project} is already registered with another remote or path — choose another name or fix the registry by hand` };
   }
 
   const remotes = remotesOf(cwd).map(normalizeRemote);
@@ -147,7 +147,7 @@ export function registerProject(
     remotes: remotes.slice(0, 1),
     paths: remotes.length ? [] : [path.resolve(cwd)],
   };
-  // Пишемо сирий JSON наново лише з доданим записом: інші поля файлу зберігаються.
+  // Rewrite the raw JSON with only the new entry added: other fields of the file are kept.
   let raw: { version?: number; projects?: unknown[]; [k: string]: unknown } = { version: 1, projects: [] };
   if (existsSync(file)) raw = JSON.parse(readFileSync(file, 'utf8').replace(/^﻿/, '')) as typeof raw;
   raw.projects = [...(raw.projects ?? []), { client, project, remotes: entry.remotes, paths: entry.paths }];
@@ -155,13 +155,13 @@ export function registerProject(
   const tmp = `${file}.tmp-${process.pid}`;
   writeFileSync(tmp, JSON.stringify(raw, null, 2) + '\n');
   renameSync(tmp, file);
-  const by = entry.remotes.length ? `remote ${entry.remotes[0]}` : `шлях ${entry.paths[0]}`;
-  return { ok: true, created: true, entry, message: `зареєстровано ${client}/${project} за ${by}` };
+  const by = entry.remotes.length ? `remote ${entry.remotes[0]}` : `path ${entry.paths[0]}`;
+  return { ok: true, created: true, entry, message: `registered ${client}/${project} by ${by}` };
 }
 
-// ---------- дерево знань ----------
+// ---------- knowledge tree ----------
 
-/** Записи дерева: усі *.md, крім службових (`_…`) і тек `_inbox`, `.…`. */
+/** Tree records: all *.md except service files (`_…`) and `_inbox`, `.…` folders. */
 export function readRecords(knowledgeDir: string): Record_[] {
   const out: Record_[] = [];
   const walk = (dir: string) => {
@@ -185,15 +185,15 @@ export function readRecords(knowledgeDir: string): Record_[] {
   return out;
 }
 
-/** Проблеми записів: без summary, невідомий type, без джерел, задовгі. */
+/** Record issues: no summary, unknown type, no sources, too long. */
 export function lintRecords(records: Record_[]): string[] {
   const issues: string[] = [];
   for (const r of records) {
-    if (!str(r.fields.summary)) issues.push(`${r.rel}: немає summary`);
+    if (!str(r.fields.summary)) issues.push(`${r.rel}: no summary`);
     const type = str(r.fields.type);
-    if (!(RECORD_TYPES as readonly string[]).includes(type)) issues.push(`${r.rel}: type "${type}" — очікується ${RECORD_TYPES.join(', ')}`);
-    if (list(r.fields.sources).length === 0) issues.push(`${r.rel}: немає sources`);
-    if (r.lines > RECORD_MAX_LINES) issues.push(`${r.rel}: ${r.lines} рядків, ліміт ${RECORD_MAX_LINES} — розбийте на підтеми`);
+    if (!(RECORD_TYPES as readonly string[]).includes(type)) issues.push(`${r.rel}: type "${type}" — expected ${RECORD_TYPES.join(', ')}`);
+    if (list(r.fields.sources).length === 0) issues.push(`${r.rel}: no sources`);
+    if (r.lines > RECORD_MAX_LINES) issues.push(`${r.rel}: ${r.lines} lines, limit ${RECORD_MAX_LINES} — split into subtopics`);
   }
   return issues;
 }
@@ -204,21 +204,21 @@ export interface Staleness {
   reason?: string;
 }
 
-/** Чи змінювався код під `paths` запису після коміту з `verified` (`2026-11-21 abc1234`). */
+/** Whether code under a record's `paths` changed after the commit in `verified` (`2026-11-21 abc1234`). */
 export function staleness(records: Record_[], repoDir: string): Staleness[] {
   return records.map((r) => {
     const paths = list(r.fields.paths);
     const commit = /\b([0-9a-f]{7,40})\b/.exec(str(r.fields.verified))?.[1];
-    if (paths.length === 0) return { rel: r.rel, state: 'unknown', reason: 'немає paths' };
-    if (!commit) return { rel: r.rel, state: 'unknown', reason: 'у verified немає коміту' };
+    if (paths.length === 0) return { rel: r.rel, state: 'unknown', reason: 'no paths' };
+    if (!commit) return { rel: r.rel, state: 'unknown', reason: 'no commit in verified' };
     const g = spawnSync('git', ['-C', repoDir, 'log', '-1', '--format=%h', `${commit}..HEAD`, '--', ...paths], {
       encoding: 'utf8',
       windowsHide: true,
       timeout: 20_000,
     });
-    if (g.status !== 0) return { rel: r.rel, state: 'unknown', reason: `git не знає коміт ${commit}` };
+    if (g.status !== 0) return { rel: r.rel, state: 'unknown', reason: `git does not know commit ${commit}` };
     return g.stdout.trim()
-      ? { rel: r.rel, state: 'stale', reason: `змінено після ${commit} (останній ${g.stdout.trim()})` }
+      ? { rel: r.rel, state: 'stale', reason: `changed after ${commit} (latest ${g.stdout.trim()})` }
       : { rel: r.rel, state: 'fresh' };
   });
 }
@@ -228,13 +228,13 @@ function title(name: string): string {
 }
 
 /**
- * Згенерувати `_topic.md` у кожній теці (вступний абзац, написаний руками, зберігається —
- * перезаписується лише блок між маркерами) і `_index.md` з усім деревом.
+ * Generate `_topic.md` in every folder (the hand-written intro paragraph is kept —
+ * only the block between markers is rewritten) and `_index.md` with the whole tree.
  */
 export function buildIndex(knowledgeDir: string, stale: Map<string, Staleness> = new Map()): { written: string[] } {
   const records = readRecords(knowledgeDir);
   const written: string[] = [];
-  const mark = (rel: string) => (stale.get(rel)?.state === 'stale' ? ' ⚠ може бути застарілим' : '');
+  const mark = (rel: string) => (stale.get(rel)?.state === 'stale' ? ' ⚠ may be stale' : '');
 
   const dirs = new Set<string>(['']);
   for (const r of records) {
@@ -248,8 +248,8 @@ export function buildIndex(knowledgeDir: string, stale: Map<string, Staleness> =
     const direct = children.filter((r) => !r.rel.slice(dir.length + 1).includes('/'));
     const subdirs = [...dirs].filter((d) => d.startsWith(dir + '/') && !d.slice(dir.length + 1).includes('/')).sort();
     const lines = [
-      ...subdirs.map((d) => `- [[${d}/_topic]] — ${topicSummary(path.join(knowledgeDir, ...d.split('/'))) || 'підтема'}`),
-      ...direct.map((r) => `- [[${r.rel.replace(/\.md$/, '')}]] — ${str(r.fields.summary) || '(без summary)'}${mark(r.rel)}`),
+      ...subdirs.map((d) => `- [[${d}/_topic]] — ${topicSummary(path.join(knowledgeDir, ...d.split('/'))) || 'subtopic'}`),
+      ...direct.map((r) => `- [[${r.rel.replace(/\.md$/, '')}]] — ${str(r.fields.summary) || '(no summary)'}${mark(r.rel)}`),
     ];
     const file = path.join(abs, '_topic.md');
     const generated = `${GEN_START}\n${lines.join('\n')}\n${GEN_END}`;
@@ -260,13 +260,13 @@ export function buildIndex(knowledgeDir: string, stale: Map<string, Staleness> =
       const b = old.indexOf(GEN_END);
       text = a >= 0 && b > a ? old.slice(0, a) + generated + old.slice(b + GEN_END.length) : `${old.trimEnd()}\n\n${generated}\n`;
     } else {
-      text = `# ${title(path.basename(abs))}\n\n<Один абзац: що в цій гілці.>\n\n${generated}\n`;
+      text = `# ${title(path.basename(abs))}\n\n<One paragraph: what this branch holds.>\n\n${generated}\n`;
     }
     writeFileSync(file, text);
     written.push(file);
   }
 
-  const tree: string[] = ['# Дерево знань', '', '_Генерується скриптом `knowledge.ts index`; руками не редагувати._', ''];
+  const tree: string[] = ['# Knowledge tree', '', '_Generated by `knowledge.ts index`; do not edit by hand._', ''];
   const emit = (dir: string, depth: number) => {
     const pad = '  '.repeat(depth);
     for (const d of [...dirs].filter((x) => x && x.startsWith(dir ? dir + '/' : '') && !x.slice(dir ? dir.length + 1 : 0).includes('/')).sort()) {
@@ -279,7 +279,7 @@ export function buildIndex(knowledgeDir: string, stale: Map<string, Staleness> =
     }
   };
   emit('', 0);
-  if (records.length === 0) tree.push('Записів поки немає.');
+  if (records.length === 0) tree.push('No records yet.');
   mkdirSync(knowledgeDir, { recursive: true });
   const indexFile = path.join(knowledgeDir, '_index.md');
   writeFileSync(indexFile, tree.join('\n') + '\n');
@@ -287,7 +287,7 @@ export function buildIndex(knowledgeDir: string, stale: Map<string, Staleness> =
   return { written };
 }
 
-/** Перший абзац `_topic.md` після заголовка, якщо він не шаблонний. */
+/** First paragraph of `_topic.md` after the heading, unless it is the template placeholder. */
 function topicSummary(dir: string): string {
   const file = path.join(dir, '_topic.md');
   if (!existsSync(file)) return '';
@@ -298,7 +298,7 @@ function topicSummary(dir: string): string {
   return (para ?? '').replace(/\s+/g, ' ').slice(0, 140);
 }
 
-/** Розділ «Знання» картки: два верхні рівні дерева проєкту й спільного клієнта, між маркерами. */
+/** The card's "Knowledge" section: the top two levels of the project and client-shared trees, between markers. */
 export function cardKnowledgeSection(loc: Location): string {
   const top = (k: string, label: string) => {
     if (!existsSync(k)) return [];
@@ -314,8 +314,8 @@ export function cardKnowledgeSection(loc: Location): string {
     const loose = recs.filter((r) => !r.rel.includes('/')).map((r) => `- [[${r.rel.replace(/\.md$/, '')}]] — ${str(r.fields.summary)}`);
     return rows.length || loose.length ? [`${label}:`, ...rows, ...loose] : [];
   };
-  const lines = [...top(loc.knowledgeDir, 'Проєкт'), ...top(loc.sharedDir, 'Спільне клієнта')];
-  return `${CARD_START}\n${lines.length ? lines.join('\n') : 'Записів знань поки немає.'}\n${CARD_END}`;
+  const lines = [...top(loc.knowledgeDir, 'Project'), ...top(loc.sharedDir, 'Client shared')];
+  return `${CARD_START}\n${lines.length ? lines.join('\n') : 'No knowledge records yet.'}\n${CARD_END}`;
 }
 
 export function updateCardKnowledge(loc: Location): boolean {
@@ -324,14 +324,14 @@ export function updateCardKnowledge(loc: Location): boolean {
   const section = cardKnowledgeSection(loc);
   const a = old.indexOf(CARD_START);
   const b = old.indexOf(CARD_END);
-  const text = a >= 0 && b > a ? old.slice(0, a) + section + old.slice(b + CARD_END.length) : `${old.trimEnd()}\n\n## Знання\n\n${section}\n`;
+  const text = a >= 0 && b > a ? old.slice(0, a) + section + old.slice(b + CARD_END.length) : `${old.trimEnd()}\n\n## Knowledge\n\n${section}\n`;
   writeFileSync(loc.cardFile, text);
   return true;
 }
 
 // ---------- auto memory Claude Code ----------
 
-/** Тека auto memory: `<config>/projects/<корінь репо, не-алфанумерика → ->/memory`. */
+/** Auto memory folder: `<config>/projects/<repo root, non-alphanumerics → ->/memory`. */
 export function autoMemoryDir(cwd: string, env: NodeJS.ProcessEnv = process.env): string {
   const config = env.CLAUDE_CONFIG_DIR ?? path.join(homedir(), '.claude');
   const gitDir = findGitDir(cwd);

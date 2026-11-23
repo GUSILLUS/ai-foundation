@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 /**
- * Детермінована частина скіла project-knowledge (ADR 0004). Завжди завершується з кодом 0,
- * а проблеми друкує текстом: скіл викликає `where` під час завантаження, і збій там зірвав би скіл.
+ * Deterministic part of the project-knowledge skill (ADR 0004). Always exits with code 0
+ * and prints problems as text: the skill calls `where` while loading, and a failure there would break the skill.
  *
- *   where                              що відомо про поточну теку
- *   register --client <c> --project <p>  дописати проєкт у projects.json (наявне не перезаписує)
- *   index                              _topic.md, _index.md, розділ «Знання» картки, перевірка записів
- *   stale                              записи, код під якими змінився після перевірки
+ *   where                              what is known about the current folder
+ *   register --client <c> --project <p>  append the project to projects.json (never overwrites existing entries)
+ *   index                              _topic.md, _index.md, the card's "Knowledge" section, record checks
+ *   stale                              records whose code changed after verification
  *
- * Спільні опції: --cwd <тека> (за замовчуванням — поточна).
+ * Common options: --cwd <folder> (default — current).
  */
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
@@ -50,67 +50,67 @@ try {
     case 'where': {
       const { reg, res } = current();
       const remote = remotesOf(cwd)[0];
-      say(`Тека: ${cwd}`, `Git remote: ${remote ? normalizeRemote(remote) : 'немає'}`, `Дані: ${dataDir()}`);
+      say(`Folder: ${cwd}`, `Git remote: ${remote ? normalizeRemote(remote) : 'none'}`, `Data: ${dataDir()}`);
       if (!reg.ok) {
-        say(reg.missing ? 'Реєстр: projects.json ще немає — почніть з реєстрації.' : `Реєстр: ${reg.error} — виправте вручну, скіл його не перезаписує.`);
+        say(reg.missing ? 'Registry: no projects.json yet — start with register.' : `Registry: ${reg.error} — fix it by hand, the skill does not overwrite it.`);
         break;
       }
       if (!res || res.kind !== 'found') {
-        say(res?.kind === 'ambiguous' ? 'Проєкт: тека відповідає кільком записам реєстру — виправте вручну.' : 'Проєкт: не зареєстровано — почніть з реєстрації.');
+        say(res?.kind === 'ambiguous' ? 'Project: the folder matches several registry entries — fix it by hand.' : 'Project: not registered — start with register.');
         break;
       }
       const loc = locate(res.entry);
       const card = existsSync(loc.cardFile) ? readFileSync(loc.cardFile, 'utf8').length : -1;
       const mem = autoMemoryDir(cwd);
       say(
-        `Проєкт: ${loc.client}/${loc.project} (знайдено за ${res.by === 'remote' ? 'remote' : 'шляхом'})`,
-        `Картка: ${card < 0 ? `немає (${loc.cardFile})` : `${loc.cardFile} — ${card} / ${CARD_LIMIT} символів`}`,
-        `Знання проєкту: ${loc.knowledgeDir} — записів ${readRecords(loc.knowledgeDir).length}`,
-        `Спільне клієнта: ${loc.sharedDir} — записів ${readRecords(loc.sharedDir).length}`,
-        `Кандидати: проєкт ${countMd(path.join(loc.knowledgeDir, '_inbox'))}, клієнт ${countMd(path.join(loc.sharedDir, '_inbox'))}`,
-        `Auto memory: ${existsSync(mem) ? `${mem} — файлів ${countMd(mem)}` : 'немає'}`,
+        `Project: ${loc.client}/${loc.project} (found by ${res.by === 'remote' ? 'remote' : 'path'})`,
+        `Card: ${card < 0 ? `none (${loc.cardFile})` : `${loc.cardFile} — ${card} / ${CARD_LIMIT} characters`}`,
+        `Project knowledge: ${loc.knowledgeDir} — ${readRecords(loc.knowledgeDir).length} records`,
+        `Client shared: ${loc.sharedDir} — ${readRecords(loc.sharedDir).length} records`,
+        `Candidates: project ${countMd(path.join(loc.knowledgeDir, '_inbox'))}, client ${countMd(path.join(loc.sharedDir, '_inbox'))}`,
+        `Auto memory: ${existsSync(mem) ? `${mem} — ${countMd(mem)} files` : 'none'}`,
       );
       break;
     }
     case 'register': {
       if (!values.client || !values.project) {
-        say('Потрібні --client і --project.');
+        say('--client and --project are required.');
         break;
       }
       const r = registerProject(cwd, values.client, values.project);
-      say(r.ok ? r.message : `Не зареєстровано: ${r.message}`);
+      say(r.ok ? r.message : `Not registered: ${r.message}`);
       break;
     }
     case 'index':
     case 'stale': {
       const { res } = current();
       if (!res || res.kind !== 'found') {
-        say('Проєкт не зареєстровано — спершу register.');
+        say('Project not registered — run register first.');
         break;
       }
       const loc = locate(res.entry);
       const out: string[] = [];
-      for (const [label, dir] of [['проєкт', loc.knowledgeDir], ['клієнт', loc.sharedDir]] as const) {
+      for (const [label, dir] of [['project', loc.knowledgeDir], ['client', loc.sharedDir]] as const) {
         const records = readRecords(dir);
         const st = staleness(records, cwd);
         const stale = st.filter((s) => s.state === 'stale');
         if (cmd === 'stale') {
-          out.push(`${label}: застарілих ${stale.length} з ${records.length}`, ...stale.map((s) => `  ⚠ ${s.rel} — ${s.reason}`));
+          out.push(`${label}: ${stale.length} of ${records.length} stale`, ...stale.map((s) => `  ⚠ ${s.rel} — ${s.reason}`));
           out.push(...st.filter((s) => s.state === 'unknown').map((s) => `  ? ${s.rel} — ${s.reason}`));
           continue;
         }
         if (!existsSync(dir) && records.length === 0) continue;
         buildIndex(dir, new Map(st.map((s) => [s.rel, s])));
         const issues = lintRecords(records);
-        out.push(`${label}: записів ${records.length}, застарілих ${stale.length}`, ...issues.map((i) => `  ✘ ${i}`));
+        out.push(`${label}: ${records.length} records, ${stale.length} stale`, ...issues.map((i) => `  ✘ ${i}`));
       }
-      if (cmd === 'index') out.push(updateCardKnowledge(loc) ? 'Картку: розділ «Знання» оновлено.' : 'Картки ще немає — розділ «Знання» не оновлено.');
+      if (cmd === 'index') out.push(updateCardKnowledge(loc) ? 'Card: "Knowledge" section updated.' : 'No card yet — "Knowledge" section not updated.');
       say(...out);
       break;
     }
     default:
-      say(`Невідома команда "${cmd}". Доступні: where, register, index, stale.`);
+      say(`Unknown command "${cmd}". Available: where, register, index, stale.`);
   }
 } catch (e) {
-  say(`Помилка: ${(e as Error).message}`);
+  say(`Error: ${(e as Error).message}`);
 }

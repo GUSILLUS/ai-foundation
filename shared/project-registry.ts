@@ -1,9 +1,9 @@
 /**
- * Реєстр проєктів AI Foundation (ADR 0004): хто власник теки — за git remote, запасний варіант — шлях.
- * Канонічне джерело — shared/project-registry.ts; копії в plugins/<плагін>/lib/shared/ (npm run sync).
+ * AI Foundation project registry (ADR 0004): who owns a folder — by git remote, falling back to the path.
+ * Canonical source — shared/project-registry.ts; copies in plugins/<plugin>/lib/shared/ (npm run sync).
  *
- * Лише читання файлів: git не запускається, мережі немає. Вгадувати проєкт за назвою теки не можна
- * (принцип 8, ізоляція клієнтів).
+ * Reads files only: git is not run, no network. Guessing a project by folder name is not allowed
+ * (principle 8, client isolation).
  */
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -17,14 +17,14 @@ export function dataDir(env: NodeJS.ProcessEnv = process.env): string {
 
 // ---------- git remote ----------
 
-/** Тека з `.git` (каталог або файл worktree) від `start` угору. */
+/** Folder with `.git` (a directory or a worktree file) from `start` upwards. */
 export function findGitDir(start: string): string | undefined {
   let dir = path.resolve(start);
   for (;;) {
     const dotGit = path.join(dir, '.git');
     if (existsSync(dotGit)) {
       if (statSync(dotGit).isDirectory()) return dotGit;
-      // worktree або submodule: файл `gitdir: <шлях>`
+      // worktree or submodule: a file `gitdir: <path>`
       const m = /^gitdir:\s*(.+)$/m.exec(readFileSync(dotGit, 'utf8'));
       if (m?.[1]) return path.resolve(dir, m[1].trim());
       return undefined;
@@ -35,7 +35,7 @@ export function findGitDir(start: string): string | undefined {
   }
 }
 
-/** Корінь робочої копії (тека з `.git` — каталогом чи файлом worktree) від `start` угору. */
+/** Working copy root (folder with `.git` — a directory or a worktree file) from `start` upwards. */
 export function findRepoRoot(start: string): string | undefined {
   let dir = path.resolve(start);
   for (;;) {
@@ -46,14 +46,14 @@ export function findRepoRoot(start: string): string | undefined {
   }
 }
 
-/** Конфіг репозиторію: для worktree — спільний (`commondir`). */
+/** Repository config: for a worktree — the shared one (`commondir`). */
 export function gitConfigPath(gitDir: string): string {
   const common = path.join(gitDir, 'commondir');
   if (existsSync(common)) return path.join(path.resolve(gitDir, readFileSync(common, 'utf8').trim()), 'config');
   return path.join(gitDir, 'config');
 }
 
-/** URL усіх remote з git config (спершу origin). */
+/** URLs of all remotes from git config (origin first). */
 export function readRemotes(configText: string): string[] {
   const out: Array<{ name: string; url: string }> = [];
   let current: string | undefined;
@@ -77,7 +77,7 @@ export function readRemotes(configText: string): string[] {
 /** `git@github.com:Acme/Portal.git`, `https://user@github.com/acme/portal` → `github.com/acme/portal`. */
 export function normalizeRemote(url: string): string {
   let u = url.trim();
-  const scp = /^(?:[^@/]+@)?([^:/]+):(?!\/)(.+)$/.exec(u); // scp-подібний ssh
+  const scp = /^(?:[^@/]+@)?([^:/]+):(?!\/)(.+)$/.exec(u); // scp-like ssh
   if (scp && !/^[a-z][a-z0-9+.-]*:\/\//i.test(u)) u = `${scp[1]}/${scp[2]}`;
   u = u
     .replace(/^[a-z][a-z0-9+.-]*:\/\//i, '')
@@ -88,13 +88,13 @@ export function normalizeRemote(url: string): string {
   return u.toLowerCase();
 }
 
-/** Шлях для порівняння: прямі слеші, без кінцевого слеша; на Windows — без регістру. */
+/** Path for comparison: forward slashes, no trailing slash; case-insensitive on Windows. */
 export function normalizePath(p: string, platform: NodeJS.Platform = process.platform): string {
   const s = p.replace(/\\/g, '/').replace(/\/+$/, '');
   return platform === 'win32' ? s.toLowerCase() : s;
 }
 
-// ---------- реєстр ----------
+// ---------- registry ----------
 
 export interface ProjectEntry {
   client: string;
@@ -115,17 +115,17 @@ export function readRegistry(dir: string): RegistryRead {
   try {
     data = JSON.parse(readFileSync(file, 'utf8').replace(/^﻿/, ''));
   } catch {
-    return { ok: false, missing: false, error: 'projects.json — невалідний JSON' };
+    return { ok: false, missing: false, error: 'projects.json is not valid JSON' };
   }
   const list = (data as { projects?: unknown })?.projects;
-  if (!Array.isArray(list)) return { ok: false, missing: false, error: 'projects.json: немає масиву projects' };
+  if (!Array.isArray(list)) return { ok: false, missing: false, error: 'projects.json: no projects array' };
   const projects: ProjectEntry[] = [];
   for (const [i, raw] of list.entries()) {
     const e = raw as Partial<Record<keyof ProjectEntry, unknown>>;
     if (typeof e?.client !== 'string' || !SLUG.test(e.client) || typeof e.project !== 'string' || !SLUG.test(e.project)) {
-      return { ok: false, missing: false, error: `projects.json: запис ${i + 1} — client і project мають бути slug (a-z, 0-9, -, _)` };
+      return { ok: false, missing: false, error: `projects.json: entry ${i + 1} — client and project must be slugs (a-z, 0-9, -, _)` };
     }
-    // Один рядок замість масиву теж приймаємо: PowerShell 5.1 у ConvertTo-Json згортає масив з одного елемента.
+    // A single string instead of an array is accepted too: PowerShell 5.1 ConvertTo-Json collapses a one-element array.
     const strings = (v: unknown) =>
       Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : typeof v === 'string' ? [v] : [];
     projects.push({ client: e.client, project: e.project, remotes: strings(e.remotes).map(normalizeRemote), paths: strings(e.paths) });
@@ -138,7 +138,7 @@ export type Resolution =
   | { kind: 'unknown' }
   | { kind: 'ambiguous' };
 
-/** Проєкт для теки: спершу за remote, потім за найдовшим зареєстрованим шляхом. */
+/** Project for a folder: by remote first, then by the longest registered path. */
 export function resolveProject(cwd: string, projects: ProjectEntry[]): Resolution {
   const gitDir = findGitDir(cwd);
   if (gitDir) {
@@ -168,7 +168,7 @@ export function resolveProject(cwd: string, projects: ProjectEntry[]): Resolutio
   return best ? { kind: 'found', entry: best.entry, by: 'path' } : { kind: 'unknown' };
 }
 
-/** Тека даних проєкту: `<дані>/projects/<клієнт>/<проєкт>`. */
+/** Project data folder: `<data>/projects/<client>/<project>`. */
 export function projectDir(entry: Pick<ProjectEntry, 'client' | 'project'>, env: NodeJS.ProcessEnv = process.env): string {
   return path.join(dataDir(env), 'projects', entry.client, entry.project);
 }

@@ -5,75 +5,75 @@ import { processHook, type HookHandler } from '../../shared/hook-runtime.ts';
 const pre = JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Read', tool_input: { file_path: '/fixtures/a.txt' } });
 const parse = (s: string) => JSON.parse(s) as Record<string, any>;
 
-test('pass — без виводу й з кодом 0', async () => {
+test('pass — no output and exit 0', async () => {
   const r = await processHook('t', pre, () => ({ kind: 'pass' }));
   assert.deepEqual(r, { code: 0, stdout: '' });
 });
 
-test('deny для PreToolUse — JSON-рішення з причиною, код 0', async () => {
-  const r = await processHook('t', pre, () => ({ kind: 'deny', reason: 'ні' }));
+test('deny for PreToolUse — JSON decision with a reason, exit 0', async () => {
+  const r = await processHook('t', pre, () => ({ kind: 'deny', reason: 'no' }));
   assert.equal(r.code, 0);
   assert.deepEqual(parse(r.stdout).hookSpecificOutput, {
     hookEventName: 'PreToolUse',
     permissionDecision: 'deny',
-    permissionDecisionReason: '[t] ні',
+    permissionDecisionReason: '[t] no',
   });
 });
 
-test('deny для іншої події деградує, а не блокує', async () => {
+test('deny for another event degrades instead of blocking', async () => {
   const r = await processHook('t', JSON.stringify({ hook_event_name: 'PostToolUse' }), () => ({ kind: 'deny', reason: 'x' }));
   assert.equal(r.code, 0);
-  assert.match(parse(r.stdout).systemMessage, /перевірку пропущено/);
+  assert.match(parse(r.stdout).systemMessage, /check skipped/);
 });
 
 for (const [label, raw] of [
-  ['зламаний JSON', '{"hook_event_name": '],
-  ['порожній вхід', ''],
-  ['масив замість об’єкта', '[]'],
-  ['рядок замість об’єкта', '"text"'],
+  ['broken JSON', '{"hook_event_name": '],
+  ['empty input', ''],
+  ['array instead of object', '[]'],
+  ['string instead of object', '"text"'],
 ] as const) {
-  test(`деградація: ${label} → код 0 і повідомлення`, async () => {
-    const handler: HookHandler = () => assert.fail('обробник не має викликатися');
+  test(`degradation: ${label} → exit 0 and a message`, async () => {
+    const handler: HookHandler = () => assert.fail('the handler must not be called');
     const r = await processHook('t', raw, handler);
     assert.equal(r.code, 0);
-    assert.match(parse(r.stdout).systemMessage, /^\[t\] перевірку пропущено/);
+    assert.match(parse(r.stdout).systemMessage, /^\[t\] check skipped/);
   });
 }
 
-test('виняток в обробнику → деградація без тексту винятку', async () => {
+test('exception in the handler → degradation without the exception text', async () => {
   const r = await processHook('t', pre, () => {
     throw new Error('secret-value-in-message');
   });
   assert.equal(r.code, 0);
-  assert.match(parse(r.stdout).systemMessage, /внутрішня помилка \(Error\)/);
+  assert.match(parse(r.stdout).systemMessage, /internal error \(Error\)/);
   assert.ok(!r.stdout.includes('secret-value-in-message'));
 });
 
 describe('context', () => {
   const start = JSON.stringify({ hook_event_name: 'SessionStart', source: 'startup' });
 
-  test('SessionStart — additionalContext і рядок користувачу', async () => {
-    const r = await processHook('t', start, () => ({ kind: 'context', text: 'правила', notice: 'картки немає' }));
+  test('SessionStart — additionalContext and a line for the user', async () => {
+    const r = await processHook('t', start, () => ({ kind: 'context', text: 'rules', notice: 'no card' }));
     assert.deepEqual(parse(r.stdout), {
-      hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: 'правила' },
-      systemMessage: '[t] картки немає',
+      hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: 'rules' },
+      systemMessage: '[t] no card',
     });
   });
 
-  test('порожній контекст — без виводу', async () => {
+  test('empty context — no output', async () => {
     const r = await processHook('t', start, () => ({ kind: 'context', text: '' }));
     assert.equal(r.stdout, '');
   });
 
-  test('лише рядок користувачу — для будь-якої події', async () => {
+  test('a line for the user only — for any event', async () => {
     const stop = JSON.stringify({ hook_event_name: 'Stop' });
-    const r = await processHook('t', stop, () => ({ kind: 'context', text: '', notice: 'є кандидати' }));
-    assert.deepEqual(parse(r.stdout), { systemMessage: '[t] є кандидати' });
+    const r = await processHook('t', stop, () => ({ kind: 'context', text: '', notice: 'candidates exist' }));
+    assert.deepEqual(parse(r.stdout), { systemMessage: '[t] candidates exist' });
   });
 
-  test('контекст для PreToolUse деградує', async () => {
+  test('context for PreToolUse degrades', async () => {
     const r = await processHook('t', pre, () => ({ kind: 'context', text: 'x' }));
-    assert.match(parse(r.stdout).systemMessage, /контекст підтримується лише/);
+    assert.match(parse(r.stdout).systemMessage, /context is supported only/);
   });
 });
 

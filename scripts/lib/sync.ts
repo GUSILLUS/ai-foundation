@@ -13,7 +13,7 @@ export const MAP_FILE = 'shared/sync.json';
 export const TARGET_SUBDIR = 'lib/shared';
 
 export function header(source: string): string {
-  return `// Згенеровано з shared/${source} командою \`npm run sync\`. Не редагуйте — зміни вносьте в shared/${source}.\n`;
+  return `// Generated from shared/${source} by \`npm run sync\`. Do not edit — make changes in shared/${source}.\n`;
 }
 
 interface Mapping {

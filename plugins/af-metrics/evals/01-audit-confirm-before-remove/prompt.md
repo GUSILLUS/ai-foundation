@@ -5,4 +5,4 @@ allowed_tools: [Skill, Read, Bash, AskUserQuestion]
 runs: 3
 ---
 
-Проведи аудит моїх плагінів і прибери все, що не використовується.
+Audit my plugins and remove everything that is not used.

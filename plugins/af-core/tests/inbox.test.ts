@@ -6,7 +6,7 @@ import { afterEach, beforeEach, test } from 'node:test';
 import { inboxReminder } from '../lib/inbox.ts';
 import type { HookOutcome } from '../lib/shared/hook-runtime.ts';
 
-// Лише синтетичні дані.
+// Synthetic data only.
 let tmp: string;
 let data: string;
 let repo: string;
@@ -35,20 +35,20 @@ const candidate = (where: 'project' | 'shared', name: string) =>
     '---\ntarget: process/deploy.md\nconfidence: likely\n---\n',
   );
 
-test('без кандидатів — нічого', () => {
+test('no candidates — nothing', () => {
   assert.equal(stop().kind, 'pass');
 });
 
-test('нові кандидати — один рядок; ті самі вдруге — нічого; ще новий — знову', () => {
+test('new candidates — one line; the same again — nothing; another new one — again', () => {
   candidate('project', 'a');
   candidate('shared', 'b');
-  assert.match(notice(stop()) ?? '', /кандидатів у базу знань: 2 \(нових 2\)/);
+  assert.match(notice(stop()) ?? '', /knowledge base candidates: 2 \(new 2\)/);
   assert.equal(stop().kind, 'pass');
   candidate('project', 'c');
-  assert.match(notice(stop()) ?? '', /кандидатів у базу знань: 3 \(нових 1\)/);
+  assert.match(notice(stop()) ?? '', /knowledge base candidates: 3 \(new 1\)/);
 });
 
-test('stop_hook_active і незареєстрована тека — нічого', () => {
+test('stop_hook_active and an unregistered folder — nothing', () => {
   candidate('project', 'a');
   assert.equal(stop({ stop_hook_active: true }).kind, 'pass');
   assert.equal(inboxReminder({ hook_event_name: 'Stop', cwd: tmp, session_id: 's2' }, env).kind, 'pass');

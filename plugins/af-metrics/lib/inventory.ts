@@ -3,14 +3,14 @@ import path from 'node:path';
 import { getPath, readLines } from './transcripts.ts';
 
 /**
- * Інвентаризація транскриптів (ADR 0002, п. 2): опис даних агрегатами, щоб зафіксувати парсер.
+ * Transcript inventory (ADR 0002, item 2): a description of the data in aggregates, to pin down the parser.
  *
- * Що потрапляє у звіт: кількості, діапазон дат, шаблони розташування файлів,
- * назви ключів (без значень) і значення лише для полів-переліків з білого списку.
- * Що не потрапляє ніколи: тексти, шляхи, команди, назви проєктів, вміст інструментів.
+ * What goes into the report: counts, date range, file layout patterns,
+ * key names (without values) and values only for allow-listed enum fields.
+ * What never goes in: texts, paths, commands, project names, tool contents.
  */
 
-/** Поля-переліки, значення яких безпечно рахувати. Інші значення не читаємо. */
+/** Enum fields whose values are safe to count. Other values are not read. */
 export const ENUM_FIELDS = [
   'type',
   'subtype',
@@ -36,21 +36,21 @@ export const ENUM_FIELDS = [
   'permissionDecision.classifierCategory',
   'permissionDecision.grantScope',
   'attachment.type',
-  // Походження промпту: людина, інша сесія, субагент (ADR 0002, «Промпт людини»).
+  // Prompt origin: human, another session, subagent (ADR 0002, "Human prompt").
   'origin.kind',
   'promptSource',
   'turnOrigin',
-  // Помилки API й стиснення контексту.
+  // API errors and context compaction.
   'isApiErrorMessage',
   'error',
   'compactMetadata.trigger',
-  // Записи api-request: звідки запит і з яким зусиллям.
+  // api-request records: where the request came from and with what effort.
   'querySource',
   'params.model',
   'params.output_config.effort',
 ] as const;
 
-/** Контейнери, усередину яких не заглядаємо навіть за назвами ключів: там вміст користувача. */
+/** Containers we do not look into even for key names: user content lives there. */
 const OPAQUE = new Set(['message.content[].input', 'message.content[].content', 'toolUseResult', 'wireToolInputs', 'wireIngestContext', 'mcpMeta']);
 const MAX_DEPTH = 5;
 const SAFE_VALUE = /^[\w.:+-]{1,60}$/;
@@ -150,7 +150,7 @@ function countEnum(values: Inventory['values'], field: string, record: Record<st
   }
 }
 
-/** Шаблон розташування файлу без імен: `<project>/<session>.jsonl`, `<project>/<session>/subagents/agent-<id>.jsonl`. */
+/** File layout pattern without names: `<project>/<session>.jsonl`, `<project>/<session>/subagents/agent-<id>.jsonl`. */
 export function layoutOf(relPath: string): string {
   const parts = relPath.split(/[\\/]/);
   return parts
@@ -169,20 +169,20 @@ function bump(map: Record<string, number>, key: string): void {
   map[key] = (map[key] ?? 0) + 1;
 }
 
-/** Короткий людський підсумок для консолі. */
+/** A short human summary for the console. */
 export function formatInventory(inv: Inventory): string {
   const lines = [
-    `Файлів: ${inv.files.count} (${(inv.files.bytes / 1024 / 1024).toFixed(1)} МБ), сесій: ${inv.sessions}`,
-    `Період: ${inv.dateRange.first ?? '—'} … ${inv.dateRange.last ?? '—'}`,
-    `Рядків: ${inv.lines.total}; записів ${inv.lines.records}, невалідних ${inv.lines.invalidJson}, порожніх ${inv.lines.empty}`,
-    'Розташування файлів:',
+    `Files: ${inv.files.count} (${(inv.files.bytes / 1024 / 1024).toFixed(1)} MB), sessions: ${inv.sessions}`,
+    `Period: ${inv.dateRange.first ?? '—'} … ${inv.dateRange.last ?? '—'}`,
+    `Lines: ${inv.lines.total}; records ${inv.lines.records}, invalid ${inv.lines.invalidJson}, empty ${inv.lines.empty}`,
+    'File layout:',
     ...Object.entries(inv.files.layouts).map(([k, n]) => `  ${k}: ${n}`),
-    'Типи записів:',
+    'Record types:',
     ...Object.entries(inv.types)
       .sort((a, b) => b[1].count - a[1].count)
-      .map(([t, s]) => `  ${t}: ${s.count} (ключів ${s.keys.length})`),
-    'Версії Claude Code: ' + Object.keys(inv.values.version ?? {}).sort().join(', '),
-    'Точки входу: ' + Object.entries(inv.values.entrypoint ?? {}).map(([k, n]) => `${k} ${n}`).join(', '),
+      .map(([t, s]) => `  ${t}: ${s.count} (${s.keys.length} keys)`),
+    'Claude Code versions: ' + Object.keys(inv.values.version ?? {}).sort().join(', '),
+    'Entry points: ' + Object.entries(inv.values.entrypoint ?? {}).map(([k, n]) => `${k} ${n}`).join(', '),
   ];
   return lines.join('\n');
 }

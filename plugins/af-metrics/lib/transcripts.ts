@@ -4,13 +4,13 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 
 /**
- * Читання транскриптів Claude Code (ADR 0001, п. 11; ADR 0002).
- * Формат внутрішній і змінюється між версіями — тут лише пошук файлів і безпечний розбір рядків.
+ * Reading Claude Code transcripts (ADR 0001, item 11; ADR 0002).
+ * The format is internal and changes between versions — only file discovery and safe line parsing here.
  */
 
 export interface ConfigDir {
   dir: string;
-  /** Звідки взято шлях: прапорець, змінна оточення чи типовий ~/.claude. */
+  /** Where the path came from: a flag, an environment variable or the default ~/.claude. */
   source: 'flag' | 'CLAUDE_CONFIG_DIR' | 'default';
 }
 
@@ -20,12 +20,12 @@ export function resolveConfigDir(flag?: string): ConfigDir {
   return { dir: path.join(os.homedir(), '.claude'), source: 'default' };
 }
 
-/** Тека з даними AI Foundation на цій машині — поза будь-яким git (CLAUDE.md, «Структура»). */
+/** AI Foundation data folder on this machine — outside any git (CLAUDE.md, "Structure"). */
 export function dataDir(): string {
   return path.join(os.homedir(), 'ai-foundation-data');
 }
 
-/** Усі *.jsonl під <config>/projects, рекурсивно (транскрипти субагентів можуть лежати глибше). */
+/** All *.jsonl under <config>/projects, recursively (subagent transcripts may lie deeper). */
 export function findTranscriptFiles(configDir: string): string[] {
   const root = path.join(configDir, 'projects');
   const out: string[] = [];
@@ -46,7 +46,7 @@ export type Line =
   | { kind: 'invalid' }
   | { kind: 'non-object' };
 
-/** Потокове читання JSONL: файли бувають великими, тож рядок за рядком. Помилки не кидає. */
+/** Streaming JSONL reading: files can be large, so line by line. Never throws. */
 export async function* readLines(file: string): AsyncGenerator<Line> {
   const rl = createInterface({ input: createReadStream(file, { encoding: 'utf8' }), crlfDelay: Infinity });
   for await (const line of rl) {
@@ -69,7 +69,7 @@ export async function* readLines(file: string): AsyncGenerator<Line> {
   }
 }
 
-/** Значення за шляхом `a.b.c`; масиви не розгортає. */
+/** Value at path `a.b.c`; arrays are not expanded. */
 export function getPath(obj: unknown, dotted: string): unknown {
   let cur: unknown = obj;
   for (const key of dotted.split('.')) {

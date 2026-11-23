@@ -8,7 +8,7 @@ import { DENY_REASON, isEnvFile } from '../lib/env-guard.ts';
 const HOOK = path.join(import.meta.dirname, '..', 'hooks', 'env-guard.ts');
 const fixture = (name: string) => readFileSync(path.join(import.meta.dirname, 'fixtures', name), 'utf8');
 
-/** Запуск хука так, як його запускає Claude Code: node + скрипт, вхід у stdin. */
+/** Run the hook the way Claude Code does: node + script, input on stdin. */
 function runHook(stdin: string): { code: number | null; out: Record<string, any> | null; raw: string } {
   const r = spawnSync(process.execPath, [HOOK], { input: stdin, encoding: 'utf8', timeout: 10_000 });
   const raw = r.stdout.trim();
@@ -17,9 +17,9 @@ function runHook(stdin: string): { code: number | null; out: Record<string, any>
 
 const decision = (out: Record<string, any> | null) => out?.hookSpecificOutput?.permissionDecision;
 
-describe('env-guard: звичайний шлях', () => {
+describe('env-guard: normal path', () => {
   for (const name of ['read-normal', 'read-env-example', 'bash-command']) {
-    test(`${name} — дозволено без виводу`, () => {
+    test(`${name} — allowed without output`, () => {
       const r = runHook(fixture(`${name}.json`));
       assert.equal(r.code, 0, r.raw);
       assert.equal(r.out, null, r.raw);
@@ -27,9 +27,9 @@ describe('env-guard: звичайний шлях', () => {
   }
 });
 
-describe('env-guard: блокування', () => {
+describe('env-guard: blocking', () => {
   for (const name of ['read-env', 'read-env-local-relative', 'edit-env-windows', 'write-production-env']) {
-    test(`${name} — deny з причиною`, () => {
+    test(`${name} — deny with a reason`, () => {
       const r = runHook(fixture(`${name}.json`));
       assert.equal(r.code, 0, r.raw);
       assert.equal(decision(r.out), 'deny', r.raw);
@@ -38,24 +38,24 @@ describe('env-guard: блокування', () => {
   }
 });
 
-describe('env-guard: деградація — код 0, дія не блокується, користувач бачить повідомлення', () => {
+describe('env-guard: degradation — exit 0, the action is not blocked, the user sees a message', () => {
   const cases: Array<[string, string]> = [
-    ['зламаний JSON', fixture('broken.json.txt')],
-    ['порожній вхід', ''],
-    ['немає tool_name', fixture('no-tool-name.json')],
-    ['немає шляху до файлу', fixture('read-no-path.json')],
+    ['broken JSON', fixture('broken.json.txt')],
+    ['empty input', ''],
+    ['no tool_name', fixture('no-tool-name.json')],
+    ['no file path', fixture('read-no-path.json')],
   ];
   for (const [label, stdin] of cases) {
     test(label, () => {
       const r = runHook(stdin);
       assert.equal(r.code, 0, r.raw);
       assert.equal(decision(r.out), undefined, r.raw);
-      assert.match(r.out?.systemMessage ?? '', /^\[af-controls\/env-guard\] перевірку пропущено/, r.raw);
+      assert.match(r.out?.systemMessage ?? '', /^\[af-controls\/env-guard\] check skipped/, r.raw);
     });
   }
 });
 
-test('isEnvFile: межові випадки імен', () => {
+test('isEnvFile: edge cases of names', () => {
   for (const f of ['.env', '.env.local', '.env.production', 'app/.ENV', 'prod.env', '.envrc', 'C:\\x\\.env.test']) assert.equal(isEnvFile(f), true, f);
   for (const f of ['.env.example', '.env.sample', '.env.template', '.env.dist', 'env.ts', 'environment.md', '.env-notes', 'src/.env/readme.md']) {
     assert.equal(isEnvFile(f), false, f);

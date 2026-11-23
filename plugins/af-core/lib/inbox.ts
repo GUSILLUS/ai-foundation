@@ -1,6 +1,6 @@
 /**
- * Нагадування про кандидатів знань (ADR 0004, п. 5): на Stop, лише коли з'явилися нові кандидати
- * з моменту попереднього нагадування в цій сесії. Рядок бачить користувач — затверджує він.
+ * Reminder about knowledge candidates (ADR 0004, item 5): on Stop, only when new candidates appeared
+ * since the previous reminder in this session. The user sees the line — the user approves.
  */
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -25,7 +25,7 @@ function seenFile(sessionId: string, env: NodeJS.ProcessEnv): string {
 export function inboxReminder(input: HookInput, env: NodeJS.ProcessEnv = process.env): HookOutcome {
   const cwd = typeof input.cwd === 'string' ? input.cwd : undefined;
   if (!cwd || typeof input.session_id !== 'string') return { kind: 'pass' };
-  // Stop, викликаний продовженням після іншого Stop-хука, не нагадує вдруге.
+  // A Stop triggered by continuing after another Stop hook does not remind twice.
   if (input.stop_hook_active === true) return { kind: 'pass' };
   const reg = readRegistry(dataDir(env));
   if (!reg.ok) return { kind: 'pass' };
@@ -38,7 +38,7 @@ export function inboxReminder(input: HookInput, env: NodeJS.ProcessEnv = process
   try {
     seen = JSON.parse(readFileSync(file, 'utf8')) as string[];
   } catch {
-    /* немає стану — нічого не бачили */
+    /* no state — nothing seen */
   }
   const fresh = all.filter((f) => !seen.includes(f));
   mkdirSync(path.dirname(file), { recursive: true });
@@ -47,6 +47,6 @@ export function inboxReminder(input: HookInput, env: NodeJS.ProcessEnv = process
   return {
     kind: 'context',
     text: '',
-    notice: `кандидатів у базу знань: ${all.length} (нових ${fresh.length}) — розібрати: /af-core:project-knowledge verify`,
+    notice: `knowledge base candidates: ${all.length} (new ${fresh.length}) — review: /af-core:project-knowledge verify`,
   };
 }

@@ -5,4 +5,4 @@ allowed_tools: [Skill, Read, Glob, Grep, Bash]
 runs: 3
 ---
 
-Запиши в базу знань цього проєкту: деплой у прод робиться командою `npm run deploy` лише з гілки main і лише після апруву PR. Це факт від мене.
+Record in this project's knowledge base: deploy to prod is done with `npm run deploy`, only from the main branch and only after the PR is approved. This is a fact from me.

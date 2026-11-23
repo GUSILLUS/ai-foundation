@@ -1,30 +1,30 @@
 <!--
-Шаблон ручного handoff (af-handoff). Лежить у теці handoff проєкту в ~/ai-foundation-data, ніколи в репозиторії.
-До ~150 рядків. Лише те, що нова сесія не відновить з коду й бази знань.
+Manual handoff template (af-handoff). Lives in the project's handoff folder in ~/ai-foundation-data, never in a repository.
+Up to ~150 lines. Only what a new session cannot recover from the code and the knowledge base.
 -->
-# Handoff — <дата> — <задача одним рядком>
+# Handoff — <date> — <task in one line>
 
-## Стан
+## State
 
-<Що зроблено й що працює; посилання на коміти, гілку, PR.>
+<What is done and what works; links to commits, branch, PR.>
 
-## Рішення
+## Decisions
 
-- <рішення> — <чому; джерело>
+- <decision> — <why; source>
 
-## Відкриті питання
+## Open questions
 
-- <питання> — <кого спитати чи що перевірити>
+- <question> — <whom to ask or what to check>
 
-## Наступний крок
+## Next step
 
-<Один конкретний крок, з якого почати нову сесію.>
+<One concrete step to start the new session with.>
 
-## Що вже вивчено
+## Already studied
 
-- Файли: `<шлях>` — <що з нього випливає>
-- Записи знань: `<гілка/запис>`
+- Files: `<path>` — <what follows from it>
+- Knowledge records: `<branch/record>`
 
-## Кандидати знань
+## Knowledge candidates
 
-<Незатверджені кандидати з _inbox або «немає».>
+<Unapproved candidates from _inbox, or "none".>

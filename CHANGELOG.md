@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### Changed (English)
+
+- `af-core` 0.5.0, `af-handoff` 0.3.0, `af-controls` 0.2.0, `af-metrics` 0.4.0: everything the model or the user sees is in English — global rules (plus rule 8: reply in the user's language, code and commits in English), card and handoff templates, skills and their references, eval prompts, hook and script messages, snapshot headings, report texts. `plugin-audit` verdicts are `keep / review / remove`. Behavior is unchanged; inflection-aware hint matching still supports Ukrainian aliases. Existing cards and knowledge records are not touched; `index` regenerates `_topic.md`, `_index.md` and the card's Knowledge section in English.
+- Repository: the `names` check reads only the local list `~/ai-foundation-data/private-names.txt`; `.private-names.json`, the HMAC key, `names:update` and the `AF_NAMES_KEY` CI secret are removed. Without the list the check is skipped, including in CI.
+
 ### Додано (плагіни)
 
 - `af-metrics` 0.3.0: скіл `plugin-audit` і скрипт `scripts/plugin-audit.ts` (`npm run metrics:audit`) — аудит встановлених плагінів, особистих скілів, агентів і команд та MCP-серверів. Використання за транскриптами (скіли, субагенти, слеш-команди, виклики й помилки MCP, відмови наших хуків), оцінка символів на старті (описи в списку + інструкції MCP з транскриптів; точне — `/context`), конфлікти з нашими правилами (хуки SessionStart/UserPromptSubmit поруч з af-core, PreToolUse на Read/Edit/Write поруч з env-guard, згадка субагентів, однакові назви скілів). Вердикт «лишити / переглянути / прибрати» з числами; «прибрати» — лише за вікна ≥ 14 днів і не для наших `af-*`. Вікно — 30 днів, `--days`, `--since`, `--all`. Значення `env` і заголовків MCP та шляхи проєктів з `~/.claude.json` не виводяться. Скрипт нічого не видаляє; скіл питає про кожен елемент окремо. Eval-кейси: підтвердження перед видаленням і питання, на яке скіл не спрацьовує.

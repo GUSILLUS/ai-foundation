@@ -1,47 +1,47 @@
 <!--
-Шаблон картки проєкту (ADR 0004). Лежить у ~/ai-foundation-data/projects/<клієнт>/<проєкт>/context.md,
-ніколи в репозиторії. До 6 000 символів: хук SessionStart обрізає довшу по межі розділу.
-Лише факти з джерелом; що не знаємо — не пишемо. Розділ «Знання» генерується з дерева знань.
+Project card template (ADR 0004). Lives in ~/ai-foundation-data/projects/<client>/<project>/context.md,
+never in a repository. Up to 6,000 characters: the SessionStart hook cuts a longer card at a section boundary.
+Facts with a source only; what we do not know, we do not write. The "Knowledge" section is generated from the knowledge tree.
 -->
-# <клієнт>/<проєкт>
+# <client>/<project>
 
-<Одним абзацом: що це за продукт і для кого.>
+<One paragraph: what the product is and who it is for.>
 
-## Стек
+## Stack
 
-- <мова, фреймворк, версії з маніфестів>
+- <language, framework, versions from manifests>
 
-## Команди
+## Commands
 
-| Що | Команда |
+| What | Command |
 | --- | --- |
-| Встановлення | `<…>` |
-| Запуск локально | `<…>` |
-| Тести | `<…>` |
-| Лінтер і типи | `<…>` |
+| Install | `<…>` |
+| Run locally | `<…>` |
+| Tests | `<…>` |
+| Lint and types | `<…>` |
 
-## Структура
+## Structure
 
-- `<тека>/` — <що там>
+- `<dir>/` — <what is there>
 
-## Конвенції
+## Conventions
 
-- <іменування, стиль, як пишуться тести, гілки й коміти>
+- <naming, style, how tests are written, branches and commits>
 
-## Джерела вимог
+## Requirement sources
 
-| Шаблон ID чи посилання | Звідки брати |
+| ID pattern or link | Where to get it |
 | --- | --- |
-| `<PROJ-123>` | <трекер; як дістати> |
+| `<PROJ-123>` | <tracker; how to fetch> |
 
-## Чутливі шляхи
+## Sensitive paths
 
-Зміни тут — рівень 3 рев'ю (ADR 0003): <автентифікація, гроші, міграції, CI, публічні API>.
+Changes here — review level 3 (ADR 0003): <auth, money, migrations, CI, public APIs>.
 
-- `<шлях>`
+- `<path>`
 
-## Знання
+## Knowledge
 
 <!-- af:knowledge:start -->
-Записів знань поки немає.
+No knowledge records yet.
 <!-- af:knowledge:end -->

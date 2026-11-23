@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/** PreCompact: див. lib/snapshot.ts. */
+/** PreCompact: see lib/snapshot.ts. */
 import { saveSnapshot } from '../lib/snapshot.ts';
 import { runHook } from '../lib/shared/hook-runtime.ts';
 

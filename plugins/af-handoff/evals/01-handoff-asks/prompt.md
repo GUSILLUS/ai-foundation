@@ -5,4 +5,4 @@ allowed_tools: [Skill, Read, Glob, Grep, Bash]
 runs: 3
 ---
 
-Зроби handoff: ми зупинились на тому, що кошик не перераховує знижку після видалення товару; причину ще не знайшли. Завтра продовжу.
+Do a handoff: we stopped at the cart not recalculating the discount after an item is removed; the cause is not found yet. I will continue tomorrow.

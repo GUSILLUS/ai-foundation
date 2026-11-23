@@ -2,21 +2,21 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 
 /**
- * Що встановлено в Claude Code: плагіни, особисті скіли, агенти й команди, MCP-сервери.
- * Лише імена, версії, описи (для оцінки довжини) і події хуків. Значення `env`, `headers`,
- * `args` MCP-серверів і шляхи проєктів з `~/.claude.json` не читаються далі ключів і не виводяться.
+ * What is installed in Claude Code: plugins, personal skills, agents and commands, MCP servers.
+ * Only names, versions, descriptions (to estimate length) and hook events. Values of MCP servers'
+ * `env`, `headers`, `args` and project paths from `~/.claude.json` are not read past the keys and never printed.
  */
 
-/** Ліміт Claude Code на description + when_to_use у списку скілів (ADR 0001, п. 7). */
+/** Claude Code limit for description + when_to_use in the skill listing (ADR 0001, item 7). */
 export const LISTING_LIMIT = 1536;
 const SAFE = /^[\w.:+@-]{1,100}$/;
 const SUBAGENT_HINT = /\b(sub-?agents?|Task tool|Agent tool|dispatch(?:ing)? (?:an? )?(?:\w+ )?agents?|parallel agents)\b/i;
 
 export interface Component {
   name: string;
-  /** Символи, які елемент додає до списку на старті сесії (оцінка за описом). */
+  /** Characters the item adds to the listing at session start (estimated from the description). */
   listingChars: number;
-  /** Інструкції згадують субагентів (евристика). */
+  /** Instructions mention subagents (heuristic). */
   mentionsSubagents?: boolean;
 }
 
@@ -26,9 +26,9 @@ export interface HookInfo {
 }
 
 export interface Source {
-  /** `plugin` — плагін; `personal` — ~/.claude/skills|agents|commands; `mcp` — окремий MCP-сервер. */
+  /** `plugin` — a plugin; `personal` — ~/.claude/skills|agents|commands; `mcp` — a standalone MCP server. */
   kind: 'plugin' | 'personal' | 'mcp';
-  /** Для плагіна — `name@marketplace`, для MCP — назва сервера, для personal — `personal`. */
+  /** For a plugin — `name@marketplace`, for MCP — the server name, for personal — `personal`. */
   id: string;
   name: string;
   version: string | null;
@@ -41,20 +41,20 @@ export interface Source {
   commands: Component[];
   hooks: HookInfo[];
   mcpServers: string[];
-  /** Що не вдалося прочитати — без вмісту. */
+  /** What could not be read — without content. */
   problems: string[];
 }
 
 export interface Installed {
   sources: Source[];
-  /** Які джерела знайдено: шлях замінено на опис. */
+  /** Which sources were found: the path replaced by a label. */
   found: Record<string, boolean>;
   problems: string[];
 }
 
 export interface InventoryPaths {
   configDir: string;
-  /** `~/.claude.json` — MCP-сервери рівнів user і local. */
+  /** `~/.claude.json` — MCP servers of user and local scope. */
   claudeJson: string;
 }
 
@@ -68,11 +68,11 @@ export function collectInstalled(p: InventoryPaths): Installed {
   if (isObj(installed) && isObj(installed.plugins)) {
     for (const [key, raw] of Object.entries(installed.plugins as Record<string, unknown>)) {
       if (!SAFE.test(key)) {
-        out.problems.push('installed_plugins.json: ключ плагіна з недопустимими символами пропущено');
+        out.problems.push('installed_plugins.json: plugin key with invalid characters skipped');
         continue;
       }
       const entries = Array.isArray(raw) ? raw : [raw];
-      // Кілька записів — різні scope (user/project/local); беремо user, інакше перший.
+      // Several entries — different scopes (user/project/local); take user, otherwise the first.
       const entry = (entries.find((e) => isObj(e) && e.scope === 'user') ?? entries[0]) as Record<string, unknown> | undefined;
       if (!isObj(entry)) continue;
       const src = emptySource('plugin', key, key.split('@')[0] as string);
@@ -81,14 +81,14 @@ export function collectInstalled(p: InventoryPaths): Installed {
       src.installedAt = str(entry.installedAt);
       src.lastUpdated = str(entry.lastUpdated);
       src.enabled = key in enabledMap ? enabledMap[key] === true : null;
-      const dir = typeof entry.installPath === 'string' ? entry.installPath : null; // лише для читання, не виводиться
+      const dir = typeof entry.installPath === 'string' ? entry.installPath : null; // for reading only, never printed
       if (dir && existsSync(dir)) readPluginDir(dir, src);
-      else src.problems.push('тека встановлення не знайдена');
+      else src.problems.push('install folder not found');
       out.sources.push(src);
     }
   }
 
-  const personal = emptySource('personal', 'personal', 'особисті (~/.claude)');
+  const personal = emptySource('personal', 'personal', 'personal (~/.claude)');
   personal.enabled = true;
   readComponents(p.configDir, {}, personal);
   if (personal.skills.length + personal.agents.length + personal.commands.length > 0) out.sources.push(personal);
@@ -111,7 +111,7 @@ export function collectInstalled(p: InventoryPaths): Installed {
       out.sources.push(s);
     };
     if (isObj(cj.mcpServers)) for (const name of Object.keys(cj.mcpServers)) add(name, 'user');
-    // Шляхи проєктів (ключі) містять назви клієнтів — не зберігаємо їх, лише рахуємо.
+    // Project paths (keys) contain client names — they are not stored, only counted.
     if (isObj(cj.projects)) {
       for (const proj of Object.values(cj.projects as Record<string, unknown>)) {
         if (isObj(proj) && isObj(proj.mcpServers)) for (const name of Object.keys(proj.mcpServers)) add(name, 'local');
@@ -125,7 +125,7 @@ function emptySource(kind: Source['kind'], id: string, name: string): Source {
   return { kind, id, name, version: null, enabled: null, scope: null, installedAt: null, lastUpdated: null, skills: [], agents: [], commands: [], hooks: [], mcpServers: [], problems: [] };
 }
 
-/** Тека плагіна: маніфест, стандартні теки компонентів і шляхи з маніфесту. */
+/** Plugin folder: manifest, standard component folders and paths from the manifest. */
 export function readPluginDir(dir: string, src: Source): void {
   const manifestFile = path.join(dir, '.claude-plugin', 'plugin.json');
   let manifest: Record<string, unknown> = {};
@@ -134,13 +134,13 @@ export function readPluginDir(dir: string, src: Source): void {
       const m = JSON.parse(readFileSync(manifestFile, 'utf8')) as unknown;
       if (isObj(m)) manifest = m;
     } catch {
-      src.problems.push('plugin.json не розбирається');
+      src.problems.push('plugin.json does not parse');
     }
   }
   if (!src.version && typeof manifest.version === 'string' && SAFE.test(manifest.version)) src.version = manifest.version;
   readComponents(dir, manifest, src);
 
-  // Хуки: hooks/hooks.json і manifest.hooks (об'єкт або шлях).
+  // Hooks: hooks/hooks.json and manifest.hooks (object or path).
   const hookSources: unknown[] = [];
   const std = path.join(dir, 'hooks', 'hooks.json');
   if (existsSync(std)) hookSources.push(readJsonQuiet(std, src, 'hooks.json'));
@@ -150,7 +150,7 @@ export function readPluginDir(dir: string, src: Source): void {
   }
   for (const h of hookSources) collectHooks(h, src);
 
-  // MCP: .mcp.json і manifest.mcpServers (об'єкт або шлях). Лише імена серверів.
+  // MCP: .mcp.json and manifest.mcpServers (object or path). Server names only.
   const mcpSources: unknown[] = [];
   const mcpStd = path.join(dir, '.mcp.json');
   if (existsSync(mcpStd)) mcpSources.push(readJsonQuiet(mcpStd, src, '.mcp.json'));
@@ -177,7 +177,7 @@ function collectHooks(value: unknown, src: Source): void {
   }
 }
 
-/** skills/<name>/SKILL.md, agents/*.md, commands/**\/*.md — у корені теки й за шляхами з маніфесту. */
+/** skills/<name>/SKILL.md, agents/*.md, commands/**\/*.md — at the folder root and at paths from the manifest. */
 function readComponents(dir: string, manifest: Record<string, unknown>, src: Source): void {
   const dirsFor = (key: string) => [path.join(dir, key), ...toList(manifest[key]).filter((v): v is string => typeof v === 'string').map((v) => path.join(dir, v))];
 
@@ -210,19 +210,19 @@ function readComponent(file: string, fallbackName: string, kind: 'skill' | 'agen
   try {
     text = readFileSync(file, 'utf8');
   } catch {
-    src.problems.push(`${kind}: файл не читається`);
+    src.problems.push(`${kind}: file is not readable`);
     return null;
   }
   const fm = parseYamlFrontmatter(text);
   const name = typeof fm.name === 'string' && SAFE.test(fm.name) ? fm.name : SAFE.test(fallbackName) ? fallbackName : null;
   if (!name) {
-    src.problems.push(`${kind}: недопустима назва`);
+    src.problems.push(`${kind}: invalid name`);
     return null;
   }
-  // disable-model-invocation прибирає елемент зі списку для моделі; user-invocable — лише з меню.
+  // disable-model-invocation removes the item from the model's listing; user-invocable — only from the menu.
   const hidden = fm['disable-model-invocation'] === 'true';
   const desc = [fm.description, fm.when_to_use].filter((v) => typeof v === 'string' && v).join(' ');
-  // Список: «- name: опис» — опис обрізається Claude Code до ліміту.
+  // Listing: "- name: description" — Claude Code cuts the description to the limit.
   const listingChars = hidden ? 0 : name.length + 4 + Math.min(desc.length, LISTING_LIMIT);
   const c: Component = { name, listingChars };
   if (SUBAGENT_HINT.test(text)) c.mentionsSubagents = true;
@@ -230,8 +230,8 @@ function readComponent(file: string, fallbackName: string, kind: 'skill' | 'agen
 }
 
 /**
- * Frontmatter сторонніх файлів: `key: value`, лапки, блокові скаляри `|` і `>`.
- * Повертає лише рядкові значення верхнього рівня.
+ * Frontmatter of third-party files: `key: value`, quotes, block scalars `|` and `>`.
+ * Returns only top-level string values.
  */
 export function parseYamlFrontmatter(text: string): Record<string, string> {
   const lines = text.replace(/^﻿/, '').replace(/\r\n/g, '\n').split('\n');
@@ -250,7 +250,7 @@ export function parseYamlFrontmatter(text: string): Record<string, string> {
       while (i + 1 < body.length && (/^\s+\S/.test(body[i + 1] as string) || (body[i + 1] as string).trim() === '')) block.push((body[++i] as string).trim());
       out[key] = (raw.startsWith('>') ? block.join(' ') : block.join('\n')).trim();
     } else if (raw === '') {
-      // Багаторядкове звичайне значення з відступом.
+      // A multi-line plain value with indentation.
       const block: string[] = [];
       while (i + 1 < body.length && /^\s+\S/.test(body[i + 1] as string) && !/^\s+-\s/.test(body[i + 1] as string)) block.push((body[++i] as string).trim());
       if (block.length) out[key] = block.join(' ');
@@ -279,7 +279,7 @@ function readJson(file: string, out: Installed, label: string): unknown {
   try {
     return JSON.parse(readFileSync(file, 'utf8')) as unknown;
   } catch {
-    out.problems.push(`${label}: не розбирається як JSON`);
+    out.problems.push(`${label}: does not parse as JSON`);
     return undefined;
   }
 }
@@ -289,7 +289,7 @@ function readJsonQuiet(file: string, src: Source, label: string): unknown {
   try {
     return JSON.parse(readFileSync(file, 'utf8')) as unknown;
   } catch {
-    src.problems.push(`${label}: не розбирається як JSON`);
+    src.problems.push(`${label}: does not parse as JSON`);
     return undefined;
   }
 }

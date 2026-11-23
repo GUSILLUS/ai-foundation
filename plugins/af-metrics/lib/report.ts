@@ -1,6 +1,6 @@
 import type { SessionStats, TokenTotals } from './metrics.ts';
 
-/** Агрегований звіт базової лінії (ADR 0002, п. 5). Лише лічильники й назви — без вмісту. */
+/** Aggregated baseline report (ADR 0002, item 5). Counters and names only — no content. */
 
 export interface Totals {
   sessions: number;
@@ -24,7 +24,7 @@ export interface Totals {
   turns: number;
   editTurns: number;
   editRounds: number;
-  /** Частка ходів із правками, за якими одразу йде ще один хід із правками. */
+  /** Share of edit turns immediately followed by another edit turn. */
   editRoundRate: number | null;
   filesEdited: number;
   filesReedited: number;
@@ -45,12 +45,12 @@ export interface Report {
   rejections: Record<string, number>;
   compactions: Record<string, number>;
   versions: Record<string, number>;
-  /** Обсяг результатів інструментів, символів. */
+  /** Tool result volume, characters. */
   toolResultChars: Record<string, number>;
-  /** Read/Grep/Glob до першої правки — середнє на сесію з правками (ADR 0004, п. 9). */
+  /** Read/Grep/Glob before the first edit — average per session with edits (ADR 0004, item 9). */
   exploreBeforeEdit: { sessions: number; avgCalls: number; avgChars: number };
   knowledgeReads: Record<string, number>;
-  /** Ключ — понеділок тижня (YYYY-MM-DD). */
+  /** Key — the week's Monday (YYYY-MM-DD). */
   byWeek: Record<string, Totals>;
   byProject: Record<string, Totals>;
   byEntrypoint: Record<string, Totals>;
@@ -164,7 +164,7 @@ export function totals(sessions: SessionStats[]): Totals {
   return t;
 }
 
-/** Понеділок тижня (UTC) у форматі YYYY-MM-DD — ключ розрізу «по тижнях», сортується хронологічно. */
+/** The week's Monday (UTC) as YYYY-MM-DD — the key of the "by week" breakdown, sorts chronologically. */
 export function weekStart(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return 'unknown';
@@ -173,7 +173,7 @@ export function weekStart(iso: string): string {
   return monday.toISOString().slice(0, 10);
 }
 
-/** Людська мітка тижня: «07.09–13.09.2026»; якщо тиждень перетинає рік — «29.12.2025–04.01.2026». */
+/** Human week label: "07.09–13.09.2026"; if the week crosses a year — "29.12.2025–04.01.2026". */
 export function weekLabel(start: string): string {
   const d = new Date(`${start}T00:00:00.000Z`);
   if (Number.isNaN(d.getTime())) return start;
@@ -214,7 +214,7 @@ const fmt = (n: number) => n.toLocaleString('uk-UA');
 const mtok = (n: number) => `${(n / 1e6).toFixed(2)} M`;
 const pct = (r: number | null) => (r === null ? '—' : `${(r * 100).toFixed(1)}%`);
 
-/** Короткий звіт для читання людиною. */
+/** A short report for a human reader. */
 export function formatReport(r: Report): string {
   const t = r.totals;
   const top = (m: Record<string, number>, n = 15) =>
@@ -224,93 +224,93 @@ export function formatReport(r: Report): string {
       .join('\n') || '| — | — |';
   const row = (name: string, x: Totals) =>
     `| ${name} | ${x.sessions} | ${x.humanPrompts} | ${x.activeHours} | ${mtok(x.tokens.output)} | $${x.costUSD.toFixed(2)} | ${x.toolErrors} | ${x.rejections} | ${pct(x.editRoundRate)} |`;
-  const header = '| | Сесії | Промпти | Активні год | Output токени | Вартість | Помилки інструментів | Відмови | Раунди правок |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- |';
+  const header = '| | Sessions | Prompts | Active h | Output tokens | Cost | Tool errors | Denials | Edit rounds |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- |';
 
-  return `# Базова лінія AI Foundation
+  return `# AI Foundation baseline
 
-Період: ${r.period.first ?? '—'} … ${r.period.last ?? '—'} · згенеровано ${r.generatedAt} · ${r.analyzer}${r.anonymized ? ' · проєкти анонімізовано' : ''}
+Period: ${r.period.first ?? '—'} … ${r.period.last ?? '—'} · generated ${r.generatedAt} · ${r.analyzer}${r.anonymized ? ' · projects anonymized' : ''}
 
-## Загалом
+## Overall
 
-| Метрика | Значення |
+| Metric | Value |
 | --- | --- |
-| Сесії | ${fmt(t.sessions)} |
-| Промпти людини | ${fmt(t.humanPrompts)} (за origin.kind ${t.promptBasis.origin ?? 0}, за promptSource ${t.promptBasis.promptSource ?? 0}, без позначок ${t.promptBasis.fallback ?? 0}) |
-| Відкинуті службові записи | ${Object.entries(t.excludedUserRecords).map(([k, v]) => `${k} ${v}`).join(', ') || '—'} |
-| Інші промпти (не людина) | ${Object.entries(t.otherPrompts).map(([k, v]) => `${k} ${v}`).join(', ') || '—'} |
-| Відповіді моделі (основна / субагенти) | ${fmt(t.responses)} / ${fmt(t.subagentResponses)} |
-| Токени: input / output / cache read / cache write | ${mtok(t.tokens.input)} / ${mtok(t.tokens.output)} / ${mtok(t.tokens.cacheRead)} / ${mtok(t.tokens.cacheCreation)} |
-| Вартість (оцінка Claude Code) | $${t.costUSD.toFixed(2)}${t.sessionsWithoutCost ? ` (без даних про вартість: ${t.sessionsWithoutCost} сесій)` : ''} |
-| Активний час | ${t.activeHours} год |
-| Виклики інструментів / з помилкою | ${fmt(t.toolCalls)} / ${fmt(t.toolErrors)} |
-| Помилки API / хуків | ${t.apiErrors} / ${t.hookErrors} |
-| Відхилені дії | ${t.rejections} |
-| Стиснення контексту | ${t.compactions} |
-| Ходи / з правками / раунди правок | ${fmt(t.turns)} / ${fmt(t.editTurns)} / ${fmt(t.editRounds)} (${pct(t.editRoundRate)}) |
-| Змінені файли / повторно в іншому ході | ${fmt(t.filesEdited)} / ${fmt(t.filesReedited)} |
+| Sessions | ${fmt(t.sessions)} |
+| Human prompts | ${fmt(t.humanPrompts)} (by origin.kind ${t.promptBasis.origin ?? 0}, by promptSource ${t.promptBasis.promptSource ?? 0}, unlabeled ${t.promptBasis.fallback ?? 0}) |
+| Dropped service records | ${Object.entries(t.excludedUserRecords).map(([k, v]) => `${k} ${v}`).join(', ') || '—'} |
+| Other prompts (not human) | ${Object.entries(t.otherPrompts).map(([k, v]) => `${k} ${v}`).join(', ') || '—'} |
+| Model responses (main / subagents) | ${fmt(t.responses)} / ${fmt(t.subagentResponses)} |
+| Tokens: input / output / cache read / cache write | ${mtok(t.tokens.input)} / ${mtok(t.tokens.output)} / ${mtok(t.tokens.cacheRead)} / ${mtok(t.tokens.cacheCreation)} |
+| Cost (Claude Code estimate) | $${t.costUSD.toFixed(2)}${t.sessionsWithoutCost ? ` (no cost data: ${t.sessionsWithoutCost} sessions)` : ''} |
+| Active time | ${t.activeHours} h |
+| Tool calls / with an error | ${fmt(t.toolCalls)} / ${fmt(t.toolErrors)} |
+| API / hook errors | ${t.apiErrors} / ${t.hookErrors} |
+| Denied actions | ${t.rejections} |
+| Context compactions | ${t.compactions} |
+| Turns / with edits / edit rounds | ${fmt(t.turns)} / ${fmt(t.editTurns)} / ${fmt(t.editRounds)} (${pct(t.editRoundRate)}) |
+| Changed files / again in another turn | ${fmt(t.filesEdited)} / ${fmt(t.filesReedited)} |
 
-«Раунди правок» — оцінка: хід із правками, за яким одразу йде ще один хід із правками (ADR 0002, п. 4).
+"Edit rounds" is an estimate: an edit turn immediately followed by another edit turn (ADR 0002, item 4).
 
-## По тижнях
+## By week
 
 ${header}
 ${Object.entries(r.byWeek).map(([k, x]) => row(weekLabel(k), x)).join('\n')}
 
-## По проєктах
+## By project
 
 ${header}
 ${Object.entries(r.byProject).map(([k, x]) => row(k, x)).join('\n')}
 
-## За точкою входу
+## By entry point
 
 ${header}
 ${Object.entries(r.byEntrypoint).map(([k, x]) => row(k, x)).join('\n')}
 
-## Інструменти
+## Tools
 
-| Інструмент | Викликів |
+| Tool | Calls |
 | --- | --- |
 ${top(r.tools)}
 
-## Обсяг результатів інструментів
+## Tool result volume
 
-| Інструмент | Символів |
+| Tool | Characters |
 | --- | --- |
 ${top(r.toolResultChars)}
 
-До першої правки (сесії з правками: ${r.exploreBeforeEdit.sessions}): у середньому ${r.exploreBeforeEdit.avgCalls} викликів Read/Grep/Glob і ${fmt(r.exploreBeforeEdit.avgChars)} символів їхніх результатів.
+Before the first edit (sessions with edits: ${r.exploreBeforeEdit.sessions}): on average ${r.exploreBeforeEdit.avgCalls} Read/Grep/Glob calls and ${fmt(r.exploreBeforeEdit.avgChars)} characters of their results.
 
-## Читання бази знань
+## Knowledge base reads
 
-| Запис | Прочитано |
+| Record | Read |
 | --- | --- |
 ${top(r.knowledgeReads)}
 
-## Помилки інструментів
+## Tool errors
 
-| Інструмент | Помилок |
+| Tool | Errors |
 | --- | --- |
 ${top(r.toolErrors)}
 
-## Скіли й субагенти
+## Skills and subagents
 
-| Скіл | Викликів |
+| Skill | Calls |
 | --- | --- |
 ${top(r.skills)}
 
-| Субагент | Запусків |
+| Subagent | Runs |
 | --- | --- |
 ${top(r.subagents)}
 
-## Відхилені дії
+## Denied actions
 
-| Джерело / причина | Кількість |
+| Source / reason | Count |
 | --- | --- |
 ${top(r.rejections)}
 
-## Моделі
+## Models
 
-| Модель | Input | Output | Cache read | Cache write |
+| Model | Input | Output | Cache read | Cache write |
 | --- | --- | --- | --- | --- |
 ${Object.entries(r.tokensByModel).map(([m, x]) => `| ${m} | ${mtok(x.input)} | ${mtok(x.output)} | ${mtok(x.cacheRead)} | ${mtok(x.cacheCreation)} |`).join('\n')}
 `;

@@ -1,14 +1,14 @@
-// Згенеровано з shared/hook-runtime.ts командою `npm run sync`. Не редагуйте — зміни вносьте в shared/hook-runtime.ts.
+// Generated from shared/hook-runtime.ts by `npm run sync`. Do not edit — make changes in shared/hook-runtime.ts.
 /**
- * Спільна обв'язка command-хуків AI Foundation.
+ * Shared wrapper for AI Foundation command hooks.
  *
- * Канонічне джерело — shared/hook-runtime.ts; копії в plugins/<плагін>/lib/shared/
- * створює `npm run sync`. Редагувати лише канонічний файл.
+ * Canonical source — shared/hook-runtime.ts; copies in plugins/<plugin>/lib/shared/
+ * are created by `npm run sync`. Edit only the canonical file.
  *
- * Правила (CLAUDE.md, «Архітектурні правила»):
- * - хук, що не може виконати перевірку, деградує: код 0 і повідомлення користувачу, дія не блокується;
- * - exit 2 не використовуємо — блокування лише свідоме, через JSON-рішення;
- * - вхід хука ніколи не виводиться: у ньому можуть бути вміст файлів і секрети.
+ * Rules (CLAUDE.md, "Architecture rules"):
+ * - a hook that cannot run its check degrades: exit 0 and a message to the user, the action is not blocked;
+ * - exit 2 is not used — blocking is deliberate only, via a JSON decision;
+ * - hook input is never printed: it may contain file contents and secrets.
  */
 
 export interface HookInput {
@@ -21,19 +21,19 @@ export interface HookInput {
 }
 
 export type HookOutcome =
-  /** Нічого не робити: звичайний потік дозволів Claude Code. */
+  /** Do nothing: the normal Claude Code permission flow. */
   | { kind: 'pass' }
-  /** Свідомо заблокувати виклик інструмента (PreToolUse); причину бачить Claude. */
+  /** Deliberately block the tool call (PreToolUse); Claude sees the reason. */
   | { kind: 'deny'; reason: string }
-  /** Перевірку виконати неможливо: дія триває, користувач бачить попередження. */
+  /** The check cannot run: the action proceeds, the user sees a warning. */
   | { kind: 'degrade'; reason: string }
   /**
-   * Додати текст у контекст агента (SessionStart, UserPromptSubmit, PostToolUse); `notice` — один рядок користувачу.
-   * Порожній текст без notice — те саме, що pass; лише notice — для будь-якої події.
+   * Add text to the agent's context (SessionStart, UserPromptSubmit, PostToolUse); `notice` — one line for the user.
+   * Empty text without notice is the same as pass; notice alone works for any event.
    */
   | { kind: 'context'; text: string; notice?: string };
 
-/** Події, для яких Claude Code приймає additionalContext від command-хука. */
+/** Events for which Claude Code accepts additionalContext from a command hook. */
 export const CONTEXT_EVENTS = new Set(['SessionStart', 'UserPromptSubmit', 'PostToolUse']);
 
 export interface HookResponse {
@@ -44,25 +44,25 @@ export interface HookResponse {
 export type HookHandler = (input: HookInput) => HookOutcome | Promise<HookOutcome>;
 
 /**
- * Чиста частина хука: сирий stdin → відповідь. Будь-яка помилка перетворюється на деградацію,
- * тож код виходу завжди 0.
+ * Pure part of a hook: raw stdin → response. Any error turns into degradation,
+ * so the exit code is always 0.
  */
 export async function processHook(name: string, raw: string, handler: HookHandler): Promise<HookResponse> {
   let input: unknown;
   try {
     input = raw.trim() === '' ? undefined : JSON.parse(raw);
   } catch {
-    return degrade(name, 'вхід хука — невалідний JSON');
+    return degrade(name, 'hook input is not valid JSON');
   }
   if (typeof input !== 'object' || input === null || Array.isArray(input)) {
-    return degrade(name, 'вхід хука порожній або має невідому структуру');
+    return degrade(name, 'hook input is empty or has an unknown shape');
   }
 
   let outcome: HookOutcome;
   try {
     outcome = await handler(input as HookInput);
   } catch (e) {
-    return degrade(name, `внутрішня помилка (${e instanceof Error ? e.name : 'невідома'})`);
+    return degrade(name, `internal error (${e instanceof Error ? e.name : 'unknown'})`);
   }
 
   switch (outcome.kind) {
@@ -72,10 +72,10 @@ export async function processHook(name: string, raw: string, handler: HookHandle
       return degrade(name, outcome.reason);
     case 'context': {
       const event = (input as HookInput).hook_event_name;
-      // Лише рядок користувачу (systemMessage) підтримує будь-яка подія.
+      // Only a line for the user (systemMessage) is supported by every event.
       if (!outcome.text && outcome.notice) return { code: 0, stdout: JSON.stringify({ systemMessage: `[${name}] ${outcome.notice}` }) };
       if (typeof event !== 'string' || !CONTEXT_EVENTS.has(event)) {
-        return degrade(name, `контекст підтримується лише для ${[...CONTEXT_EVENTS].join(', ')}, отримано ${String(event)}`);
+        return degrade(name, `context is supported only for ${[...CONTEXT_EVENTS].join(', ')}, got ${String(event)}`);
       }
       if (!outcome.text && !outcome.notice) return { code: 0, stdout: '' };
       const out: Record<string, unknown> = {};
@@ -85,14 +85,14 @@ export async function processHook(name: string, raw: string, handler: HookHandle
     }
     case 'deny': {
       const event = (input as HookInput).hook_event_name;
-      if (event !== 'PreToolUse') return degrade(name, `блокування підтримується лише для PreToolUse, отримано ${String(event)}`);
+      if (event !== 'PreToolUse') return degrade(name, `blocking is supported only for PreToolUse, got ${String(event)}`);
       return {
         code: 0,
         stdout: JSON.stringify({
           hookSpecificOutput: {
             hookEventName: 'PreToolUse',
             permissionDecision: 'deny',
-            // Ім'я хука в причині — щоб аналізатор історії знав, який бар'єр відмовив (урок L2 roadmap друга).
+            // Hook name in the reason, so the history analyzer knows which barrier denied (lesson L2 from a friend's roadmap).
             permissionDecisionReason: `[${name}] ${outcome.reason}`,
           },
         }),
@@ -102,10 +102,10 @@ export async function processHook(name: string, raw: string, handler: HookHandle
 }
 
 function degrade(name: string, reason: string): HookResponse {
-  return { code: 0, stdout: JSON.stringify({ systemMessage: `[${name}] перевірку пропущено: ${reason}` }) };
+  return { code: 0, stdout: JSON.stringify({ systemMessage: `[${name}] check skipped: ${reason}` }) };
 }
 
-/** Точка входу хука: читає stdin, викликає обробник, друкує відповідь і завершує процес. */
+/** Hook entry point: reads stdin, calls the handler, prints the response and exits. */
 export async function runHook(name: string, handler: HookHandler): Promise<never> {
   const raw = process.stdin.isTTY ? '' : await readStdin();
   const res = await processHook(name, raw, handler);

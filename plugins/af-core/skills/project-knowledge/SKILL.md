@@ -1,73 +1,73 @@
 ---
 name: project-knowledge
-description: Картка проєкту й база знань AI Foundation поза репозиторієм — зареєструвати проєкт, створити чи оновити картку, записати знання (як працює деплой, рев'ю й реліз у команді, фіча, крайові випадки, рішення), перевірити застарілі записи й перенести корисне з auto memory.
-when_to_use: Коли користувач просить зареєструвати проєкт, створити картку, «запиши/онови в базі знань», «перевір актуальність знань», або коли в сесії є незатверджені кандидати в _inbox. Не для відповідей на питання про проєкт — їх агент бере з картки й записів напряму.
-argument-hint: "[register | card | record <тема> | verify]"
+description: AI Foundation project card and knowledge base outside the repository — register a project, create or update the card, record knowledge (how deploy, review and release work in the team, a feature, edge cases, decisions), check stale records and move useful notes from auto memory.
+when_to_use: When the user asks to register a project, create a card, "record/update this in the knowledge base", "check whether the knowledge is up to date", or when the session has unapproved candidates in _inbox. Not for answering questions about the project — the agent reads the card and records directly.
+argument-hint: "[register | card | record <topic> | verify]"
 allowed-tools: Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/knowledge.ts *)
 ---
 
 # project-knowledge
 
-Веде контекст проєкту в `~/ai-foundation-data/` (ADR 0004): картку, що підставляється на старті кожної сесії, і дерево знань, яке агент читає на вимогу. Нічого не пише в репозиторій проєкту.
+Maintains the project context in `~/ai-foundation-data/` (ADR 0004): the card injected at the start of every session and the knowledge tree the agent reads on demand. Writes nothing to the project repository.
 
-## Стан зараз
+## Current state
 
 !`node ${CLAUDE_PLUGIN_ROOT}/scripts/knowledge.ts where`
 
-Скрипт: `node ${CLAUDE_PLUGIN_ROOT}/scripts/knowledge.ts <команда>` — `where`, `register --client <c> --project <p>`, `index`, `stale`. Він не друкує вмісту файлів і завжди завершується з кодом 0; проблеми — текстом.
+Script: `node ${CLAUDE_PLUGIN_ROOT}/scripts/knowledge.ts <command>` — `where`, `register --client <c> --project <p>`, `index`, `stale`. It never prints file contents and always exits with code 0; problems are printed as text.
 
-## Залізні правила
+## Hard rules
 
-- **Затвердження перед записом.** Картку й будь-який запис спершу показуєш користувачу й питаєш вибором «Записати / Змінити / Відхилити» (AskUserQuestion). Без «Записати» нічого не пишеш. Виняток — дрібна підтверджена правка, див. «Кандидати».
-- **Лише з джерелом.** Кожне твердження має джерело: `файл:рядок`, команда з результатом, тікет чи PR, «зі слів користувача». Здогад без джерела не записується.
-- **Секрети й чужі дані.** `.env`, ключі, токени, значення змінних оточення — ніколи не читаєш і не записуєш; лише назви змінних з `.env.example`. Дані одного клієнта не згадуєш у знаннях іншого.
-- **Нічого в репозиторій.** Картка, записи, кандидати — лише в теках з виводу `where`. Назви клієнтів і проєктів не потрапляють у файли репозиторію.
-- **Реєстр не перезаписується.** `projects.json` змінюєш лише через `register`; якщо він зламаний — кажеш користувачу, а не виправляєш сам.
+- **Approval before writing.** Show the card and any record to the user first and ask with a choice "Write / Change / Reject" (AskUserQuestion). Without "Write" nothing is written. Exception — a small confirmed edit, see "Candidates".
+- **Sources only.** Every claim has a source: `file:line`, a command with its output, a ticket or PR, "from the user". A guess without a source is not recorded.
+- **Secrets and other clients' data.** `.env`, keys, tokens, environment variable values — never read or record them; only variable names from `.env.example`. Never mention one client's data in another client's knowledge.
+- **Nothing in the repository.** Card, records, candidates — only in the folders from `where`. Client and project names never reach repository files.
+- **The registry is never rewritten.** Change `projects.json` only via `register`; if it is broken, tell the user instead of fixing it yourself.
 
-## Режими
+## Modes
 
-### register — зареєструвати проєкт
+### register — register a project
 
-1. Якщо `where` показує «не зареєстровано», запропонуй клієнта й назву проєкту (slug: a-z, 0-9, `-`, `_`) — з remote чи назви теки — і спитай підтвердження.
-2. `register --client <c> --project <p>`. Скрипт сам бере git remote, а без нього — шлях.
-3. Далі — режим `card`.
+1. If `where` shows "not registered", propose a client and project name (slug: a-z, 0-9, `-`, `_`) from the remote or folder name and ask for confirmation.
+2. `register --client <c> --project <p>`. The script takes the git remote itself, or the path without one.
+3. Then — `card` mode.
 
-### card — створити чи оновити картку
+### card — create or update the card
 
-1. Збери факти лише з файлів проєкту: маніфести й lock-файли, конфіги (TS, лінтер, збирач, тести), скрипти запуску, структура верхніх тек, CI, README. Не читай `.env`, секрети, згенероване й `node_modules`.
-2. Заповни шаблон `${CLAUDE_PLUGIN_ROOT}/templates/context.md` — див. [гайд картки](references/card-guide.md). Маркери `af:knowledge` залиш як є. До 6 000 символів; чого не знаєш — пропусти, не вигадуй.
-3. Покажи картку цілком і питай «Записати / Змінити / Відхилити». Оновлюючи наявну — показуй лише змінені розділи.
-4. Після запису — `index`, щоб розділ «Знання» картки відповідав дереву.
+1. Collect facts from project files only: manifests and lock files, configs (TS, linter, bundler, tests), run scripts, top-level structure, CI, README. Do not read `.env`, secrets, generated files or `node_modules`.
+2. Fill the template `${CLAUDE_PLUGIN_ROOT}/templates/context.md` — see the [card guide](references/card-guide.md). Keep the `af:knowledge` markers as they are. Up to 6,000 characters; what you do not know — leave out, do not invent.
+3. Show the whole card and ask "Write / Change / Reject". When updating an existing card — show only the changed sections.
+4. After writing — `index`, so the card's "Knowledge" section matches the tree.
 
-### record — додати чи оновити запис знань
+### record — add or update a knowledge record
 
-1. Визнач гілку й тему: проєкт чи спільне клієнта (процес команди, деплой, словник, що однакові для всіх проєктів клієнта, — у спільне). Перевір, чи немає вже запису на цю тему (`_index.md`) — тоді оновлюй його, а не створюй дублікат.
-2. Напиши запис за [форматом запису](references/record-format.md): frontmatter з `summary`, `type`, `aliases`, `paths`, `sources`, `verified`; до 150 рядків; посилання на інші записи — `[[гілка/запис]]`.
-3. Покажи й питай «Записати / Змінити / Відхилити».
-4. Після запису — `index`. Помилки, які він друкує (`✘`), виправ до кінця задачі.
+1. Choose the branch and topic: project or client-shared (team process, deploy, glossary that are the same for all of the client's projects go to shared). Check whether a record on this topic already exists (`_index.md`) — then update it instead of creating a duplicate.
+2. Write the record in the [record format](references/record-format.md): frontmatter with `summary`, `type`, `aliases`, `paths`, `sources`, `verified`; up to 150 lines; links to other records — `[[branch/record]]`.
+3. Show it and ask "Write / Change / Reject".
+4. After writing — `index`. Fix the errors it prints (`✘`) before the task ends.
 
-### verify — перевірити актуальність
+### verify — check freshness
 
-1. `stale` — записи, код під якими змінився після перевірки, і записи без `paths` чи коміту.
-2. Для кожного застарілого: звір із кодом, запропонуй правку з джерелом, після затвердження онови `verified` (дата й короткий хеш `git rev-parse --short HEAD`).
-3. Auto memory Claude Code (шлях — у `where`): прочитай `MEMORY.md` і тематичні файли, стійке й підтверджуване перенеси в кандидати (`_inbox/`). Саму auto memory не змінюй.
-4. Розбери кандидати — див. нижче — і заверши `index`.
+1. `stale` — records whose code changed after verification, and records without `paths` or a commit.
+2. For each stale record: compare with the code, propose an edit with a source, and after approval update `verified` (date and short hash from `git rev-parse --short HEAD`).
+3. Claude Code auto memory (path — in `where`): read `MEMORY.md` and topic files, move durable and verifiable notes into candidates (`_inbox/`). Do not change auto memory itself.
+4. Review candidates — see below — and finish with `index`.
 
-## Кандидати
+## Candidates
 
-Під час звичайної роботи, коли з'ясовуєш щось неочевидне про проєкт, не переривай задачу: поклади кандидата в `knowledge/_inbox/` (чи `_shared/knowledge/_inbox/`) окремим файлом з полями `target` (куди), `confidence` (`confirmed` / `likely`), `sources` і текстом.
+During normal work, when you discover something non-obvious about the project, do not interrupt the task: put a candidate into `knowledge/_inbox/` (or `_shared/knowledge/_inbox/`) as a separate file with `target` (where), `confidence` (`confirmed` / `likely`), `sources` and text.
 
-| Випадок | Що робиш |
+| Case | What you do |
 | --- | --- |
-| Дрібна правка наявного запису, підтверджена кодом (`файл:рядок`) чи прямо користувачем — змінився шлях, команда, назва | Застосовуєш одразу; дописуєш рядок у журнал `knowledge/_changes.md` (дата, запис, було → стало, джерело), щоб правку можна було відкотити; у кінці відповіді один рядок «знання оновлено: `<запис>` — …» |
-| Новий запис, нова гілка, `likely`, суперечність з наявним | Пакетом у кінці задачі чи перед handoff: «Записати / Змінити / Відхилити» для кожного |
-| Здогад без джерела | Не записуєш |
+| A small edit of an existing record confirmed by code (`file:line`) or directly by the user — a changed path, command, name | Apply it right away; append a line to the log `knowledge/_changes.md` (date, record, before → after, source) so the edit can be reverted; at the end of the answer one line "knowledge updated: `<record>` — …" |
+| A new record, a new branch, `likely`, a conflict with an existing record | As a batch at the end of the task or before handoff: "Write / Change / Reject" for each |
+| A guess without a source | Not recorded |
 
-Прийнятий чи відхилений кандидат видаляєш з `_inbox/`; відхилений не пропонуєш знову в цій сесії. Формат кандидата — у [форматі запису](references/record-format.md#кандидат). Коли в `_inbox/` з'являються нові кандидати, хук на кінці ходу нагадує про них користувачу одним рядком.
+Delete an accepted or rejected candidate from `_inbox/`; do not propose a rejected one again in this session. Candidate format — in the [record format](references/record-format.md#candidate). When new candidates appear in `_inbox/`, a hook at the end of the turn reminds the user in one line.
 
-## Red flags — зупинись
+## Red flags — stop
 
-- Хочеш записати без показу користувачу → спершу покажи.
-- Пишеш «зазвичай у таких проєктах…» → це здогад, джерела немає.
-- Тягнеш у картку все підряд → картка — орієнтир на 6 000 символів, деталі — у записи.
-- Створюєш запис, а схожий уже є в `_index.md` → онови наявний.
+- You want to write without showing the user → show first.
+- You write "usually in such projects…" → that is a guess, there is no source.
+- You pull everything into the card → the card is a 6,000-character orientation, details go into records.
+- You create a record while a similar one is already in `_index.md` → update the existing one.
