@@ -51,8 +51,6 @@ jobs:
       - name: npm run validate
         shell: bash
         env:
-          # HMAC-ключ для перевірки назв клієнтів і проєктів (ADR 0004); самих назв у репо немає.
-          AF_NAMES_KEY: ${{ secrets.AF_NAMES_KEY }}
           BEFORE: ${{ github.event.before }}
           BASE_REF: ${{ github.base_ref }}
         run: |
@@ -93,6 +91,4 @@ jobs:
           claude --version
 
       - name: npm run validate
-        env:
-          AF_NAMES_KEY: ${{ secrets.AF_NAMES_KEY }}
         run: npm run validate

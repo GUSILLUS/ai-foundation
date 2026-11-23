@@ -1,4 +1,4 @@
 #!/bin/sh
-# Перед push: назви клієнтів і проєктів у файлах і повідомленнях комітів (ADR 0004).
-# Підключення: npm run hooks:install. Обійти в крайньому разі: git push --no-verify.
+# Before push: client and project names in files and new commit messages, against the local list.
+# Enable with npm run hooks:install. Bypass only as a last resort: git push --no-verify.
 exec node "$(git rev-parse --show-toplevel)/scripts/hooks/pre-push.ts" "$@"
