@@ -1,51 +1,51 @@
 # Changelog
 
-Формат — [Keep a Changelog](https://keepachangelog.com/uk/1.1.0/), версії плагінів — [semver](https://semver.org/lang/uk/). Кожен плагін версіонується окремо; запис позначає, якого плагіна він стосується.
+Format — [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), plugin versions — [semver](https://semver.org/). Each plugin is versioned separately; an entry names the plugin it concerns.
 
 ## [Unreleased]
 
-### Changed (English)
+### Changed
 
 - `af-core` 0.5.0, `af-handoff` 0.3.0, `af-controls` 0.2.0, `af-metrics` 0.4.0: everything the model or the user sees is in English — global rules (plus rule 8: reply in the user's language, code and commits in English), card and handoff templates, skills and their references, eval prompts, hook and script messages, snapshot headings, report texts. `plugin-audit` verdicts are `keep / review / remove`. Behavior is unchanged; inflection-aware hint matching still supports Ukrainian aliases. Existing cards and knowledge records are not touched; `index` regenerates `_topic.md`, `_index.md` and the card's Knowledge section in English.
 - Repository: the `names` check reads only the local list `~/ai-foundation-data/private-names.txt`; `.private-names.json`, the HMAC key, `names:update` and the `AF_NAMES_KEY` CI secret are removed. Without the list the check is skipped, including in CI.
 
-### Додано (плагіни)
+### Added (plugins)
 
-- `af-metrics` 0.3.0: скіл `plugin-audit` і скрипт `scripts/plugin-audit.ts` (`npm run metrics:audit`) — аудит встановлених плагінів, особистих скілів, агентів і команд та MCP-серверів. Використання за транскриптами (скіли, субагенти, слеш-команди, виклики й помилки MCP, відмови наших хуків), оцінка символів на старті (описи в списку + інструкції MCP з транскриптів; точне — `/context`), конфлікти з нашими правилами (хуки SessionStart/UserPromptSubmit поруч з af-core, PreToolUse на Read/Edit/Write поруч з env-guard, згадка субагентів, однакові назви скілів). Вердикт «лишити / переглянути / прибрати» з числами; «прибрати» — лише за вікна ≥ 14 днів і не для наших `af-*`. Вікно — 30 днів, `--days`, `--since`, `--all`. Значення `env` і заголовків MCP та шляхи проєктів з `~/.claude.json` не виводяться. Скрипт нічого не видаляє; скіл питає про кожен елемент окремо. Eval-кейси: підтвердження перед видаленням і питання, на яке скіл не спрацьовує.
-- `af-handoff` 0.2.0: автоматичні знімки сесії з транскрипту, без моделі — `PreCompact` і `SessionEnd` (`clear`) зберігають останні запити, задачі, змінені й прочитані файли, прочитані записи знань, кандидатів і останню відповідь (до 4 000 символів) у `~/ai-foundation-data/projects/<клієнт>/<проєкт>/handoff/` (незареєстровані теки — окремо, в `unregistered/`). `SessionStart`: після стиснення повертає знімок цієї сесії, після `/clear` — лише вказівку на свіжий знімок, на новому старті — на ручний handoff за тиждень. Скіл `handoff` пише ручний handoff за шаблоном; наступний крок і відкриті питання перед записом узгоджує з користувачем (eval-кейс `01-handoff-asks`). Зберігаються останні 20 автоматичних знімків.
-- `af-core` 0.4.1: визначення проєкту винесено в спільний `shared/project-registry.ts` (копії в `af-core` і `af-handoff`); поведінка не змінилась.
-- `af-metrics` 0.2.0: обсяг результатів інструментів у символах (за інструментом); Read/Grep/Glob до першої правки — середнє на сесію з правками; читання записів бази знань (`проєкт: …` / `клієнт: …`, без назв). Метрики для перевірки ADR 0004 (п. 9).
-- `af-core` 0.4.0: підказки на записи знань без моделі — `UserPromptSubmit` за назвами й `aliases` (з урахуванням закінчень: «деплою» ~ «деплой»), `PostToolUse` для Read/Edit/Write, коли файл під `paths` запису проєкту. Не більше трьох записів; уже підказане чи прочитане в сесії не повторюється; `/clear` і стиснення скидають стан (`CLAUDE_PLUGIN_DATA`). Хук `Stop` одним рядком нагадує користувачу про нових кандидатів у `_inbox/`; дрібні правки без питання пишуться в журнал `knowledge/_changes.md`.
-- `af-controls` 0.1.3: оновлена копія спільної обв'язки хуків (контекст і для `PostToolUse`, рядок користувачу для будь-якої події); поведінка `env-guard` не змінилась.
-- `af-core` 0.3.0: скіл `project-knowledge` — реєстрація проєкту (за git remote, наявне в `projects.json` не перезаписує), картка за шаблоном, записи знань з джерелами, перевірка застарілих записів і перенесення з auto memory через кандидати `_inbox/`; усе — з затвердженням користувача. Скрипт `scripts/knowledge.ts` (`where`, `register`, `index`, `stale`) генерує `_topic.md`, `_index.md` і розділ «Знання» картки. Eval-кейси: запис знань і питання, на яке скіл не має спрацьовувати.
-- `af-core` 0.2.0: хук SessionStart — глобальні правила (`context/global-rules.md`) і картка проєкту з `~/ai-foundation-data/projects/<клієнт>/<проєкт>/context.md`; проєкт визначається за реєстром `projects.json` (git remote, worktree, запасний варіант — шлях); деградація без блокування. Шаблон картки — `templates/context.md`.
-- Спільна обв'язка хуків: результат `context` (additionalContext для SessionStart і UserPromptSubmit + рядок користувачу); копія тепер і в `af-core`.
+- `af-metrics` 0.3.0: `plugin-audit` skill and `scripts/plugin-audit.ts` script (`npm run metrics:audit`) — an audit of installed plugins, personal skills, agents and commands, and MCP servers. Usage from transcripts (skills, subagents, slash commands, MCP calls and errors, our hooks' denials), estimated characters at start (listing descriptions + MCP instructions from transcripts; exact — `/context`), conflicts with our rules (SessionStart/UserPromptSubmit hooks next to af-core, PreToolUse on Read/Edit/Write next to env-guard, subagent mentions, duplicate skill names). A verdict with numbers; "remove" only for a window ≥ 14 days and never for our `af-*`. Window — 30 days, `--days`, `--since`, `--all`. MCP `env` and header values and project paths from `~/.claude.json` are never printed. The script removes nothing; the skill asks about each item separately. Eval cases: confirmation before removal and a question the skill must not fire on.
+- `af-handoff` 0.2.0: automatic session snapshots from the transcript, no model — `PreCompact` and `SessionEnd` (`clear`) save recent requests, tasks, changed and read files, knowledge records read, candidates and the last reply (up to 4,000 characters) to `~/ai-foundation-data/projects/<client>/<project>/handoff/` (unregistered folders — separately, in `unregistered/`). `SessionStart`: after compaction returns this session's snapshot, after `/clear` — only a pointer to a fresh snapshot, on a fresh start — to a manual handoff from the last week. The `handoff` skill writes a manual handoff from the template; it agrees the next step and open questions with the user before writing (eval case `01-handoff-asks`). The last 20 automatic snapshots are kept.
+- `af-core` 0.4.1: project identification moved to the shared `shared/project-registry.ts` (copies in `af-core` and `af-handoff`); behavior unchanged.
+- `af-metrics` 0.2.0: tool result volume in characters (by tool); Read/Grep/Glob before the first edit — average per session with edits; knowledge base reads (`project: …` / `client: …`, without names). Metrics for checking ADR 0004 (item 9).
+- `af-core` 0.4.0: hints at knowledge records without a model — `UserPromptSubmit` by names and `aliases` (inflection-aware: "деплою" ~ "деплой"), `PostToolUse` for Read/Edit/Write when a file is under a project record's `paths`. At most three records; what was already hinted or read in the session is not repeated; `/clear` and compaction reset the state (`CLAUDE_PLUGIN_DATA`). A `Stop` hook reminds the user in one line about new candidates in `_inbox/`; small edits made without asking are logged in `knowledge/_changes.md`.
+- `af-controls` 0.1.3: updated copy of the shared hook wrapper (context for `PostToolUse` too, a line for the user for any event); `env-guard` behavior unchanged.
+- `af-core` 0.3.0: `project-knowledge` skill — project registration (by git remote, never overwrites existing entries in `projects.json`), a card from the template, knowledge records with sources, a stale record check and moving notes from auto memory via `_inbox/` candidates; everything with the user's approval. The `scripts/knowledge.ts` script (`where`, `register`, `index`, `stale`) generates `_topic.md`, `_index.md` and the card's Knowledge section. Eval cases: recording knowledge and a question the skill must not fire on.
+- `af-core` 0.2.0: SessionStart hook — global rules (`context/global-rules.md`) and the project card from `~/ai-foundation-data/projects/<client>/<project>/context.md`; the project is identified by the `projects.json` registry (git remote, worktree, fallback — path); degradation without blocking. Card template — `templates/context.md`.
+- Shared hook wrapper: a `context` result (additionalContext for SessionStart and UserPromptSubmit + a line for the user); a copy now in `af-core` too.
 
-### Змінено
+### Changed
 
-- `af-controls` 0.1.2: ім'я хука в причині відмови більше не дублюється (`[af-controls/env-guard] Читання й редагування …`) — перевірено в живій сесії.
-- `af-controls` 0.1.1: причина відмови хука починається з його імені (`[af-controls/env-guard] …`) — аналізатор історії бачить, який бар'єр відмовив (урок L2 roadmap друга).
-- `af-metrics` 0.1.1: відмови хуків розрізняються за іменем нашого хука (`hook / hook:PreToolUse / af-controls/env-guard`); відмови сторонніх хуків — як і раніше, `hook / hook:PreToolUse`.
+- `af-controls` 0.1.2: the hook name in the denial reason is no longer duplicated — checked in a live session.
+- `af-controls` 0.1.1: a hook denial reason starts with its name (`[af-controls/env-guard] …`) — the history analyzer sees which barrier denied (lesson L2 of a friend's roadmap).
+- `af-metrics` 0.1.1: hook denials are told apart by our hook's name (`hook / hook:PreToolUse / af-controls/env-guard`); third-party hook denials — as before, `hook / hook:PreToolUse`.
 
-### Додано
+### Added
 
-- Репозиторій: перевірка `skills` — `name` збігається з текою, посилання на файли скіла існують, блоки коду закриті.
-- Репозиторій: перевірка `budget` — глобальні правила й шаблон картки проєкту вкладаються в бюджет SessionStart (попередження).
-- Репозиторій: перевірка `versions` — змінений плагін (крім `tests/`, `evals/`, `README.md`) потребує нової версії; база — `--base` у CI або upstream гілки локально.
-- Репозиторій: перевірка `names` — назви клієнтів і проєктів не потрапляють у публічний репо. Список лише локально, у репо — HMAC-відбитки `.private-names.json`; CI перевіряє з секретом `AF_NAMES_KEY`, нові коміти — за діапазоном. `npm run names:update`, git-хук `pre-push` (`npm run hooks:install`).
+- Repository: `skills` check — `name` matches the folder, links to skill files exist, code blocks are closed.
+- Repository: `budget` check — global rules and the project card template fit the SessionStart budget (warning).
+- Repository: `versions` check — a changed plugin (except `tests/`, `evals/`, `README.md`) needs a new version; base — `--base` in CI or the branch upstream locally.
+- Repository: `names` check — client and project names never reach the public repo (since 2026-11-23 against a local list only, see above); `pre-push` git hook (`npm run hooks:install`).
 
 ## [0.1.0] — 2026-11-20
 
-Перший реліз усіх чотирьох плагінів (`af-core`, `af-controls`, `af-handoff`, `af-metrics` — 0.1.0). Етап 1 «каркас» завершено.
+The first release of all four plugins (`af-core`, `af-controls`, `af-handoff`, `af-metrics` — 0.1.0). Stage 1 "scaffold" is complete.
 
-### Додано
+### Added
 
-- Каркас репозиторію: маркетплейс `ai-foundation`, порожні плагіни `af-core`, `af-controls`, `af-handoff`, `af-metrics` (усі 0.1.0).
-- `npm run validate`: власні перевірки маніфестів, скілів і хуків, `claude plugin validate --strict` для маркетплейсу й кожного плагіна, `tsc --noEmit`, сканер секретів, тести; `npm test`.
-- Спільний код: `shared/` + мапа `shared/sync.json`, копії в `plugins/<плагін>/lib/shared/`; `npm run sync` і `--check` (ловить змінені, відсутні й зайві копії).
-- `shared/hook-runtime.ts`: обв'язка хуків — безпечна деградація (код 0 і повідомлення), блокування лише через JSON-рішення, вхід хука ніколи не виводиться.
-- **af-controls:** хук `env-guard` (PreToolUse) блокує читання й редагування `.env`, `.env.*`, `*.env`, `.envrc`; дозволяє `.env.example`/`.sample`/`.template`/`.dist`.
-- CI (GitHub Actions): `npm run validate` на Ubuntu і Windows з Node 22.18 і 24, Claude Code — закріплена версія з `package.json`; щотижневий не блокуючий прогін на Claude Code `@latest`.
-- `validate`: перевірка фікстур за білим списком — лише заглушки `<fixture>`, шляхи під `/fixtures/`, короткі токени; e-mail, реальні шляхи й вільний текст — помилка.
-- **af-metrics:** аналізатор історії сесій, режим `--inventory` (`npm run metrics:inventory`): опис транскриптів агрегатами — типи записів, ключі без значень, переліки, версії, розташування файлів; без текстів, шляхів і назв проєктів.
-- **af-metrics:** режим метрик (`npm run metrics:baseline`): сесії, промпти людини й інші, відповіді й токени по моделях, вартість, активний час, інструменти (MCP — за сервером), скіли, субагенти, помилки інструментів, API й хуків, відмови з причиною, стиснення, ходи й раунди правок; розрізи по тижнях, проєктах і точках входу; `--since`, `--anonymize`. Звіт — `baseline-<дата>.json` і `.md` у `~/ai-foundation-data/metrics/`.
+- Repository scaffold: the `ai-foundation` marketplace, empty plugins `af-core`, `af-controls`, `af-handoff`, `af-metrics` (all 0.1.0).
+- `npm run validate`: our own manifest, skill and hook checks, `claude plugin validate --strict` for the marketplace and each plugin, `tsc --noEmit`, a secret scanner, tests; `npm test`.
+- Shared code: `shared/` + the `shared/sync.json` map, copies in `plugins/<plugin>/lib/shared/`; `npm run sync` and `--check` (catches changed, missing and extra copies).
+- `shared/hook-runtime.ts`: hook wrapper — safe degradation (exit 0 and a message), blocking only via a JSON decision, hook input is never printed.
+- **af-controls:** `env-guard` hook (PreToolUse) blocks reading and editing `.env`, `.env.*`, `*.env`, `.envrc`; allows `.env.example`/`.sample`/`.template`/`.dist`.
+- CI (GitHub Actions): `npm run validate` on Ubuntu and Windows with Node 22.18 and 24, Claude Code — the pinned version from `package.json`; a weekly non-blocking run on Claude Code `@latest`.
+- `validate`: allow-list fixture check — only `<fixture>` placeholders, paths under `/fixtures/`, short tokens; e-mails, real paths and free text are errors.
+- **af-metrics:** session history analyzer, `--inventory` mode (`npm run metrics:inventory`): a description of transcripts in aggregates — record types, keys without values, enums, versions, file layout; no texts, paths or project names.
+- **af-metrics:** metrics mode (`npm run metrics:baseline`): sessions, human and other prompts, responses and tokens by model, cost, active time, tools (MCP by server), skills, subagents, tool, API and hook errors, denials with a reason, compactions, turns and edit rounds; breakdowns by week, project and entry point; `--since`, `--anonymize`. Report — `baseline-<date>.json` and `.md` in `~/ai-foundation-data/metrics/`.
