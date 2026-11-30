@@ -1,362 +1,362 @@
-# 0001 — Звірка з документацією Claude Code
+# 0001 — Check against the Claude Code documentation
 
-- **Статус:** Прийняте (факти й пропозиції «Наслідків», 2026-11-20). Пропозицію 2 змінено: мінімум Node — 22.18, а не 24.12.
-- **Дата:** 2026-11-09
-- **Джерело:** офіційна документація Claude Code (code.claude.com/docs) і Node.js (nodejs.org/api/typescript), прочитані 2026-11-09
-- **Цільові платформи:** Windows і Linux з першого дня. Усе, що нижче, оцінено для обох; розбіжності між ними зібрані в розділі «Кросплатформність».
-- **Оновлено 2026-11-10:** розібрано відкриті питання (див. однойменний розділ); додано результати практичної перевірки `claude plugin validate` і схему транскрипту з реального файлу.
-- **Версія:** документація згадує фічі до Claude Code v2.1.307. На основній Windows-машині встановлено 2.1.321 — найновішу на 2026-11-10. Вимога до машин — **Claude Code ≥ 2.1.321**; CI перевіряє рівно цю версію (див. «Наслідки», п. 4).
+- **Status:** Accepted (facts and the "Consequences" proposals, 2026-11-20). Proposal 2 changed: the Node minimum is 22.18, not 24.12.
+- **Date:** 2026-11-09
+- **Source:** the official Claude Code documentation (code.claude.com/docs) and Node.js (nodejs.org/api/typescript), read 2026-11-09
+- **Target platforms:** Windows and Linux from day one. Everything below is assessed for both; the differences between them are collected in the "Cross-platform" section.
+- **Updated 2026-11-10:** open questions worked through (see the section of that name); added the results of a practical check of `claude plugin validate` and the transcript schema from a real file.
+- **Version:** the documentation mentions features up to Claude Code v2.1.307. The main Windows machine has 2.1.321 — the newest as of 2026-11-10. Machine requirement — **Claude Code ≥ 2.1.321**; CI checks exactly this version (see "Consequences", item 4).
 
-## Контекст
+## Context
 
-`docs/tech-start.md`, розділ «Звірка з документацією Claude Code», перелічує 13 припущень, узятих з досвіду друга чи загальних знань. Цей файл перевіряє кожне за офіційною документацією. Позначки:
+`docs/tech-start.md`, the "Check against the Claude Code documentation" section, lists 13 assumptions taken from a friend's experience or general knowledge. This file checks each against the official documentation. Marks:
 
-- ✅ підтвердилось
-- ⚠️ підтвердилось частково або з важливими нюансами
-- ❌ відрізняється від припущення
+- ✅ confirmed
+- ⚠️ confirmed partially or with important nuances
+- ❌ differs from the assumption
 
-## Підсумок
+## Summary
 
-| # | Пункт | Результат | Головне |
+| # | Item | Result | Key point |
 | --- | --- | --- | --- |
-| 1 | Формат і шляхи `marketplace.json` / `plugin.json` | ⚠️ | Шляхи збігаються; `plugin.json` необов’язковий, обов’язкове лише `name`; Claude Code не перевіряє semver і мовчки ігнорує невідомі ключі; файли поза папкою плагіна в кеш не копіюються |
-| 2 | Локальне підключення для розробки | ✅ | `--plugin-dir ./plugins` вантажить усі плагіни папки; `/reload-plugins` після змін |
-| 3 | Встановлення й оновлення з git-маркетплейсу; вбудована валідація | ✅ | `claude plugin marketplace add` + `install`; автооновлення для власних маркетплейсів вимкнене; є `claude plugin validate --strict --json`, а також `plugin tag` і `plugin eval` |
-| 4 | Події хуків і формат входу/виходу | ✅ | Усі потрібні події є, плюс корисні додаткові (`PostToolUseFailure`, `PostToolBatch`, `StopFailure`, `InstructionsLoaded`) |
-| 5 | Як хук на старті додає контекст | ⚠️ | stdout або `additionalContext`; жорсткий ліміт 10 000 символів |
-| 6 | Як хук блокує дію й повідомляє причину | ✅ | exit 2 + stderr або `permissionDecision: "deny"` + причина; збої за замовчуванням не блокують — це збігається з нашим принципом 6 |
-| 7 | Формат скілів і прогресивне завантаження | ✅ | `description` + `when_to_use` ≤ 1 536 символів; бюджет списку скілів — 1% контекстного вікна; `SKILL.md` < 500 рядків |
-| 8 | Субагенти: роль, модель, інструменти | ⚠️ | Для **плагінних** агентів `permissionMode`, `hooks` і `mcpServers` ігноруються |
-| 9 | Правила з масками `paths:` | ❌ | Механізм є, але **плагін не може постачати правила чи `CLAUDE.md`** — лише проєкт (`.claude/rules/`) або користувач (`~/.claude/rules/`) |
-| 10 | Підтримка git worktrees | ✅ | Повна вбудована підтримка; власне будувати не треба |
-| 11 | Транскрипти сесій: де і в якому форматі | ⚠️ | `~/.claude/projects/<project>/<session-id>.jsonl`, але формат записів **внутрішній і не документований**, а зберігаються транскрипти лише 30 днів за замовчуванням |
-| 12 | Вбудована телеметрія OpenTelemetry | ✅ | Токени, вартість, результати інструментів, відмови, помилки API; файлового експортера немає |
-| 13 | Що вже вирішено вбудованими фічами | — | Див. окремий розділ нижче |
+| 1 | Format and paths of `marketplace.json` / `plugin.json` | ⚠️ | Paths match; `plugin.json` is optional, only `name` is required; Claude Code does not check semver and silently ignores unknown keys; files outside the plugin folder are not copied into the cache |
+| 2 | Local loading for development | ✅ | `--plugin-dir ./plugins` loads all plugins in the folder; `/reload-plugins` after changes |
+| 3 | Installing and updating from a git marketplace; built-in validation | ✅ | `claude plugin marketplace add` + `install`; auto-update for own marketplaces is off; there is `claude plugin validate --strict --json`, plus `plugin tag` and `plugin eval` |
+| 4 | Hook events and input/output format | ✅ | All needed events exist, plus useful extra ones (`PostToolUseFailure`, `PostToolBatch`, `StopFailure`, `InstructionsLoaded`) |
+| 5 | How a start hook adds context | ⚠️ | stdout or `additionalContext`; a hard limit of 10,000 characters |
+| 6 | How a hook blocks an action and reports the reason | ✅ | exit 2 + stderr or `permissionDecision: "deny"` + a reason; failures do not block by default — this matches our principle 6 |
+| 7 | Skill format and progressive loading | ✅ | `description` + `when_to_use` ≤ 1,536 characters; the skill listing budget — 1% of the context window; `SKILL.md` < 500 lines |
+| 8 | Subagents: role, model, tools | ⚠️ | For **plugin** agents `permissionMode`, `hooks` and `mcpServers` are ignored |
+| 9 | Rules with `paths:` globs | ❌ | The mechanism exists, but **a plugin cannot ship rules or `CLAUDE.md`** — only the project (`.claude/rules/`) or the user (`~/.claude/rules/`) |
+| 10 | git worktree support | ✅ | Full built-in support; nothing to build ourselves |
+| 11 | Session transcripts: where and in what format | ⚠️ | `~/.claude/projects/<project>/<session-id>.jsonl`, but the record format is **internal and undocumented**, and transcripts are kept only 30 days by default |
+| 12 | Built-in OpenTelemetry | ✅ | Tokens, cost, tool results, denials, API errors; no file exporter |
+| 13 | What built-in features already solve | — | See the separate section below |
 
-## Деталі за пунктами
+## Details by item
 
-### 1. Формат і шляхи маніфестів ⚠️
+### 1. Format and paths of manifests ⚠️
 
-**Підтвердилось:**
+**Confirmed:**
 
-- Маркетплейс — `.claude-plugin/marketplace.json` у корені репозиторію. Корінь маркетплейсу — папка, що містить `.claude-plugin/`; від неї розв’язуються відносні шляхи.
-- Маніфест плагіна — `<плагін>/.claude-plugin/plugin.json`. Усе інше (`skills/`, `commands/`, `agents/`, `hooks/hooks.json`, `.mcp.json`) лежить у корені плагіна, **не** в `.claude-plugin/` — компоненти звідти не вантажаться.
-- Структура з `docs/tech-start.md` відповідає документації.
+- The marketplace — `.claude-plugin/marketplace.json` at the repository root. The marketplace root is the folder containing `.claude-plugin/`; relative paths resolve from it.
+- The plugin manifest — `<plugin>/.claude-plugin/plugin.json`. Everything else (`skills/`, `commands/`, `agents/`, `hooks/hooks.json`, `.mcp.json`) lives at the plugin root, **not** in `.claude-plugin/` — components there are not loaded.
+- The structure from `docs/tech-start.md` matches the documentation.
 
-**Обов’язкові поля:**
+**Required fields:**
 
-- `marketplace.json`: `name`, `owner` (з обов’язковим `owner.name`), `plugins`. Запис плагіна: `name` і `source`.
-- Відносний `source` має починатися з `./` (наприклад, `"./plugins/af-core"`), без `..` і без зворотних слешів. Альтернатива — `metadata.pluginRoot: "./plugins"` і голі імена (`"source": "af-core"`), з v2.1.239.
-- `plugin.json`: **лише `name`** (kebab-case). Сам маніфест необов’язковий: без нього ім’я береться із запису маркетплейсу чи назви папки.
+- `marketplace.json`: `name`, `owner` (with a required `owner.name`), `plugins`. A plugin entry: `name` and `source`.
+- A relative `source` must start with `./` (e.g. `"./plugins/af-core"`), without `..` and without backslashes. Alternative — `metadata.pluginRoot: "./plugins"` and bare names (`"source": "af-core"`), since v2.1.239.
+- `plugin.json`: **only `name`** (kebab-case). The manifest itself is optional: without it the name comes from the marketplace entry or the folder name.
 
-**Відрізняється від припущень:**
+**Differs from the assumptions:**
 
-- Claude Code **не перевіряє `version` на semver** — це рядок. Перевірку semver робить наш `validate`.
-- Невідомий ключ верхнього рівня мовчки відкидається (опечатка не ламає завантаження). `claude plugin validate` показує це як попередження, `--strict` — як помилку.
-- `version` не можна задавати і в `plugin.json`, і в записі маркетплейсу: переможе `plugin.json`, а `validate` попередить про розбіжність. Якщо `version` задано, користувачі не отримують нових комітів, доки рядок не зміниться. Це збігається з нашим semver-підходом, але робить підняття версії обов’язковим кроком релізу.
-- **Файли поза папкою плагіна не копіюються в кеш.** Скрипт, що читає `../shared`, після встановлення з маркетплейсу їх не знайде. Шлях компонента, що виходить за корінь плагіна, відхиляється (`path escapes plugin directory`). Симлінки в межах маркетплейсу розгортаються при копіюванні, але для маркетплейсу з локальної папки зберігаються лише симлінки всередині плагіна, а на Windows симлінки потребують Developer Mode. **Висновок: наше рішення «канонічний файл + копії + `sync --check`» — правильне; симлінки не беремо.**
-- `CLAUDE.md` у корені плагіна **не вантажиться** як контекст (`validate` про це попереджає). Інструкції в плагіні — лише через скіли.
-- Папка `bin/` на верхньому рівні плагіна додається в `PATH`, але claude.ai і Cowork відмовляються встановлювати плагін, що її має. Виконувані скрипти — у `scripts/` чи `hooks/`, виклик через `${CLAUDE_PLUGIN_ROOT}/...`.
-- Змінні шляхів: `${CLAUDE_PLUGIN_ROOT}` (змінюється з кожною версією — стан там не зберігати), `${CLAUDE_PLUGIN_DATA}` (`~/.claude/plugins/data/<id>/`, переживає оновлення, видаляється при деінсталяції), `${CLAUDE_PROJECT_DIR}`.
+- Claude Code **does not check `version` for semver** — it is a string. Our `validate` checks semver.
+- An unknown top-level key is silently dropped (a typo does not break loading). `claude plugin validate` shows it as a warning, `--strict` — as an error.
+- `version` must not be set both in `plugin.json` and in the marketplace entry: `plugin.json` wins, and `validate` warns about the mismatch. If `version` is set, users get no new commits until the string changes. This matches our semver approach but makes the version bump a mandatory release step.
+- **Files outside the plugin folder are not copied into the cache.** A script that reads `../shared` will not find it after installation from the marketplace. A component path that escapes the plugin root is rejected (`path escapes plugin directory`). Symlinks inside a marketplace are expanded on copy, but for a marketplace from a local folder only symlinks inside the plugin are kept, and on Windows symlinks need Developer Mode. **Conclusion: our "canonical file + copies + `sync --check`" decision is right; we do not use symlinks.**
+- `CLAUDE.md` at the plugin root is **not loaded** as context (`validate` warns about it). Instructions in a plugin — only via skills.
+- A top-level `bin/` folder in a plugin is added to `PATH`, but claude.ai and Cowork refuse to install a plugin that has one. Executable scripts — in `scripts/` or `hooks/`, called via `${CLAUDE_PLUGIN_ROOT}/...`.
+- Path variables: `${CLAUDE_PLUGIN_ROOT}` (changes with every version — do not keep state there), `${CLAUDE_PLUGIN_DATA}` (`~/.claude/plugins/data/<id>/`, survives updates, deleted on uninstall), `${CLAUDE_PROJECT_DIR}`.
 
-### 2. Локальне підключення для розробки ✅
+### 2. Local loading for development ✅
 
-- `claude --plugin-dir <шлях>` вантажить плагін на одну сесію без встановлення (id `<name>@inline`). Прапорець повторюваний.
-- З v2.1.265 `--plugin-dir ./plugins` вантажить **кожну підпапку з `.claude-plugin/plugin.json`** — тобто всі чотири `af-*` однією командою. Передавати корінь репозиторію не можна: `--plugin-dir` не читає `marketplace.json`, і плагіни з `plugins/` не завантажаться без жодної помилки.
-- Після змін на диску — `/reload-plugins` у сесії. Зміни лише в тексті `SKILL.md` підхоплюються автоматично; хуки, агенти, `.mcp.json` потребують `/reload-plugins`.
-- Сесійний плагін тихо замінює однойменний встановлений — зручно для пісочниці, але варто пам’ятати при діагностиці.
-- Альтернатива — додати репозиторій як маркетплейс з локальної папки: плагіни з відносним шляхом вантажаться на місці, зміни видно після `/reload-plugins` без підняття версії. Для клієнтських проєктів так робити не можна (див. «Наслідки», п. 3).
-- Також є `CLAUDE_CODE_PLUGIN_DIRS` (v2.1.280+) і `claude plugin init` (створює плагін у `~/.claude/skills/<name>/`, що вантажиться завжди — для нас не підходить).
+- `claude --plugin-dir <path>` loads a plugin for one session without installing it (id `<name>@inline`). The flag can be repeated.
+- Since v2.1.265 `--plugin-dir ./plugins` loads **every subfolder with `.claude-plugin/plugin.json`** — i.e. all four `af-*` with one command. Passing the repository root does not work: `--plugin-dir` does not read `marketplace.json`, and the plugins in `plugins/` will not load, without any error.
+- After changes on disk — `/reload-plugins` in the session. Changes only in `SKILL.md` text are picked up automatically; hooks, agents, `.mcp.json` need `/reload-plugins`.
+- A session plugin silently replaces an installed one of the same name — handy for a sandbox, but worth remembering when diagnosing.
+- Alternative — adding the repository as a marketplace from a local folder: plugins with a relative path load in place, changes are visible after `/reload-plugins` without a version bump. This must not be done for client projects (see "Consequences", item 3).
+- There are also `CLAUDE_CODE_PLUGIN_DIRS` (v2.1.280+) and `claude plugin init` (creates a plugin in `~/.claude/skills/<name>/` that always loads — not suitable for us).
 
-### 3. Встановлення, оновлення, валідація ✅
+### 3. Installation, updates, validation ✅
 
-**Встановлення:**
+**Installation:**
 
-- `claude plugin marketplace add <owner/repo | git-URL | локальний шлях>` → `claude plugin install af-core@<ім’я-маркетплейсу>`. Ім’я маркетплейсу береться з `name` у `marketplace.json`, а не з назви репозиторію. Реєструється в `extraKnownMarketplaces` налаштувань користувача.
-- Приватний репозиторій: Claude Code запускає `git` неінтерактивно з наявними обліковими даними машини (ssh-agent або credential helper, наприклад `gh auth setup-git`). Власного токена в маркетплейсі немає.
+- `claude plugin marketplace add <owner/repo | git URL | local path>` → `claude plugin install af-core@<marketplace name>`. The marketplace name comes from `name` in `marketplace.json`, not from the repository name. It is registered in `extraKnownMarketplaces` in the user settings.
+- A private repository: Claude Code runs `git` non-interactively with the machine's existing credentials (ssh-agent or a credential helper, e.g. `gh auth setup-git`). The marketplace has no token of its own.
 
-**Оновлення:**
+**Updates:**
 
-- Фонове автооновлення для сторонніх маркетплейсів **вимкнене за замовчуванням**; вмикається в `/plugin` → Marketplaces або `autoUpdate` в `extraKnownMarketplaces`.
-- Вручну: `claude plugin marketplace update <name>` і `claude plugin update <plugin>@<marketplace>`; нова версія діє після `/reload-plugins` або в новій сесії.
-- Оновлення визначається порівнянням обчисленої версії: спершу `version` з `plugin.json`, потім із запису, інакше SHA коміту.
+- Background auto-update for third-party marketplaces is **off by default**; it is enabled in `/plugin` → Marketplaces or via `autoUpdate` in `extraKnownMarketplaces`.
+- Manually: `claude plugin marketplace update <name>` and `claude plugin update <plugin>@<marketplace>`; the new version takes effect after `/reload-plugins` or in a new session.
+- An update is detected by comparing the computed version: first `version` from `plugin.json`, then from the entry, otherwise the commit SHA.
 
-**Вбудовані інструменти, яких не було в припущеннях:**
+**Built-in tools that were not in the assumptions:**
 
-- `claude plugin validate <path> [--strict] [--json]` — маніфести, frontmatter скілів/агентів/команд; коди виходу 0/1/2, придатні для CI. Для директорії з `marketplace.json` перевіряє маркетплейс, але **не відкриває файли плагінів з інших папок** — кожен плагін треба валідувати окремо.
-- **Перевірено на практиці** (2026-11-10, Claude Code 2.1.321, Linux, чистий `HOME` без жодних облікових даних і токенів):
-  - `validate` **працює без входу в обліковий запис** — у CI достатньо встановити CLI (`npm i -g @anthropic-ai/claude-code`).
-  - Ловить: невалідний `homepage`, зламаний YAML у frontmatter скіла (помилка), агента без `description` (попередження → помилка з `--strict`), невідомі поля маніфесту (попередження).
-  - **Не ловить:** `"version": "banana"` (semver не перевіряється) і `description` скіла довжиною 1 700 символів (ліміт 1 536 не перевіряється). Обидві перевірки лишаються за нашим `validate`.
-  - Валідація маркетплейсу читає `plugin.json` плагінів з відносним шляхом, але скіли й агенти — лише при валідації папки плагіна.
-  - Окремо друкуються перевірки для каталогу Anthropic (README, LICENSE, іконка). На код виходу вони не впливають, якщо не передати `--profile directory`. Щоб не мати шуму, у кожному плагіні — `README.md` і `license` у `plugin.json`.
-  - Вивід `--json` має стабільні поля `success`, `manifest.errors|warnings`, `contents[]` — придатно для розбору в `validate.ts`.
-- `claude plugin tag <path>` — створює git-тег `<name>--v<version>` і перевіряє, що версії в `plugin.json` і маркетплейсі збігаються. Діапазони версій у залежностях між плагінами розв’язуються саме за тегами такого формату.
-- `claude plugin eval` — запускає сценарії з `evals/` у плагіні, порівнює з прогоном без плагіна, має грейдер `tool_used: Skill` (чи справді спрацював скіл). Кожен прогін — реальні виклики моделі за рахунок плану.
-- Залежності між плагінами: `dependencies` у `plugin.json` з semver-діапазонами.
+- `claude plugin validate <path> [--strict] [--json]` — manifests, skill/agent/command frontmatter; exit codes 0/1/2, suitable for CI. For a folder with `marketplace.json` it checks the marketplace, but **does not open plugin files from other folders** — each plugin has to be validated separately.
+- **Checked in practice** (2026-11-10, Claude Code 2.1.321, Linux, a clean `HOME` without any credentials or tokens):
+  - `validate` **works without logging in** — in CI it is enough to install the CLI (`npm i -g @anthropic-ai/claude-code`).
+  - It catches: an invalid `homepage`, broken YAML in a skill's frontmatter (error), an agent without `description` (warning → error with `--strict`), unknown manifest fields (warning).
+  - **It does not catch:** `"version": "banana"` (semver is not checked) and a skill `description` of 1,700 characters (the 1,536 limit is not checked). Both checks stay with our `validate`.
+  - Marketplace validation reads the `plugin.json` of plugins with a relative path, but skills and agents only when validating the plugin folder.
+  - Checks for the Anthropic directory (README, LICENSE, icon) are printed separately. They do not affect the exit code unless `--profile directory` is passed. To avoid noise, each plugin has a `README.md` and `license` in `plugin.json`.
+  - The `--json` output has stable fields `success`, `manifest.errors|warnings`, `contents[]` — suitable for parsing in `validate.ts`.
+- `claude plugin tag <path>` — creates a git tag `<name>--v<version>` and checks that the versions in `plugin.json` and the marketplace match. Version ranges in inter-plugin dependencies are resolved by tags in exactly this format.
+- `claude plugin eval` — runs scenarios from `evals/` in the plugin, compares with a run without the plugin, has a `tool_used: Skill` grader (whether the skill really fired). Every run is real model calls on the plan's quota.
+- Inter-plugin dependencies: `dependencies` in `plugin.json` with semver ranges.
 
-### 4. Події хуків і формат ✅
+### 4. Hook events and format ✅
 
-**Потрібні нам події існують:**
+**The events we need exist:**
 
-| Наша потреба | Подія | Деталі |
+| Our need | Event | Details |
 | --- | --- | --- |
-| Старт сесії | `SessionStart` | matcher: `startup`, `resume`, `clear`, `compact`, `fork` |
-| Стиснення контексту | `PreCompact` / `PostCompact` | matcher: `manual`, `auto` |
+| Session start | `SessionStart` | matcher: `startup`, `resume`, `clear`, `compact`, `fork` |
+| Context compaction | `PreCompact` / `PostCompact` | matcher: `manual`, `auto` |
 | `/clear` | `SessionEnd` (`clear`) + `SessionStart` (`clear`) | |
-| До/після інструмента | `PreToolUse`, `PostToolUse`, `PostToolUseFailure` | matcher — ім’я інструмента |
-| Завершення | `Stop`, `SubagentStop`, `SessionEnd` | `StopFailure` — коли хід обірвався помилкою API |
+| Before/after a tool | `PreToolUse`, `PostToolUse`, `PostToolUseFailure` | matcher — the tool name |
+| Stop | `Stop`, `SubagentStop`, `SessionEnd` | `StopFailure` — when a turn ended with an API error |
 
-Корисні додатково: `PostToolBatch`, `PermissionRequest`, `PermissionDenied`, `UserPromptSubmit`, `InstructionsLoaded`, `SubagentStart`, `WorktreeCreate`/`WorktreeRemove`, `PreModelSwitch`.
+Useful extras: `PostToolBatch`, `PermissionRequest`, `PermissionDenied`, `UserPromptSubmit`, `InstructionsLoaded`, `SubagentStart`, `WorktreeCreate`/`WorktreeRemove`, `PreModelSwitch`.
 
-**Вхід (JSON у stdin):** `session_id`, `prompt_id`, `transcript_path`, `cwd`, `permission_mode`, `effort`, `hook_event_name`; у субагенті — `agent_id`, `agent_type`; для інструментів — `tool_name`, `tool_input`, `tool_use_id`.
+**Input (JSON on stdin):** `session_id`, `prompt_id`, `transcript_path`, `cwd`, `permission_mode`, `effort`, `hook_event_name`; in a subagent — `agent_id`, `agent_type`; for tools — `tool_name`, `tool_input`, `tool_use_id`.
 
-**Вихід:** код виходу + опційно JSON у stdout (`continue`, `stopReason`, `systemMessage`, `decision`/`reason`, `hookSpecificOutput`).
+**Output:** an exit code + optionally JSON on stdout (`continue`, `stopReason`, `systemMessage`, `decision`/`reason`, `hookSpecificOutput`).
 
-**Типи хуків:** `command`, `http`, `mcp_tool`, `prompt`, `agent` (експериментальний).
+**Hook types:** `command`, `http`, `mcp_tool`, `prompt`, `agent` (experimental).
 
-**Тайм-аути за замовчуванням:** 600 с для `command`/`http`/`mcp_tool`, а для `UserPromptSubmit` — 30 с.
+**Default timeouts:** 600 s for `command`/`http`/`mcp_tool`, and 30 s for `UserPromptSubmit`.
 
-**Оболонка залежить від ОС:** у shell-формі (лише `command`) рядок виконується через `sh -c` на Linux і macOS, через Git Bash на Windows, а без Git Bash — через PowerShell. Поле `shell` (`"bash"` чи `"powershell"`) перевизначає вибір. Exec-форма (`command` + `args`) запускає програму напряму, **без жодної оболонки на будь-якій ОС**, і `${CLAUDE_PLUGIN_ROOT}` підставляється в аргументи як звичайний рядок. На Windows exec-форма потребує справжнього `.exe`, а не `.cmd`-шима (`node.exe` підходить). Приклад з документації:
+**The shell depends on the OS:** in shell form (`command` only) the string runs via `sh -c` on Linux and macOS, via Git Bash on Windows, and without Git Bash — via PowerShell. The `shell` field (`"bash"` or `"powershell"`) overrides the choice. Exec form (`command` + `args`) runs the program directly, **without any shell on any OS**, and `${CLAUDE_PLUGIN_ROOT}` is substituted into the arguments as a plain string. On Windows exec form needs a real `.exe`, not a `.cmd` shim (`node.exe` works). An example from the documentation:
 
 ```json
 { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/format.js", "--fix"] }
 ```
 
-Поле `timeout` задається в секундах. Хуки `SessionEnd` мають спільний бюджет 1,5 секунди (до 60 с, якщо явно задати більший `timeout`). Детальніше — у розділі «Кросплатформність».
+The `timeout` field is in seconds. `SessionEnd` hooks share a 1.5-second budget (up to 60 s if a larger `timeout` is set explicitly). More — in the "Cross-platform" section.
 
-У плагіні хуки лежать у `hooks/hooks.json` під ключем `"hooks"` у тій самій формі, що й у `settings.json`.
+In a plugin, hooks live in `hooks/hooks.json` under the `"hooks"` key in the same form as in `settings.json`.
 
-### 5. Як SessionStart додає контекст ⚠️
+### 5. How SessionStart adds context ⚠️
 
-- Простий текст у stdout (exit 0) або `hookSpecificOutput.additionalContext`. Текст загортається в system reminder і ставиться на початок розмови.
-- **Ліміт 10 000 символів** на `additionalContext`, `systemMessage` і stdout. Більше — Claude Code зберігає вивід у файл і передає лише шлях і перші 2 000 символів, причому не просить агента читати файл. Критичний контекст має вкладатися в ліміт.
-- `SessionStart` додатково приймає `initialUserMessage`, `watchPaths`, `sessionTitle`, `reloadSkills`.
+- Plain text on stdout (exit 0) or `hookSpecificOutput.additionalContext`. The text is wrapped in a system reminder and placed at the start of the conversation.
+- **A 10,000-character limit** on `additionalContext`, `systemMessage` and stdout. Beyond that Claude Code saves the output to a file and passes only the path and the first 2,000 characters, and does not ask the agent to read the file. Critical context has to fit into the limit.
+- `SessionStart` additionally accepts `initialUserMessage`, `watchPaths`, `sessionTitle`, `reloadSkills`.
 
-### 6. Як хук блокує дію ✅
+### 6. How a hook blocks an action ✅
 
-- **Exit 2:** stderr — причина. Для `PreToolUse` виклик блокується, і Claude бачить причину; для `UserPromptSubmit` блокується промпт; для `Stop` — агент продовжує роботу. Для `SessionStart`/`SessionEnd` stderr бачить лише користувач.
-- **JSON:** `hookSpecificOutput.permissionDecision: "deny"` + `permissionDecisionReason` (також `allow`, `ask`, `defer`; можна змінити вхід через `updatedInput`).
-- **Деградація:** будь-який інший ненульовий код, відсутній скрипт, невалідний JSON або тайм-аут **не блокують** дію — у транскрипті з’являється повідомлення про помилку хука. Необроблений виняток у Node завершується кодом 1, тож за замовчуванням це безпечна деградація. Жорстку поведінку вмикає `onFailure: "block"` (v2.1.295+). **Збігається з принципом 6**; лишається правило ніколи не віддавати exit 2 при внутрішній помилці хука.
+- **Exit 2:** stderr is the reason. For `PreToolUse` the call is blocked and Claude sees the reason; for `UserPromptSubmit` the prompt is blocked; for `Stop` the agent continues working. For `SessionStart`/`SessionEnd` only the user sees stderr.
+- **JSON:** `hookSpecificOutput.permissionDecision: "deny"` + `permissionDecisionReason` (also `allow`, `ask`, `defer`; the input can be changed via `updatedInput`).
+- **Degradation:** any other non-zero code, a missing script, invalid JSON or a timeout **do not block** the action — a hook error message appears in the transcript. An unhandled exception in Node exits with code 1, so by default this is safe degradation. Strict behavior is enabled by `onFailure: "block"` (v2.1.295+). **Matches principle 6**; the remaining rule is never to return exit 2 on a hook's internal error.
 
-### 7. Формат скілів ✅
+### 7. Skill format ✅
 
-- `skills/<name>/SKILL.md`; frontmatter необов’язковий, але `description` рекомендований.
-- Поля: `name`, `description`, `when_to_use`, `argument-hint`, `arguments`, `disable-model-invocation`, `user-invocable`, `allowed-tools`, `disallowed-tools`, `model`, `effort`, `context: fork` + `agent`, `background`, `hooks`, `paths`, `shell`.
-- **Ліміти:** `description` + `when_to_use` обрізаються на **1 536 символах**. Список назв і описів усіх скілів має бюджет **1% контекстного вікна**; при переповненні першими зникають описи найрідше використовуваних скілів. `SKILL.md` — до 500 рядків, деталі — в окремі файли.
-- **Прогресивне завантаження:** на старті — лише назва й опис; при виклику — повний `SKILL.md`, який лишається в розмові; допоміжні файли — за потреби, скрипти виконуються, а не вантажаться. Після стиснення повторно додаються перші 5 000 токенів кожного скіла, разом не більше 25 000 — тому найважливіше має бути на початку файлу.
-- Плагінні скіли мають префікс: `/af-core:<skill>`.
-- **Корисно для «примусу використання скілів»:** поле `hooks` у frontmatter скіла діє від виклику до кінця сесії. Документація радить правила, що мають виконуватися завжди, переносити в хуки, а не в текст скіла.
+- `skills/<name>/SKILL.md`; frontmatter is optional, but `description` is recommended.
+- Fields: `name`, `description`, `when_to_use`, `argument-hint`, `arguments`, `disable-model-invocation`, `user-invocable`, `allowed-tools`, `disallowed-tools`, `model`, `effort`, `context: fork` + `agent`, `background`, `hooks`, `paths`, `shell`.
+- **Limits:** `description` + `when_to_use` are cut at **1,536 characters**. The list of names and descriptions of all skills has a budget of **1% of the context window**; on overflow the descriptions of the least used skills disappear first. `SKILL.md` — up to 500 lines, details in separate files.
+- **Progressive loading:** at start — only the name and description; on invocation — the full `SKILL.md`, which stays in the conversation; supporting files — on demand, scripts are executed rather than loaded. After compaction the first 5,000 tokens of each skill are re-added, at most 25,000 in total — so the most important part must be at the start of the file.
+- Plugin skills have a prefix: `/af-core:<skill>`.
+- **Useful for "forcing skill use":** the `hooks` field in a skill's frontmatter applies from invocation to the end of the session. The documentation advises moving rules that must always apply into hooks rather than skill text.
 
-### 8. Субагенти ⚠️
+### 8. Subagents ⚠️
 
-**Підтвердилось:**
+**Confirmed:**
 
-- Файл `agents/<name>.md` з frontmatter. Обов’язкові лише `name` і `description`. У плагіні агент зветься `af-core:<name>`; підпапки додаються до імені.
-- **Обмеження інструментів:** `tools` (allowlist) і `disallowedTools` (denylist, застосовується першим). Без `tools` агент успадковує всі інструменти. Специфікатор на кшталт `Bash(git push *)` у `disallowedTools` прибирає весь інструмент; точкові заборони робляться правилами `permissions.deny`.
-- **Модель:** `sonnet`, `opus`, `haiku`, `fable`, повний id або `inherit`. Порядок: параметр виклику → frontmatter → `CLAUDE_CODE_SUBAGENT_MODEL` → модель основної розмови. Є також `effort` і `maxTurns`.
-- Субагенти вантажать ієрархію `CLAUDE.md`, крім вбудованих Explore/Plan і агентів з `omitClaudeMd: true`. Історії розмови й auto memory вони не отримують; для власної пам’яті є поле `memory`.
-- Вкладеність — до 3 рівнів, паралельно — до 20 агентів.
+- An `agents/<name>.md` file with frontmatter. Only `name` and `description` are required. In a plugin the agent is called `af-core:<name>`; subfolders are added to the name.
+- **Tool restrictions:** `tools` (allowlist) and `disallowedTools` (denylist, applied first). Without `tools` the agent inherits all tools. A specifier like `Bash(git push *)` in `disallowedTools` removes the whole tool; targeted bans are done with `permissions.deny` rules.
+- **Model:** `sonnet`, `opus`, `haiku`, `fable`, a full id or `inherit`. Order: the call parameter → frontmatter → `CLAUDE_CODE_SUBAGENT_MODEL` → the main conversation's model. There are also `effort` and `maxTurns`.
+- Subagents load the `CLAUDE.md` hierarchy, except the built-in Explore/Plan and agents with `omitClaudeMd: true`. They get neither the conversation history nor auto memory; there is a `memory` field for their own memory.
+- Nesting — up to 3 levels, in parallel — up to 20 agents.
 
-**Відрізняється:** для **плагінних** агентів поля `permissionMode`, `hooks` і `mcpServers` **ігноруються**. Ролі tester/security з плагіна не можуть мати власного режиму дозволів чи власних хуків. Обмеження робимо через `tools`/`disallowedTools`, а хуки — на рівні плагіна з перевіркою `agent_type` у вході хука.
+**Differs:** for **plugin** agents the `permissionMode`, `hooks` and `mcpServers` fields are **ignored**. Tester/security roles from a plugin cannot have their own permission mode or hooks. Restrictions are done via `tools`/`disallowedTools`, and hooks — at the plugin level, checking `agent_type` in the hook input.
 
-### 9. Правила з масками `paths:` ❌
+### 9. Rules with `paths:` globs ❌
 
-**Механізм підтвердився:**
+**The mechanism is confirmed:**
 
-- `.claude/rules/**/*.md`; frontmatter `paths:` — єдине поле, яке читає Claude Code (YAML-список або рядок через кому, glob із `**` і `{a,b}`).
-- Правило без `paths` вантажиться на старті разом з `.claude/CLAUDE.md`. Правило з `paths` — коли агент читає, пише чи редагує відповідний файл, зокрема через `cat`/`head`.
-- Рівень користувача — `~/.claude/rules/`, вантажиться в усіх проєктах; маски там рахуються від основної робочої директорії сесії.
-- Симлінк на правила поза проєктом потребує одноразового схвалення, і після нього вантажаться лише правила **без** `paths`.
+- `.claude/rules/**/*.md`; the `paths:` frontmatter is the only field Claude Code reads (a YAML list or a comma-separated string, globs with `**` and `{a,b}`).
+- A rule without `paths` loads at start together with `.claude/CLAUDE.md`. A rule with `paths` — when the agent reads, writes or edits a matching file, including via `cat`/`head`.
+- The user level — `~/.claude/rules/`, loaded in all projects; globs there are relative to the session's main working directory.
+- A symlink to rules outside the project needs a one-time approval, and after it only rules **without** `paths` load.
 
-**Розбіжність з припущенням:** серед компонентів плагіна немає правил і немає `CLAUDE.md`. Принцип «правила з масками `paths:` там, де можливо» реалізовний лише через `.claude/rules/` клієнтського репозиторію (суперечить принципу 2) або через `~/.claude/rules/` (глобально для всіх проєктів і всіх клієнтів — суперечить принципу 8).
+**Difference from the assumption:** plugin components include neither rules nor `CLAUDE.md`. The principle "rules with `paths:` globs where possible" can only be implemented via the client repository's `.claude/rules/` (contradicts principle 2) or via `~/.claude/rules/` (global for all projects and all clients — contradicts principle 8).
 
-**Що плагін може дати замість правил:**
+**What a plugin can offer instead of rules:**
 
-- скіли з полем `paths` (активуються для відповідних файлів, вантажаться на вимогу);
-- хук `SessionStart` (≤ 10 000 символів);
-- хук `InstructionsLoaded` для спостереження.
+- skills with a `paths` field (activated for matching files, loaded on demand);
+- a `SessionStart` hook (≤ 10,000 characters);
+- an `InstructionsLoaded` hook for observation.
 
-**Пов’язані факти:** `CLAUDE.md` — бажано до 200 рядків, імпорти `@path` — до 4 рівнів вкладеності (і не зменшують вартість контексту), HTML-коментарі `<!-- -->` вирізаються перед завантаженням.
+**Related facts:** `CLAUDE.md` — preferably up to 200 lines, `@path` imports — up to 4 levels of nesting (and they do not reduce the context cost), HTML comments `<!-- -->` are stripped before loading.
 
-### 10. Git worktrees ✅
+### 10. git worktrees ✅
 
-- `claude --worktree <name>` / `-w` створює `.claude/worktrees/<name>/` на гілці `worktree-<name>`. Є варіант з номером PR (`--worktree "#123"`). Агент може сам зайти у worktree через `EnterWorktree`. У десктоп-застосунку — опція worktree при старті сесії.
-- `.worktreeinclude` (синтаксис `.gitignore`) копіює ігноровані файли (`.env` тощо) у новий worktree.
-- `worktree.baseRef`: `"fresh"` (від віддаленої гілки за замовчуванням) або `"head"`.
-- Прибирання: чистий worktree видаляється автоматично; з незбереженою роботою — питання при виході; для субагентних worktree — періодичне прибирання за `cleanupPeriodDays`.
-- Субагенти з `isolation: worktree`.
-- Хуки `WorktreeCreate`/`WorktreeRemove` для не-git VCS.
-- Worktree поділяє з основним checkout `.git`, плагіни проєктного рівня, дозволи й неіндексовані `.claude/skills|agents|commands`.
-- Нюанс для наших хуків: `${CLAUDE_PROJECT_DIR}` лишається на основному checkout, а фактичний шлях worktree — у полі `cwd` вхідного JSON.
-- Нюанс для принципу 2: документація радить додати `.claude/worktrees/` у `.gitignore` проєкту.
+- `claude --worktree <name>` / `-w` creates `.claude/worktrees/<name>/` on a `worktree-<name>` branch. There is a PR number variant (`--worktree "#123"`). The agent can enter a worktree itself via `EnterWorktree`. In the desktop app — a worktree option at session start.
+- `.worktreeinclude` (`.gitignore` syntax) copies ignored files (`.env` etc.) into a new worktree.
+- `worktree.baseRef`: `"fresh"` (from the remote default branch) or `"head"`.
+- Cleanup: a clean worktree is deleted automatically; with unsaved work — a question on exit; for subagent worktrees — periodic cleanup by `cleanupPeriodDays`.
+- Subagents with `isolation: worktree`.
+- `WorktreeCreate`/`WorktreeRemove` hooks for non-git VCS.
+- A worktree shares `.git`, project-level plugins, permissions and unindexed `.claude/skills|agents|commands` with the main checkout.
+- A nuance for our hooks: `${CLAUDE_PROJECT_DIR}` stays on the main checkout, and the actual worktree path is in the `cwd` field of the input JSON.
+- A nuance for principle 2: the documentation advises adding `.claude/worktrees/` to the project's `.gitignore`.
 
-### 11. Транскрипти сесій ⚠️
+### 11. Session transcripts ⚠️
 
-**Підтвердилось:**
+**Confirmed:**
 
-- Шлях: `~/.claude/projects/<project>/<session-id>.jsonl`, де `<project>` — шлях робочої директорії, у якому всі не алфавітно-цифрові символи замінено на `-`. Назви, довші за 200 символів, обрізаються з хешем.
-- Розташування змінює `CLAUDE_CONFIG_DIR`.
-- Кожен рядок — JSON-об’єкт повідомлення, виклику інструмента чи метаданих.
-- Хуки отримують `transcript_path`.
-- Назва папки проєкту залежить від ОС. За правилом заміни символів `D:\Pet Projects\ai-foundations` дає приблизно `D--Pet-Projects-ai-foundations`, а `/home/ivan/ai-foundations` — `-home-ivan-ai-foundations` (це висновок з правила, а не приклад з документації). Аналізатор не має відновлювати шлях з назви папки; справжній шлях береться з полів самих записів.
+- Path: `~/.claude/projects/<project>/<session-id>.jsonl`, where `<project>` is the working directory path with all non-alphanumeric characters replaced by `-`. Names longer than 200 characters are cut with a hash.
+- `CLAUDE_CONFIG_DIR` changes the location.
+- Each line is a JSON object of a message, a tool call or metadata.
+- Hooks get `transcript_path`.
+- The project folder name depends on the OS. By the character replacement rule `D:\Pet Projects\ai-foundations` gives roughly `D--Pet-Projects-ai-foundations`, and `/home/ivan/ai-foundations` — `-home-ivan-ai-foundations` (an inference from the rule, not an example from the docs). The analyzer must not reconstruct the path from the folder name; the real path comes from the records' own fields.
 
-**Відрізняється:**
+**Differs:**
 
-- **Формат записів внутрішній і змінюється між версіями** — документація прямо попереджає, що скрипти, які його парсять, можуть зламатися на будь-якому релізі. Поля з токенами, викликами інструментів і помилками **не задокументовані**. Їх доведеться визначити з реальних файлів і тримати парсер толерантним до відсутніх полів, з фікстурами кількох версій.
-- **Зберігання — 30 днів за замовчуванням** (`cleanupPeriodDays`). Базова лінія «з уже наявних транскриптів» покриє щонайбільше останній місяць, і щодня частина історії зникає.
-- Транскрипти десктоп-застосунку й Cowork мають окремий строк (`desktopSessionCleanupPeriodDays`) і окреме сховище — це окреме відкрите питання.
+- **The record format is internal and changes between versions** — the documentation explicitly warns that scripts parsing it may break on any release. The fields with tokens, tool calls and errors are **not documented**. They have to be determined from real files, with the parser tolerant to missing fields, with fixtures of several versions.
+- **Retention — 30 days by default** (`cleanupPeriodDays`). A baseline "from the existing transcripts" covers at most the last month, and part of the history disappears every day.
+- Desktop app and Cowork transcripts have a separate retention (`desktopSessionCleanupPeriodDays`) and separate storage — a separate open question.
 
-**Офіційні структуровані інтерфейси:**
+**Official structured interfaces:**
 
-- `claude -p --output-format json|stream-json` — usage й вартість прогону;
+- `claude -p --output-format json|stream-json` — usage and cost of a run;
 - `claude -p --resume <id>`;
-- `transcript_path` у хуках (наприклад, архівація в `SessionEnd`);
-- Agent SDK.
+- `transcript_path` in hooks (e.g. archiving in `SessionEnd`);
+- the Agent SDK.
 
-**Схема з реального транскрипту** (2026-11-10). Джерело — транскрипт сесії Cowork у хмарі: 117 записів типу `assistant` і 81 результат інструментів; версія Claude Code змінилася посеред сесії з 2.1.319 на 2.1.321. Документація схему не гарантує, тож це робоча гіпотеза для аналізатора, яку треба підтвердити на транскриптах з Windows-машини.
+**Schema from a real transcript** (2026-11-10). Source — a transcript of a Cowork session in the cloud: 117 `assistant` records and 81 tool results; the Claude Code version changed mid-session from 2.1.319 to 2.1.321. The documentation does not guarantee the schema, so this is a working hypothesis for the analyzer, to be confirmed on transcripts from the Windows machine.
 
-| Що рахуємо | Де лежить |
+| What we count | Where it is |
 | --- | --- |
-| Тип запису | `type`: `user`, `assistant`, `system`, `attachment`, `cost-state`, `ai-title`, `last-prompt`, `mode`, `tools-used`, `queue-operation` тощо |
-| Сесія, час, версія | `sessionId`, `timestamp`, `version` — у **кожному** записі; `entrypoint` (наприклад, `remote_cowork`), `cwd`, `gitBranch` |
-| Токени виклику моделі | `assistant` → `message.usage.input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`, `output_tokens_details.thinking_tokens`; модель — `message.model`; ключ — `message.id` / `requestId` |
-| Виклик інструмента | `assistant` → `message.content[]` з `type: "tool_use"`, поля `id`, `name` (вхідні дані — у `input`, їх не читаємо) |
-| Результат і помилка інструмента | `user` → `message.content[]` з `type: "tool_result"`, поля `tool_use_id`, `is_error` |
-| Рішення про дозвіл (відхилені дії) | `user` → `permissionDecision.decision` (`accept`/…), `.source` (`config`, `user_temporary`, …) |
-| Вартість сесії | `cost-state` → `totalCostUSD`, `totalDuration`, `totalLinesAdded/Removed`, `modelUsage.<model>.{inputTokens, outputTokens, cacheReadInputTokens, costUSD, …}`. Це накопичувальні знімки, тож береться **останній** у сесії |
-| Робота хуків | `system` з `subtype: "stop_hook_summary"` → `hookCount`, `hookErrors[]`, `hookInfos[].durationMs`, `preventedContinuation` |
-| Субагенти | `isSidechain`; транскрипти субагентів лежать окремими файлами |
+| Record type | `type`: `user`, `assistant`, `system`, `attachment`, `cost-state`, `ai-title`, `last-prompt`, `mode`, `tools-used`, `queue-operation` etc. |
+| Session, time, version | `sessionId`, `timestamp`, `version` — in **every** record; `entrypoint` (e.g. `remote_cowork`), `cwd`, `gitBranch` |
+| Model call tokens | `assistant` → `message.usage.input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`, `output_tokens_details.thinking_tokens`; model — `message.model`; key — `message.id` / `requestId` |
+| Tool call | `assistant` → `message.content[]` with `type: "tool_use"`, fields `id`, `name` (inputs are in `input`, we do not read them) |
+| Tool result and error | `user` → `message.content[]` with `type: "tool_result"`, fields `tool_use_id`, `is_error` |
+| Permission decision (denied actions) | `user` → `permissionDecision.decision` (`accept`/…), `.source` (`config`, `user_temporary`, …) |
+| Session cost | `cost-state` → `totalCostUSD`, `totalDuration`, `totalLinesAdded/Removed`, `modelUsage.<model>.{inputTokens, outputTokens, cacheReadInputTokens, costUSD, …}`. These are cumulative snapshots, so the **last** one in the session is taken |
+| Hook activity | `system` with `subtype: "stop_hook_summary"` → `hookCount`, `hookErrors[]`, `hookInfos[].durationMs`, `preventedContinuation` |
+| Subagents | `isSidechain`; subagent transcripts are separate files |
 
-Пастки, знайдені на реальних даних:
+Pitfalls found on real data:
 
-- **Токени дублюються:** одна відповідь моделі записується кількома рядками, по одному на блок вмісту (thinking, tool_use, text), і кожен рядок несе той самий `usage`. Тут 117 записів `assistant` відповідали лише 51 унікальному `message.id`. Сумувати треба по унікальному `message.id`, інакше токени завищаться приблизно вдвічі.
-- **Транскрипт містить персональні й клієнтські дані:** повні входи інструментів, вміст файлів і e-mail користувача у вкладеннях. Аналізатор читає лише перелічені поля й ніколи не виводить вміст — тільки агрегати, як і вимагає критерій етапу 1. Те саме стосується фікстур у git — див. «Наслідки», п. 9.
+- **Tokens are duplicated:** one model response is written as several lines, one per content block (thinking, tool_use, text), and each line carries the same `usage`. Here 117 `assistant` records corresponded to only 51 unique `message.id`s. Sum by unique `message.id`, otherwise tokens are inflated roughly twofold.
+- **The transcript contains personal and client data:** full tool inputs, file contents and the user's e-mail in attachments. The analyzer reads only the listed fields and never prints content — only aggregates, as the stage 1 criterion requires. The same applies to fixtures in git — see "Consequences", item 9.
 
-### 12. Вбудована телеметрія (OpenTelemetry) ✅
+### 12. Built-in telemetry (OpenTelemetry) ✅
 
-**Увімкнення:** `CLAUDE_CODE_ENABLE_TELEMETRY=1`. Експортери метрик — `otlp`, `prometheus` (`localhost:9464/metrics`), `console`; подій — `otlp`, `console`. **Файлового експортера немає:** для локального збереження потрібен приймач, наприклад OpenTelemetry Collector.
+**Enabling:** `CLAUDE_CODE_ENABLE_TELEMETRY=1`. Metric exporters — `otlp`, `prometheus` (`localhost:9464/metrics`), `console`; events — `otlp`, `console`. **There is no file exporter:** local storage needs a receiver, e.g. the OpenTelemetry Collector.
 
-**Метрики:**
+**Metrics:**
 
 - `claude_code.session.count`;
 - `token.usage` (input/output/cacheRead/cacheCreation);
-- `cost.usage` з атрибутами `skill.name`, `plugin.name`, `agent.name`, `mcp_server.name`;
+- `cost.usage` with attributes `skill.name`, `plugin.name`, `agent.name`, `mcp_server.name`;
 - `lines_of_code.count`, `commit.count`, `pull_request.count`;
 - `code_edit_tool.decision`, `active_time.total`.
 
-**Події:**
+**Events:**
 
 - `user_prompt`, `assistant_response`;
-- `api_request` (токени, `cost_usd`, тривалість), `api_error`;
-- `tool_decision` (accept/reject, джерело рішення, зокрема `hook`);
-- `tool_result` (`success`, `error_type`, тривалість);
-- `safety_event` — відмови, промпти дозволів, блокування хуками; v2.1.307+.
+- `api_request` (tokens, `cost_usd`, duration), `api_error`;
+- `tool_decision` (accept/reject, the decision source, including `hook`);
+- `tool_result` (`success`, `error_type`, duration);
+- `safety_event` — denials, permission prompts, hook blocks; v2.1.307+.
 
-Подію `subagent_completed` документація згадує, але її атрибутів ми не бачили.
+The documentation mentions a `subagent_completed` event, but we have not seen its attributes.
 
-**Приватність за замовчуванням:** текст промптів, відповідей, команд і шляхів не передається, доки не ввімкнути `OTEL_LOG_*`. Це добре для клієнтських даних.
+**Privacy by default:** prompt, response, command and path text is not sent until `OTEL_LOG_*` is enabled. Good for client data.
 
-**Висновок:** OTel покриває майже все, що мав рахувати аналізатор (сесії, токени, вартість з атрибуцією до скілів і плагінів, виклики інструментів, помилки, відхилені дії), і робить це стабільним задокументованим контрактом. Але дані йдуть лише **від моменту ввімкнення** — історичну базову лінію телеметрія не дає. Наближену оцінку раундів правок OTel напряму не дає.
+**Conclusion:** OTel covers almost everything the analyzer was to count (sessions, tokens, cost with attribution to skills and plugins, tool calls, errors, denied actions), and does it with a stable documented contract. But data flows only **from the moment it is enabled** — telemetry does not give a historical baseline. It gives no approximate estimate of edit rounds directly.
 
-### 13. Що вже вирішено вбудованими фічами
+### 13. What built-in features already solve
 
-| Наш план | Вбудоване | Що робимо |
+| Our plan | Built-in | What we do |
 | --- | --- | --- |
-| Перевірка маніфестів і frontmatter скілів у `validate` | `claude plugin validate --strict --json` | Викликаємо в `npm run validate` для маркетплейсу й кожного плагіна окремо; власними лишаються semver, префікс `af-`, `sync --check`, посилання між плагінами, секрети, `tsc` |
-| Git-теги на релізи | `claude plugin tag` (`<name>--v<version>`) | Беремо цей формат тегів |
-| Залежності з мінімальною версією | `dependencies` з semver-діапазонами | Використовуємо штатне |
-| Сценарії скілів і облік обходів | `claude plugin eval` (`tool_used: Skill`, базова лінія без плагіна) | Сценарії скілів пишемо як eval-кейси, а не власний формат журналу |
-| Метрики використання | OTel; `/usage` (атрибуція до скілів, агентів, плагінів за 24 год / 7 днів); `/insights` (HTML-звіт по ≤ 200 сесіях: тертя, помилки, поради) | Аналізатор історії — лише для історичної базової лінії; подальше — з OTel |
-| Worktrees | `--worktree`, `isolation: worktree`, `.worktreeinclude` | Власного не будуємо |
-| Аудит інструкцій | `/doctor prompt-audit`, попередження про розмір `CLAUDE.md` | Використовуємо |
-| Init контексту | `/init` (`CLAUDE_CODE_NEW_INIT=1`) | Наш init потрібен лише для зовнішнього сховища й джерел вимог |
-| Секрети плагіна | `userConfig` з `sensitive: true` → системне сховище облікових даних | Підходить для налаштувань плагіна, але це одне значення на плагін, а **не на клієнта** — ізоляцію клієнтів робимо самі |
-| Хуки в TypeScript | Моди — JS/TS-обробники всередині процесу Claude Code (v2.1.287+), з `claude plugin test` | На етапі 1 не беремо: працюють без пісочниці з повними правами. Записати як кандидата на пізніше |
+| Checking manifests and skill frontmatter in `validate` | `claude plugin validate --strict --json` | Call it in `npm run validate` for the marketplace and each plugin separately; semver, the `af-` prefix, `sync --check`, inter-plugin references, secrets, `tsc` stay ours |
+| Git tags for releases | `claude plugin tag` (`<name>--v<version>`) | We take this tag format |
+| Dependencies with a minimum version | `dependencies` with semver ranges | We use the standard one |
+| Skill scenarios and bypass tracking | `claude plugin eval` (`tool_used: Skill`, a baseline without the plugin) | Skill scenarios are written as eval cases, not our own log format |
+| Usage metrics | OTel; `/usage` (attribution to skills, agents, plugins over 24 h / 7 days); `/insights` (an HTML report over ≤ 200 sessions: friction, errors, advice) | The history analyzer — only for the historical baseline; after that — from OTel |
+| Worktrees | `--worktree`, `isolation: worktree`, `.worktreeinclude` | We build none of our own |
+| Instruction audit | `/doctor prompt-audit`, warnings about `CLAUDE.md` size | We use it |
+| Context init | `/init` (`CLAUDE_CODE_NEW_INIT=1`) | Our init is needed only for the external storage and requirement sources |
+| Plugin secrets | `userConfig` with `sensitive: true` → the system credential store | Fits plugin settings, but it is one value per plugin, **not per client** — we do client isolation ourselves |
+| Hooks in TypeScript | Mods — JS/TS handlers inside the Claude Code process (v2.1.287+), with `claude plugin test` | Not taken at stage 1: they run without a sandbox with full rights. Recorded as a candidate for later |
 
-## Довідково: TypeScript у Node без збірки
+## Reference: TypeScript in Node without a build
 
-Перевірено за nodejs.org/api/typescript:
+Checked against nodejs.org/api/typescript:
 
-- Зняття типів увімкнене за замовчуванням з **Node 22.18 / 23.6**, стабільне з **24.12 / 25.2**.
-- `tsconfig.json` Node не читає.
-- Не підтримуються: `enum`, `namespace` з кодом, parameter properties, import aliases, декоратори.
-- Розширення `.ts` в імпортах обов’язкові.
-- Типи імпортуються лише через `import type`.
-- `.ts` у `node_modules` не виконуються.
-- Рекомендований `tsconfig` для `tsc --noEmit`: `erasableSyntaxOnly`, `verbatimModuleSyntax`, `rewriteRelativeImportExtensions`, `module: nodenext`.
+- Type stripping is enabled by default from **Node 22.18 / 23.6**, stable from **24.12 / 25.2**.
+- Node does not read `tsconfig.json`.
+- Not supported: `enum`, `namespace` with code, parameter properties, import aliases, decorators.
+- `.ts` extensions in imports are mandatory.
+- Types are imported only via `import type`.
+- `.ts` in `node_modules` is not executed.
+- Recommended `tsconfig` for `tsc --noEmit`: `erasableSyntaxOnly`, `verbatimModuleSyntax`, `rewriteRelativeImportExtensions`, `module: nodenext`.
 
-Хуки плагіна виконуються тим `node`, що знаходиться в `PATH` машини. Якщо `node` немає, це не блокуюча помилка хука, тобто безпечна деградація.
+Plugin hooks run with whatever `node` is on the machine's `PATH`. If there is no `node`, it is a non-blocking hook error, i.e. safe degradation.
 
-## Кросплатформність: Windows і Linux
+## Cross-platform: Windows and Linux
 
-Факти з документації, де поведінка залежить від ОС:
+Documentation facts where behavior depends on the OS:
 
-| Тема | Windows | Linux |
+| Topic | Windows | Linux |
 | --- | --- | --- |
-| Оболонка command-хуків у shell-формі | Git Bash, якщо встановлений, інакше PowerShell | `sh -c` |
-| Exec-форма хука | без оболонки | без оболонки |
-| Exec-форма хука (`args`) | лише справжній `.exe` | будь-який виконуваний файл |
-| Зворотний слеш у шляхах компонентів і `source` | працює | шлях **відхиляється** (компонент не вантажиться) |
-| Симлінки | потребують Developer Mode або підвищених прав | працюють |
-| `command`-джерело плагіна | через `cmd.exe`; режим `link` заборонений | через `sh`; `link` дозволений |
-| UNC-шляхи (`\\server\share`) | не вантажаться для правил/`CLAUDE.md`, заборонені для `command`-джерел | — |
-| Сховище облікових даних ОС | Windows Credential Manager | Secret Service (libsecret); на машині без графічної сесії може бути відсутнє |
-| Де сам Claude Code тримає свій логін | `%USERPROFILE%\.claude\.credentials.json`, захищений правами профілю | `~/.claude/.credentials.json` з правами `0600` |
+| Shell for command hooks in shell form | Git Bash if installed, otherwise PowerShell | `sh -c` |
+| Hook exec form | no shell | no shell |
+| Hook exec form (`args`) | only a real `.exe` | any executable |
+| Backslash in component paths and `source` | works | the path is **rejected** (the component does not load) |
+| Symlinks | need Developer Mode or elevated rights | work |
+| A plugin's `command` source | via `cmd.exe`; `link` mode is forbidden | via `sh`; `link` is allowed |
+| UNC paths (`\\server\share`) | not loaded for rules/`CLAUDE.md`, forbidden for `command` sources | — |
+| OS credential store | Windows Credential Manager | Secret Service (libsecret); may be absent on a machine without a graphical session |
+| Where Claude Code keeps its own login | `%USERPROFILE%\.claude\.credentials.json`, protected by profile permissions | `~/.claude/.credentials.json` with `0600` permissions |
 
-Що з цього випливає для нас:
+What follows for us:
 
-- **Шляхи** в маніфестах і `hooks.json` — лише з прямими слешами. У коді — тільки `node:path` і `os.homedir()`, без зашитих `\` чи `/` і без `~` у рядках.
-- **Хуки викликаємо в exec-формі** (`node` + шлях до `.ts` в `args`), щоб не залежати від Git Bash, PowerShell чи `sh` і їхніх правил лапок. Синтаксис звірено — див. пункт 4.
-- **Жодних bash-скриптів як логіки.** Тонкі обгортки, якщо знадобляться, мають бути й для PowerShell, або їх не має бути взагалі.
-- **Регістр імен файлів:** Linux розрізняє `Context.md` і `context.md`, Windows — ні. Імена й посилання — завжди в нижньому регістрі (kebab-case уже це забезпечує).
-- **Кінці рядків:** `.gitattributes` з `* text=auto eol=lf`, щоб фікстури хуків і порівняння в `sync --check` не ламалися через CRLF на Windows.
-- **Симлінки не використовуємо** взагалі — це ще один аргумент на користь копій + `sync --check`.
-- **Секрети:** абстракція над сховищем ключів з двома реалізаціями; без доступного сховища — запасна тека на клієнта з правами лише для власника: `~/.config/ai-foundation/secrets/<клієнт>/` або `%APPDATA%\ai-foundation\secrets\<клієнт>\`, поза `~/ai-foundation-data/` (ту теку захищає бекап) і з виключенням з бекапу (див. «Відкриті питання», п. 7).
+- **Paths** in manifests and `hooks.json` — forward slashes only. In code — only `node:path` and `os.homedir()`, no hard-coded `\` or `/` and no `~` in strings.
+- **Hooks are called in exec form** (`node` + the path to the `.ts` in `args`) so as not to depend on Git Bash, PowerShell or `sh` and their quoting rules. The syntax is checked — see item 4.
+- **No bash scripts as logic.** Thin wrappers, if needed, must exist for PowerShell too, or not at all.
+- **File name case:** Linux distinguishes `Context.md` and `context.md`, Windows does not. Names and links — always lower case (kebab-case already ensures that).
+- **Line endings:** `.gitattributes` with `* text=auto eol=lf`, so hook fixtures and `sync --check` comparisons do not break because of CRLF on Windows.
+- **No symlinks** at all — another argument for copies + `sync --check`.
+- **Secrets:** an abstraction over the keychain with two implementations; without an available keychain — a fallback folder per client with owner-only permissions: `~/.config/ai-foundation/secrets/<client>/` or `%APPDATA%\ai-foundation\secrets\<client>\`, outside `~/ai-foundation-data/` (that folder is backed up) and excluded from backup (see "Open questions", item 7).
 
-## Наслідки й ухвалені зміни
+## Consequences and accepted changes
 
-1. **Доставка на машини — закрити як «Прийняте»:** git-маркетплейс + `claude plugin marketplace add` / `install`; автооновлення вмикаємо вручну на своїх машинах; реліз = підняття `version` у `plugin.json` (лише там, не в маркетплейсі) + `claude plugin tag`.
-2. **Мінімальна версія Node:** 22.18+ (змінено при затвердженні: на основній машині Node 22.22.2, а з 22.18 зняття типів увімкнене за замовчуванням і без попереджень). CI перевіряє Node 22 і 24. Підтримка Node 22 закінчується у квітні 2027 — до того мінімум піднімаємо до 24. `tsconfig` з `erasableSyntaxOnly` + `verbatimModuleSyntax`, щоб `tsc --noEmit` ловив несумісний синтаксис.
-3. **Розробка:** `claude --plugin-dir ./plugins` у пісочниці. Клієнтські машини додають маркетплейс з git, а **не** з локальної папки: локальна папка вантажить робочу копію на місці й ігнорує версії.
-4. **`npm run validate`** викликає `claude plugin validate --strict` для `.` і для кожного `plugins/af-*` з `--json` і розбирає результат. Без автентифікації `validate` працює (перевірено), тож у CI достатньо встановити CLI. Semver і довжину опису скіла перевіряє наш код.
-   - **Дві різні версії — дві різні ролі.** Вимога до машин, де працюють плагіни, — нижня межа: **≥ 2.1.321**, бо локальний Claude Code оновлюється сам і завжди буде новішим. CI — це тестовий стенд, і він має перевіряти **конкретну** версію: «≥» при встановленні з npm означає «найновішу на момент прогону», тобто той самий плаваючий CI. Закріплена версія CI дорівнює нижній межі, тож ми гарантовано перевіряємо найстаріше, що підтримуємо.
-   - **Рання сигналізація:** другий, не блокуючий job CI на `@latest` (раз на тиждень або на кожен push). Його падіння не ламає збірку, а означає «час свідомо піднімати версію».
-   - **Версія CLI в CI закріплена точно:** `npm i -g @anthropic-ai/claude-code@2.1.321`, без `latest` і без діапазонів. Формати й правила валідатора змінюються між релізами, і плаваюча версія може зламати CI без жодних змін у нашому коді. Версію тримаємо в одному місці (наприклад, у `package.json` → `config.claudeCodeVersion`), щоб CI і документація брали її звідти.
-   - **Підняття версії — свідомий крок** окремим комітом: оновити закріплену версію, прогнати `validate` і тести аналізатора, переглянути changelog Claude Code на зміни в маніфестах, хуках і форматі транскриптів, записати в `CHANGELOG.md`. Разом із нею піднімається й нижня межа для машин.
-   - Локально Claude Code оновлюється сам, тож машина розробника може бути новішою за CI. Розбіжність допустима; якщо локальний `validate` дає інший результат, ніж CI, це сигнал підняти закріплену версію.
-5. **Хуки:** у кожного хука явний короткий `timeout`; exit 2 лише для свідомого блокування; внутрішня помилка → exit 0 + повідомлення про деградацію. Шлях проєкту беремо з `cwd`, а не з `${CLAUDE_PROJECT_DIR}` (через worktrees). Тести на фікстурах покривають і Git Bash, і PowerShell-запуск на Windows.
-6. **Контекст на старті** вміщується в 10 000 символів; шаблон `context.md` проєктуємо під цей ліміт.
-7. **Правила `paths:`** — переглянути архітектурне правило в `CLAUDE.md`. Пропозиція: «постійний контекст — бюджет: умовні інструкції — скіли з `paths`; обов’язкові правила — хуки». Варіанти з `.claude/rules/` клієнтського репо чи `~/.claude/rules/` — лише окремим рішенням.
-8. **Ролі** (tester, security) як плагінні агенти: обмеження через `tools`/`disallowedTools`; хуки й MCP — на рівні плагіна з фільтром за `agent_type`.
-9. **Аналізатор історії:** читати `~/.claude/projects/**/*.jsonl` толерантно до формату, за схемою з пункту 11. Токени сумувати по унікальному `message.id`. Фікстури позначати полем `version` із самих записів.
-   - **Фікстури лише синтетичні або очищені.** Фікстури потрапляють у git, тож реальний транскрипт із клієнтського проєкту там неприпустимий, навіть один і навіть частково. Фікстури будуються з реальних файлів лише як зразок структури: усі значення замінюються на вигадані (`cwd: "/fixtures/project-a"`, `sessionId` згенерований, `message.content` з текстом-заглушкою), а `tool_use.input`, вміст `tool_result` і вкладення (`attachment`) — порожні або з заглушкою.
-   - **`validate` перевіряє фікстури** (`plugins/*/tests/fixtures/**`) і падає, якщо знаходить:
-     - e-mail-адреси;
-     - абсолютні шляхи поза дозволеним префіксом `/fixtures/` — Windows (`X:\`, `\\server\`), Linux і macOS (`/home/`, `/Users/`, `/root/`), `~/ai-foundation-data`;
-     - непорожні `tool_use.input`, вміст `tool_result` чи вкладень, крім узгодженої заглушки;
-     - рядки, схожі на токени чи ключі (та сама перевірка, що й «Секрети» для всього репо).
-   - Перевірка працює як allowlist, а не лише як пошук заборонених шаблонів: дозволені тільки поля зі схеми пункту 11 і значення-заглушки; усе інше — помилка. Так нове поле в майбутньому форматі транскрипту не проскочить у git непоміченим.
-   - **Уже зараз підняти `cleanupPeriodDays`** (наприклад, до 365; мінімум — 1, а вимкнути очищення не можна), щоб історія не зникала до появи аналізатора. Після базової лінії перейти на OTel.
-10. **Worktrees у клієнтських репо:** `.claude/worktrees/` додавати не в `.gitignore` (це змінює репозиторій), а в `.git/info/exclude` (локально, не комітиться).
-11. **CI з першого етапу на двох ОС:** матриця GitHub Actions `ubuntu-latest` + `windows-latest` для `npm run validate`. Це змінює рядок у `docs/tech-start.md` («CI — GitHub Actions на Linux; macOS додаємо пізніше»): Windows додається одразу, macOS — як і раніше, пізніше. Критерій готовності етапу 1 доповнити пунктом «перевірки проходять на Windows і Linux, плагіни встановлюються на обох».
-12. **Ручна перевірка хуків** у пісочниці — на обох ОС (на Linux достатньо WSL або VM), бо оболонки, які запускають хуки, різні.
+1. **Delivery to machines — closed as "Accepted":** a git marketplace + `claude plugin marketplace add` / `install`; auto-update enabled manually on my machines; a release = bumping `version` in `plugin.json` (only there, not in the marketplace) + `claude plugin tag`.
+2. **Minimum Node version:** 22.18+ (changed at approval: the main machine has Node 22.22.2, and from 22.18 type stripping is on by default without warnings). CI checks Node 22 and 24. Node 22 support ends in April 2027 — before that the minimum goes up to 24. `tsconfig` with `erasableSyntaxOnly` + `verbatimModuleSyntax`, so `tsc --noEmit` catches incompatible syntax.
+3. **Development:** `claude --plugin-dir ./plugins` in a sandbox. Client machines add the marketplace from git, **not** from a local folder: a local folder loads the working copy in place and ignores versions.
+4. **`npm run validate`** calls `claude plugin validate --strict` for `.` and for each `plugins/af-*` with `--json` and parses the result. `validate` works without authentication (checked), so CI only needs the CLI installed. Semver and skill description length are checked by our code.
+   - **Two different versions — two different roles.** The requirement for the machines where the plugins run is a lower bound: **≥ 2.1.321**, since local Claude Code updates itself and will always be newer. CI is a test bench, and it must check a **specific** version: "≥" when installing from npm means "the newest at run time", i.e. the same floating CI. The pinned CI version equals the lower bound, so we are guaranteed to check the oldest one we support.
+   - **Early signal:** a second, non-blocking CI job on `@latest` (weekly or on every push). Its failure does not break the build but means "time to bump the version deliberately".
+   - **The CLI version in CI is pinned exactly:** `npm i -g @anthropic-ai/claude-code@2.1.321`, no `latest` and no ranges. Validator formats and rules change between releases, and a floating version may break CI without any change in our code. The version lives in one place (`package.json` → `config.claudeCodeVersion`), so CI and the docs take it from there.
+   - **A version bump is a deliberate step** in a separate commit: update the pinned version, run `validate` and the analyzer tests, review the Claude Code changelog for changes in manifests, hooks and the transcript format, record it in `CHANGELOG.md`. The lower bound for machines goes up with it.
+   - Locally Claude Code updates itself, so a developer machine may be newer than CI. The difference is acceptable; if a local `validate` gives a different result than CI, it is a signal to bump the pinned version.
+5. **Hooks:** every hook has an explicit short `timeout`; exit 2 only for deliberate blocking; an internal error → exit 0 + a degradation message. The project path comes from `cwd`, not from `${CLAUDE_PROJECT_DIR}` (because of worktrees). Fixture tests cover both Git Bash and PowerShell launches on Windows.
+6. **Context at start** fits into 10,000 characters; the `context.md` template is designed for this limit.
+7. **`paths:` rules** — revise the architecture rule in `CLAUDE.md`. Proposal: "persistent context is a budget: conditional instructions — skills with `paths`; mandatory rules — hooks". Options with the client repo's `.claude/rules/` or `~/.claude/rules/` — only by a separate decision.
+8. **Roles** (tester, security) as plugin agents: restrictions via `tools`/`disallowedTools`; hooks and MCP — at the plugin level, filtered by `agent_type`.
+9. **History analyzer:** read `~/.claude/projects/**/*.jsonl` tolerantly to the format, per the schema in item 11. Sum tokens by unique `message.id`. Label fixtures with the `version` field from the records themselves.
+   - **Fixtures are synthetic or scrubbed only.** Fixtures go into git, so a real transcript from a client project is unacceptable there, not even one and not even partially. Fixtures are built from real files only as a structural sample: all values are replaced with made-up ones (`cwd: "/fixtures/project-a"`, a generated `sessionId`, `message.content` with placeholder text), and `tool_use.input`, `tool_result` content and attachments (`attachment`) are empty or a placeholder.
+   - **`validate` checks fixtures** (`plugins/*/tests/fixtures/**`) and fails if it finds:
+     - e-mail addresses;
+     - absolute paths outside the allowed `/fixtures/` prefix — Windows (`X:\`, `\\server\`), Linux and macOS (`/home/`, `/Users/`, `/root/`), `~/ai-foundation-data`;
+     - non-empty `tool_use.input`, `tool_result` or attachment content other than the agreed placeholder;
+     - token- or key-like strings (the same check as "Secrets" for the whole repo).
+   - The check works as an allow-list, not only as a search for forbidden patterns: only fields from the item 11 schema and placeholder values are allowed; everything else is an error. This way a new field in a future transcript format cannot slip into git unnoticed.
+   - **Raise `cleanupPeriodDays` right now** (e.g. to 365; the minimum is 1, and cleanup cannot be disabled), so history does not disappear before the analyzer exists. After the baseline, move to OTel.
+10. **Worktrees in client repos:** add `.claude/worktrees/` not to `.gitignore` (that changes the repository) but to `.git/info/exclude` (local, not committed).
+11. **CI on two OSes from the first stage:** a GitHub Actions matrix `ubuntu-latest` + `windows-latest` for `npm run validate`. This changes the line in `docs/tech-start.md` ("CI — GitHub Actions on Linux; macOS later"): Windows is added right away, macOS — later, as before. The stage 1 readiness criteria get the item "checks pass on Windows and Linux, plugins install on both".
+12. **Manual hook checks** in a sandbox — on both OSes (WSL or a VM is enough for Linux), since the shells that run hooks differ.
 
-## Відкриті питання
+## Open questions
 
-Розібрано 2026-11-10. Позначки: ✅ закрито, ◐ закрито частково, ⏸ відкладено.
+Worked through 2026-11-10. Marks: ✅ closed, ◐ partially closed, ⏸ postponed.
 
-| # | Питання | Стан | Відповідь / що лишилось |
+| # | Question | State | Answer / what is left |
 | --- | --- | --- | --- |
-| 1 | Версія Claude Code: встановлена й мінімальна | ◐ | Мінімум — **≥ 2.1.321**. Технічно потрібні фічі з’явилися раніше (папка плагінів у `--plugin-dir` — 2.1.281, валідація маркетплейсу разом із плагінами — 2.1.289), але перевірено все лише на 2.1.321, тож мінімум дорівнює версії, на якій ми тестуємо. Мінімум піднімається разом із закріпленою версією CI. На основній Windows-машині встановлено 2.1.321 (2026-11-10). Лишилось: перевірити Linux-машину, коли вона з’явиться в роботі |
-| 2 | `claude plugin validate` у CI без входу | ✅ | Працює без жодних облікових даних — див. пункт 3 |
-| 3 | Доставка клієнтського контексту в сесію | ⏸ | Це дизайн af-core, а на етапі 1 функціональні скіли не робимо. Варіанти записані в пункті 9 і «Наслідках», п. 6; рішення — окремим ADR перед af-core |
-| 4 | Схема полів транскрипту | ✅ | Визначено з реального файлу (п. 11) і підтверджено інвентаризацією на Windows-машині 2026-11-20: 63 файли, 60 959 записів, 0 невалідних, 27 версій Claude Code (2.1.260–2.1.329). Поля токенів, інструментів, помилок і дозволів збігаються; додатково є типи `api-request`, `api-request-blob` (копія розмови — у метриках не рахувати), `api-request-shape`, `permission-mode`, `session-owner`, `file-history-delta`, `custom-title`, `agent-name`. Деталі — ADR 0002, «Результати інвентаризації» |
-| 5 | Транскрипти десктоп-застосунку й Cowork | ✅ | Сесії Desktop лежать у тому самому `~/.claude/projects/` з `entrypoint: "claude-desktop"` (інвентаризація на Windows, 2026-11-20). Локальних транскриптів Cowork немає: хмарні сесії пишуть транскрипт у хмарному середовищі. Історія на Windows сягає 10.09.2026 — довше за 30 днів |
-| 6 | Оболонка хуків на Linux, якщо bash немає | ✅ | Питання знімається: shell-форма на Linux іде через `sh -c`, а ми використовуємо exec-форму, яка оболонки не потребує на жодній ОС — див. пункт 4 |
-| 7 | Сховище ключів на Linux без графічної сесії | ✅ (пропозиція) | Сам Claude Code на Linux тримає свій логін у файлі `~/.claude/.credentials.json` з правами `0600`, а на Windows — у файлі під захистом прав профілю. Пропозиція: сховище ОС, коли воно доступне (Credential Manager, Secret Service), інакше тека на клієнта з правами лише для власника — `~/.config/ai-foundation/secrets/<клієнт>/` або `%APPDATA%\ai-foundation\secrets\<клієнт>\`; не в `~/ai-foundation-data/`, бо та тека потрапляє в системний бекап (уточнено 2026-11-21). Конкретний механізм доступу до сховищ обираємо, коли дійдемо до секретів (не етап 1) |
+| 1 | Claude Code version: installed and minimum | ◐ | Minimum — **≥ 2.1.321**. Technically the needed features appeared earlier (the plugins folder in `--plugin-dir` — 2.1.281, marketplace validation together with plugins — 2.1.289), but everything was checked only on 2.1.321, so the minimum equals the version we test on. The minimum goes up together with the pinned CI version. The main Windows machine has 2.1.321 (2026-11-10). Left: check the Linux machine when it comes into use |
+| 2 | `claude plugin validate` in CI without login | ✅ | Works without any credentials — see item 3 |
+| 3 | Delivering client context into the session | ⏸ | This is af-core design, and stage 1 has no functional skills. Options are recorded in item 9 and "Consequences", item 6; the decision — a separate ADR before af-core (became ADR 0004) |
+| 4 | Transcript field schema | ✅ | Determined from a real file (item 11) and confirmed by the inventory on the Windows machine 2026-11-20: 63 files, 60,959 records, 0 invalid, 27 Claude Code versions (2.1.260–2.1.329). The token, tool, error and permission fields match; additionally there are types `api-request`, `api-request-blob` (a copy of the conversation — not counted in metrics), `api-request-shape`, `permission-mode`, `session-owner`, `file-history-delta`, `custom-title`, `agent-name`. Details — ADR 0002, "Inventory results" |
+| 5 | Desktop app and Cowork transcripts | ✅ | Desktop sessions are in the same `~/.claude/projects/` with `entrypoint: "claude-desktop"` (inventory on Windows, 2026-11-20). There are no local Cowork transcripts: cloud sessions write the transcript in the cloud environment. History on Windows goes back to 10.09.2026 — longer than 30 days |
+| 6 | Hook shell on Linux without bash | ✅ | The question goes away: shell form on Linux goes via `sh -c`, and we use exec form, which needs no shell on any OS — see item 4 |
+| 7 | Keychain on Linux without a graphical session | ✅ (proposal) | Claude Code itself on Linux keeps its login in `~/.claude/.credentials.json` with `0600` permissions, and on Windows — in a file protected by profile permissions. Proposal: the OS store when available (Credential Manager, Secret Service), otherwise a folder per client with owner-only permissions — `~/.config/ai-foundation/secrets/<client>/` or `%APPDATA%\ai-foundation\secrets\<client>\`; not in `~/ai-foundation-data/`, since that folder goes into the system backup (clarified 2026-11-21). The concrete keychain access mechanism is chosen when we get to secrets (not stage 1) |
 
-## Джерела
+## Sources
 
 - [Marketplace reference](https://code.claude.com/docs/en/plugins/marketplace-reference)
 - [Plugin manifest reference](https://code.claude.com/docs/en/plugins/manifest-reference.md)
