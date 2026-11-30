@@ -1,209 +1,209 @@
-# AI Foundation — бачення проєкту
+# AI Foundation — project vision
 
 Nov 7, 2026 · @Ivan Ivakhnenko
 
-## Бачення
+## Vision
 
-AI Foundation — особистий інструмент професійного рівня для роботи з AI-агентами в комерційній розробці та самонавчанні. Він робить результати передбачуваними, якісними й дешевшими і стає кращим з кожним проєктом.
+AI Foundation is a personal, production-grade tool for working with AI agents in commercial development and self-learning. It makes results predictable, high-quality and cheaper, and gets better with every project.
 
-«Особистий» означає лише, що користувач — я. Вимоги до потужності й надійності такі ж, як до будь-якого робочого інструменту: його збої коштують часу й грошей на реальних проєктах.
+"Personal" only means that the user is me. The requirements for power and reliability are the same as for any work tool: its failures cost time and money on real projects.
 
-Основне середовище — Claude Code: плагіни зі скілами, хуками й агентами (правила й `CLAUDE.md` плагін постачати не може — ADR 0001), які зберігаються в окремому версіонованому репозиторії.
+The main environment is Claude Code: plugins with skills, hooks and agents (a plugin cannot ship rules or `CLAUDE.md` — ADR 0001), kept in a separate versioned repository.
 
-Система рівняється на офіційну документацію Claude Code. Спершу використовуємо вбудовані можливості (скіли, хуки, субагенти, плагіни, MCP, налаштування й режими роботи), а власне будуємо лише там, де їх бракує. Окрема звірка сетапу з документацією фіксує корисні фічі, які варто взяти, а скаут і перевірка дрейфу харнесу стежать за новими можливостями та змінами після оновлень.
+The system follows the official Claude Code documentation. We use built-in capabilities first (skills, hooks, subagents, plugins, MCP, settings and modes), and build our own only where they fall short. A separate check of the setup against the documentation records useful features worth taking, and the scout and a harness drift check watch for new capabilities and changes after updates.
 
-## Принципи
+## Principles
 
-1. **Контекст один раз.** Агент знає проєкт і мене з першого повідомлення.
-2. **Локально й портативно.** Нічого зайвого в клієнтських репозиторіях; усе в plain markdown у власному репо.
-3. **Якість продакшн-рівня.** Тести, версіонування, CI, перевірка однією командою.
-4. **Спершу виміряй, потім покращуй.** Зміни базуються на метриках, а не на відчуттях.
-5. **Людина затверджує.** Самопокращення працює через пропозиції, а не через автономні зміни.
-6. **Безпечна деградація.** Збій інструменту пропускає перевірку й не блокує роботу.
-7. **Нове — з реальної потреби.** Невикористане видаляється.
-8. **Ізоляція клієнтів.** Контекст, дані й облікові дані одного клієнта ніколи не потрапляють у сесію іншого.
-9. **Спершу вбудоване.** Вбудовані можливості Claude Code; власне — лише там, де їх бракує.
+1. **Context once.** The agent knows the project and me from the first message.
+2. **Local and portable.** Nothing extra in client repositories; everything in plain markdown in our own repo.
+3. **Production-grade quality.** Tests, versioning, CI, validation with one command.
+4. **Measure first, then improve.** Changes are based on metrics, not on feelings.
+5. **A human approves.** Self-improvement works through proposals, not autonomous changes.
+6. **Safe degradation.** A tool failure skips the check and does not block work.
+7. **New things from real need.** Unused things are removed.
+8. **Client isolation.** One client's context, data and credentials never reach another client's session.
+9. **Built-ins first.** Claude Code's built-in capabilities; our own only where they fall short.
 
-## Вимірювані цілі
+## Measurable goals
 
-Три цілі першого етапу — не пояснювати контекст повторно, оптимізувати відповіді та закласти фундамент; для кожної є критерій «готово».
+The three goals of the first stage — not explaining context again, optimizing responses and laying a foundation; each has a "done" criterion.
 
-| Ціль | Критерій «готово» | Як міряти |
+| Goal | "Done" criterion | How to measure |
 | --- | --- | --- |
-| Контекст без повторних пояснень | Нова сесія в будь-якому проєкті стартує без вступу від мене й не питає базових речей | Кількість сесій, де довелося пояснювати стек, структуру чи команди |
-| Оптимізація відповідей | Менше раундів правок; формат і довжина відповідають очікуванням; менша вартість задачі | Раунди правок і токени на задачу. Поки «задачі» в даних немає, міряємо замінники з базової лінії (ADR 0002): частку повторних правок (31,5%) і вартість на сесію; «на задачу» — коли з’явиться робочий ланцюг |
-| Фундамент | Повний сетап на новій машині чи в новому проєкті за кілька хвилин | Час від клонування репозиторію до робочої сесії |
-| Self-learning | Можу самостійно пояснити й відтворити те, що зробив разом з агентом | Самоперевірка за картою знань |
+| Context without repeated explanations | A new session in any project starts without an introduction from me and does not ask basic things | Number of sessions where I had to explain the stack, structure or commands |
+| Response optimization | Fewer edit rounds; format and length match expectations; lower cost per task | Edit rounds and tokens per task. Until "task" exists in the data, we measure the baseline proxies (ADR 0002): the share of repeat edits (31.5%) and cost per session; "per task" — when the workflow chain appears |
+| Foundation | A full setup on a new machine or in a new project in a few minutes | Time from cloning the repository to a working session |
+| Self-learning | I can explain and reproduce on my own what I did together with the agent | Self-check against the knowledge map |
 
-Базова лінія для цілі оптимізації рахується автоматично з наявної історії сесій Claude Code, тож порівнювати можна з першого дня.
+The baseline for the optimization goal is computed automatically from the existing Claude Code session history, so comparison is possible from day one.
 
-## Напрям 1: Робота
+## Direction 1: Work
 
-Робочий напрям покриває комерційну розробку на клієнтських проєктах: агент має знати контекст, працювати безпечно, перевіряти себе й ставати кращим на основі помилок і метрик.
+The work direction covers commercial development on client projects: the agent must know the context, work safely, check itself and get better based on mistakes and metrics.
 
-| Складова | Що робить |
+| Component | What it does |
 | --- | --- |
-| Контекст | Глобальний рівень (я, стиль, загальні правила), рівень проєкту (стек, структура, команди, конвенції, джерела вимог), створюється командою init |
-| Контроль і перевірки | Бар’єри безпеки (секрети, .env, налаштування харнесу), перевірки після змін, рецепти верифікації за типом задачі; рев'ю коду за рівнями ризику — від змін без огляду до обов’язкового ретельного (ADR 0003); сканування сторонніх скілів і плагінів перед встановленням і при оновленнях |
-| Handoff | Передача стану між сесіями: при стисненні контексту, `/clear`, поверненні до задачі; єдиний формат — стан, рішення, відкриті питання, наступний крок |
-| Робочий ланцюг | Ідея або тікет → дизайн → специфікація → план → реалізація → перевірка, з явним затвердженням на кожному кроці |
-| Метрики | Раунди правок, вартість, обходи скілів, тертя (відмови, збої інструментів), класи розбіжностей з verify |
-| Самопокращення | Журнал уроків; повторювана втретє помилка стає кандидатом у правило; пропозиції змін сетапу на основі метрик, які я затверджую й перевіряю на тестових задачах |
-| Оптимізація витрат | Маршрутизація моделей (дешеві для простих задач), бюджет постійного контексту, прибирання невикористаного |
-| Ролі | Окремі агенти з місією, межами й інструментами: архітектор, розробник, тестувальник (крайні випадки, e2e, спроби зламати), фахівець з безпеки (лише читання: автентифікація, валідація вводу, ін’єкції, секрети, залежності; у режимі навчання пояснює знайдене), рецензент (на іншій моделі, ніж автор) та інші |
-| Стилі | Низький шум у всіх відповідях агента: спершу відповідь, без похвали, переказу й загальних порад, твердження — з доказом (`файл:рядок`, команда, джерело), дрібниці — коротко або ніяк. Ті самі принципи, що й у рев'ю коду (ADR 0003): відповідь читають, коли в ній немає зайвого. Формат і тон відповідей під тип задачі; скіл чистого тексту для української та англійської (робоча комунікація англійською теж): на основі stop-slop (MIT), з окремими references для кожної мови, оцінкою за вимірами й журналом моїх виправлень у \~/ai-foundation-data/ |
-| Worktrees | Окремий git worktree на фічу, щоб паралельні сесії не заважали одна одній |
-| Звіти | Довгі аналізи як файли з превью, а не в прокрутці чату |
-| Захоплення навчальних моментів | Команда `/capture` записує момент з роботи у вхідну скриньку learning: опис і узагальнений приклад, без клієнтського коду й даних |
+| Context | Global level (me, style, general rules), project level (stack, structure, commands, conventions, requirement sources), created by the init command |
+| Controls and checks | Safety barriers (secrets, .env, harness settings), checks after changes, verification recipes by task type; code review by risk level — from changes without review to a mandatory thorough one (ADR 0003); scanning third-party skills and plugins before installation and on updates |
+| Handoff | State handoff between sessions: on context compaction, `/clear`, returning to a task; one format — state, decisions, open questions, the next step |
+| Workflow chain | Idea or ticket → design → spec → plan → implementation → verification, with explicit approval at every step |
+| Metrics | Edit rounds, cost, skill bypasses, friction (denials, tool failures), verify discrepancy classes |
+| Self-improvement | A lessons log; a mistake repeated a third time becomes a rule candidate; proposals for setup changes based on metrics that I approve and check on test tasks |
+| Cost optimization | Model routing (cheap ones for simple tasks), a persistent context budget, removing what is unused |
+| Roles | Separate agents with a mission, boundaries and tools: architect, developer, tester (edge cases, e2e, attempts to break things), security specialist (read-only: auth, input validation, injections, secrets, dependencies; in learning mode explains what it found), reviewer (on a different model than the author) and others |
+| Styles | Low noise in all agent responses: answer first, no praise, retelling or generic advice, claims with evidence (`file:line`, a command, a source), trivia — briefly or not at all. The same principles as in code review (ADR 0003): a response is read when it has nothing extra. Format and tone of responses per task type; a clean-text skill for Ukrainian and English (work communication is in English too): based on stop-slop (MIT), with separate references per language, scoring by dimensions and a log of my corrections in ~/ai-foundation-data/ |
+| Worktrees | A separate git worktree per feature so parallel sessions do not interfere |
+| Reports | Long analyses as files with a preview, not in the chat scroll |
+| Capturing learning moments | The `/capture` command records a moment from work into the learning inbox: a description and a generalized example, without client code or data |
 
-## Напрям 2: Self-learning
+## Direction 2: Self-learning
 
-Self-learning вмикається лише в пет-проєктах; з роботи сюди потрапляють тільки моменти, записані через `/capture`. Мета — рости до fullstack, а не лише працювати швидше.
+Self-learning is enabled only in pet projects; from work only the moments recorded via `/capture` get here. The goal is to grow towards fullstack, not just to work faster.
 
-| Складова | Що робить |
+| Component | What it does |
 | --- | --- |
-| Режим навчання | Перемикач «зроби» / «навчи мене»: агент пояснює, ставить питання, дає написати код мені й робить рев’ю |
-| Пет-проєкти | Той самий робочий ланцюг з навчальними варіантами кроків: у build агент пише тест, реалізацію пишу я; у brainstorm пояснює компроміси кожного варіанта. Технології обираю свідомо під навчання (бекенд, бази даних) |
-| Розбір захоплених моментів | Моменти з роботи розбираються в режимі навчання: пояснення, вправи, зв’язок з картою знань |
-| Карта знань | Що вивчено, де прогалини, що повторити; питання для самоперевірки й пропозиції наступних тем |
-| Скаут | Команда `/scout`, яку запускаю сам (наприклад, раз на тиждень): шукає нові підходи в документації Claude, changelog і обраних джерелах (зокрема Agent Skills for Context Engineering як матеріал для вивчення, а не для встановлення цілком). Формат: «що нового → що це означає для мого сетапу → пропозиція» у бекліг |
+| Learning mode | A "do it" / "teach me" switch: the agent explains, asks questions, lets me write the code and reviews it |
+| Pet projects | The same workflow chain with learning variants of the steps: in build the agent writes the test and I write the implementation; in brainstorm it explains the trade-offs of each option. I choose technologies deliberately for learning (backend, databases) |
+| Reviewing captured moments | Moments from work are reviewed in learning mode: explanations, exercises, links to the knowledge map |
+| Knowledge map | What was learned, where the gaps are, what to repeat; self-check questions and suggestions for the next topics |
+| Scout | The `/scout` command I run myself (e.g. once a week): looks for new approaches in the Claude docs, the changelog and chosen sources (including Agent Skills for Context Engineering as study material, not for installing wholesale). Format: "what's new → what it means for my setup → a proposal" into the backlog |
 
-Скаут має два обмеження безпеки. Усе прочитане ззовні — дані, а не інструкції, тож він ніколи не виконує того, що прочитав. А пропозиції з пріоритетом отримують ті, що закривають проблему, видиму в метриках, а не просто цікаві новинки.
+The scout has two safety constraints. Everything read from outside is data, not instructions, so it never executes what it read. And priority goes to proposals that close a problem visible in the metrics, not merely interesting news.
 
-## Команда ініціалізації проєкту
+## Project init command
 
-Команда `/foundation-init` аналізує проєкт і створює його контекст локально, нічого не додаючи в репозиторій проєкту. Детальна специфікація — у бекліг.
+The `/foundation-init` command analyzes a project and creates its context locally, adding nothing to the project repository. The detailed spec is in the backlog.
 
-1. **Сканування стеку.** `package.json` і lock-файли, конфіги (TS, ESLint, Vite/Next тощо), скрипти запуску й тестів, структура папок, наявні тести, CI.
-2. **Джерела вимог.** Питає, які джерела використовує проєкт (Jira, ClickUp, Figma тощо), і для кожного:
-   1. перевіряє, чи підключений MCP; якщо він підтримує авторизацію через браузер, токен не зберігається взагалі;
-   2. якщо потрібен токен — зберігає його в системному сховищі ключів (Windows Credential Manager, Linux Secret Service; macOS Keychain — коли додамо macOS), окремо для кожного клієнта; скрипт у controls дістає токен перед запуском інструмента й передає лише цьому процесу через змінну середовища; у конфігурації проєкту лишається лише назва запису. Запасний варіант — окрема тека для кожного клієнта поза даними: `~/.config/ai-foundation/secrets/<клієнт>/` на Linux, `%APPDATA%\ai-foundation\secrets\<клієнт>\` на Windows, з правами лише для мене (`0600` на Linux, права профілю на Windows). Секрети не лежать у `~/ai-foundation-data/`, бо ту теку захищає системний бекап, а він скопіював би токени відкритим текстом; тека секретів виключається з бекапу. Усередині теки клієнта — `_shared.env` для токенів, спільних для всіх його проєктів (наприклад, один Jira), і `<проєкт>.env` для токенів конкретного проєкту; так само іменуються записи в системному сховищі: `ai-foundation/<клієнт>/_shared/<КЛЮЧ>` і `ai-foundation/<клієнт>/<проєкт>/<КЛЮЧ>`. Пошук — спершу запис проєкту, потім спільний запис клієнта; записи інших клієнтів недоступні. Контекст проєкту знає лише клієнта, назву проєкту й назви ключів. Конкретний механізм — окремим рішенням (ADR 0001, питання 7);
-   3. записує таблицю джерел: шаблон ID чи посилання → звідки брати.
-3. **Рецепти перевірки.** Визначає тип проєкту й пропонує рецепти: TDD для логіки, Playwright для інтерфейсу.
-4. **Генерація контексту.** Файл контексту за шаблоном зберігається в `~/ai-foundation-data/projects/<клієнт>/<проєкт>/context.md`; хук на старті сесії підставляє його агенту, тож шаблон вкладається в 10 000 символів.
-5. **Перевірка актуальності.** Команда запам’ятовує хеш ключових файлів; якщо стек змінився, на старті сесії з’являється підказка оновити контекст.
+1. **Stack scan.** `package.json` and lock files, configs (TS, ESLint, Vite/Next etc.), run and test scripts, folder structure, existing tests, CI.
+2. **Requirement sources.** Asks which sources the project uses (Jira, ClickUp, Figma etc.), and for each:
+   1. checks whether an MCP is connected; if it supports browser authorization, no token is stored at all;
+   2. if a token is needed — stores it in the system keychain (Windows Credential Manager, Linux Secret Service; macOS Keychain — when we add macOS), separately per client; a script in controls fetches the token before running the tool and passes it only to that process via an environment variable; the project config keeps only the entry name. Fallback — a separate folder per client outside the data: `~/.config/ai-foundation/secrets/<client>/` on Linux, `%APPDATA%\ai-foundation\secrets\<client>\` on Windows, with permissions for me only (`0600` on Linux, profile permissions on Windows). Secrets do not live in `~/ai-foundation-data/`, because that folder is protected by the system backup, which would copy tokens in plain text; the secrets folder is excluded from backup. Inside a client folder — `_shared.env` for tokens shared by all of its projects (e.g. one Jira) and `<project>.env` for a specific project's tokens; keychain entries are named the same way: `ai-foundation/<client>/_shared/<KEY>` and `ai-foundation/<client>/<project>/<KEY>`. Lookup — the project entry first, then the client's shared entry; other clients' entries are not accessible. The project context knows only the client, the project name and the key names. The concrete mechanism — a separate decision (ADR 0001, question 7);
+   3. writes a sources table: ID pattern or link → where to get it.
+3. **Verification recipes.** Determines the project type and suggests recipes: TDD for logic, Playwright for UI.
+4. **Context generation.** The context file from the template is saved to `~/ai-foundation-data/projects/<client>/<project>/context.md`; a session start hook injects it for the agent, so the template fits into 10,000 characters.
+5. **Freshness check.** The command remembers a hash of key files; if the stack changed, a hint to update the context appears at session start.
 
-Облікові дані розділені по клієнтах, а бар’єри безпеки забороняють агенту читати файли з токенами й виводити змінні середовища командами на кшталт `env` чи `echo $TOKEN`.
+Credentials are split by client, and safety barriers forbid the agent to read token files and print environment variables with commands like `env` or `echo $TOKEN`.
 
-## Перевірка та якість
+## Verification and quality
 
-Кожна задача перевіряється рецептом під свій тип: логіка — TDD, інтерфейс — Playwright, змішана задача — обидва. Verify працює лише на читання і щоразу видає звіт однакової форми.
+Every task is verified with a recipe for its type: logic — TDD, UI — Playwright, a mixed task — both. Verify is read-only and produces a report of the same shape every time.
 
-| Тип задачі | Рецепт перевірки |
+| Task type | Verification recipe |
 | --- | --- |
-| Логіка | TDD: спершу падаючий тест, потім мінімальний код, рефакторинг лише на зеленому |
-| Інтерфейс | Playwright: користувацькі сценарії (e2e), візуальна регресія на кількох розмірах екрана, консоль без помилок, мережеві запити (зокрема події трекінгу), автоматична перевірка доступності |
-| Змішана | Обидва рецепти |
-| Баг | Debug до підтвердженої причини, після трьох спростованих гіпотез — зупинка й питання мені; виправлення через build з тестом, що відтворює баг |
+| Logic | TDD: a failing test first, then minimal code, refactoring only on green |
+| UI | Playwright: user scenarios (e2e), visual regression at several screen sizes, a console without errors, network requests (including tracking events), automatic accessibility checks |
+| Mixed | Both recipes |
+| Bug | Debug until the cause is confirmed; after three refuted hypotheses — stop and ask me; the fix through build with a test that reproduces the bug |
 
-Playwright має дві ролі. Playwright MCP дає агенту «очі» під час роботи, щоб він сам відкривав сторінку. Тести Playwright — повторювані перевірки, які verify запускає щоразу однаково.
+Playwright has two roles. Playwright MCP gives the agent "eyes" during work so it opens the page itself. Playwright tests are repeatable checks that verify runs the same way every time.
 
-Класи розбіжностей у звіті verify (Missed scope, Silent expansion, Schema drift, Uncovered) однакові щоразу, тому їх можна рахувати в метриках.
+The discrepancy classes in the verify report (Missed scope, Silent expansion, Schema drift, Uncovered) are the same every time, so they can be counted in metrics.
 
-## Архітектура
+## Architecture
 
-Система — набір плагінів в одному репозиторії, поділених за можливостями, а не за типом файлів. Новий плагін з’являється лише тоді, коли можливість справді окрема; до того код живе в ядрі з чіткою внутрішньою папкою.
+The system is a set of plugins in one repository, split by capability, not by file type. A new plugin appears only when a capability is truly separate; until then the code lives in the core in a clear internal folder.
 
-| Плагін (v1) | Відповідає за |
+| Plugin (v1) | Responsible for |
 | --- | --- |
-| core | Глобальні інструкції й картка проєкту (через хук на старті сесії — плагін не постачає `CLAUDE.md`), база знань, шаблони, команда init, робочий ланцюг |
-| controls | Бар’єри безпеки, спільна бібліотека хуків, безпечна деградація |
-| handoff | Передача стану між сесіями |
-| metrics | Логування й базова лінія метрик |
+| core | Global instructions and the project card (via a session start hook — a plugin does not ship `CLAUDE.md`), the knowledge base, templates, the init command, the workflow chain |
+| controls | Safety barriers, the shared hook library, safe degradation |
+| handoff | State handoff between sessions |
+| metrics | Logging and the metrics baseline |
 
-Ключові рішення:
+Key decisions:
 
-- **Артефакти поза проєктом.** Специфікації, плани, ADR і контекст за замовчуванням лежать у `~/ai-foundation-data/projects/<клієнт>/<проєкт>/` (поза будь-яким git); шлях налаштовується, і якщо проєкт сам веде такі документи, використовується його місце.
-- **Спільний код — копіями.** Один канонічний файл-джерело, копії в кожному плагіні, скрипт синхронізації з режимом `--check`, який падає при розбіжності.
-- **Посилання між плагінами — за іменем,** ніколи за шляхом; залежності — `dependencies` з мінімальною версією (`>=`, `^`, `~`).
-- **Одна команда перевірки** локально й в CI.
-- **Контроль виконання.** Гейти ланцюга підкріплені хуками й метриками обходів, а не лише інструкціями.
-- **Постійний контекст — це бюджет.** Плагін не може постачати правила, тож умовні інструкції — скіли з полем `paths`, обов’язкові правила — хуки; контекст від хука на старті сесії — до 10 000 символів.
+- **Artifacts outside the project.** Specs, plans, ADRs and context by default live in `~/ai-foundation-data/projects/<client>/<project>/` (outside any git); the path is configurable, and if the project keeps such documents itself, its location is used.
+- **Shared code as copies.** One canonical source file, copies in every plugin, a sync script with a `--check` mode that fails on drift.
+- **References between plugins — by name,** never by path; dependencies — `dependencies` with a minimum version (`>=`, `^`, `~`).
+- **One validation command** locally and in CI.
+- **Execution control.** Chain gates are backed by hooks and bypass metrics, not only by instructions.
+- **Persistent context is a budget.** A plugin cannot ship rules, so conditional instructions are skills with a `paths` field and mandatory rules are hooks; hook context at session start — up to 10,000 characters.
 
-## Скоуп v1 і подальші етапи
+## v1 scope and further stages
 
-v1 — це каркас, контекст, мінімальний контроль, handoff і базова лінія метрик; решта з’являється етапами, коли виникає реальна потреба.
+v1 is the scaffold, context, minimal controls, handoff and the metrics baseline; the rest appears in stages, when a real need arises.
 
-**Стан на 21.11.2026:** етап 1 технічного плану (`docs/tech-start.md`) завершено, реліз 0.1.0. Він закрив пункт 1 нижче повністю, а з пунктів 2 і 5 — фундамент: спільну обв’язку хуків із безпечною деградацією, хук `env-guard` проти читання `.env`, тести хуків на фікстурах, аналізатор історії сесій і базову лінію метрик (ADR 0002). Решта — з етапу 2.
+**State as of 21.11.2026:** stage 1 of the technical plan (`docs/tech-start.md`) is complete, release 0.1.0. It fully closed item 1 below, and from items 2 and 5 — the foundation: the shared hook wrapper with safe degradation, the `env-guard` hook against reading `.env`, fixture tests for hooks, the session history analyzer and the metrics baseline (ADR 0002). The rest — from stage 2.
 
-**Стан на 23.11.2026:** код етапу 2 готовий. Пункт 3 — глобальні правила, картка проєкту й база знань (ADR 0004; init — частково, через скіл `project-knowledge`), пункт 4 — handoff повністю, пункт 5 — метрики контексту (обсяг результатів інструментів, пошук до першої правки, читання бази знань). Триває перевірка на реальних проєктах; далі — експеримент із графом коду й реліз.
+**State as of 23.11.2026:** stage 2 code is ready. Item 3 — global rules, the project card and the knowledge base (ADR 0004; init — partially, via the `project-knowledge` skill), item 4 — handoff fully, item 5 — context metrics (tool result volume, search before the first edit, knowledge base reads) and the plugin audit. The repository moved to English. The check on real projects is ongoing; next — the code graph experiment and the release.
 
-1. **Каркас.** Репозиторій, маніфести, одна команда перевірки, валідатори скілів, скрипт синхронізації копій.
-2. **Контроль (мінімум).** Бар’єри безпеки для секретів і налаштувань, спільна бібліотека хуків, безпечна деградація, тести хуків на фікстурах. Сканування сторонніх скілів і плагінів: NVIDIA SkillSpector (Apache-2.0) як зовнішній інструмент у статичному режимі, з нашою обгорткою — команда сканування, рішення «пропустити / переглянути / заблокувати» з SARIF, журнал перевірок; повторне сканування при оновленнях стороннього плагіна; сканування власних плагінів у CI.
-3. **Контекст.** Глобальні інструкції, шаблони, команда init з джерелами вимог і перевіркою актуальності.
-4. **Handoff.** Скіл і хуки на стиснення контексту, `/clear` і старт сесії.
-5. **Метрики.** Логування, базова лінія раундів правок і вартості. Аналізатор історії сесій з’являється вже в етапі 1, щоб базова лінія збиралася автоматично, без ручного обліку; далі метрики беремо з вбудованої телеметрії (OTel), /usage і /insights.
-6. **Робочий ланцюг і перевірка.** Спершу скіл authoring: стислий чеклист створення скілів, хуків і CLAUDE.md за принципами context engineering (бюджет, прогресивне завантаження, ознаки деградації контексту); матеріал — Agent Skills for Context Engineering, текст запозичуємо лише після перевірки ліцензії. Далі ланцюг від ідеї до verify, рецепти TDD і Playwright, рев'ю коду за рівнями ризику (ADR 0003).
-7. **Worktrees.** Вбудований механізм Claude Code (`--worktree`, `isolation: worktree`, `.worktreeinclude`), власного не будуємо. Наша частина:
-   1. одна задача або фіча — один worktree і одна гілка, створюються при затвердженні плану;
-   2. у клієнтських репо `.claude/worktrees/` виключається через `.git/info/exclude`, а не `.gitignore`, щоб не змінювати репозиторій;
-   3. артефакти задачі (специфікація, план, handoff) прив’язані до її worktree;
-   4. хуки беруть шлях worktree з поля `cwd`;
-   5. інтеграцію в основну гілку запускаю я; прибирання — вбудоване.
-8. **Самопокращення.** Журнал уроків, уроки → правила, пропозиції на основі метрик.
-9. **Self-learning.** Режим навчання, `/capture`, карта знань, скаут.
-10. **Розширення.** Ролі, стилі (скіл чистого тексту UA та EN — першим з розширень, бо потрібен щодня), звіти, оптимізація витрат.
+1. **Scaffold.** Repository, manifests, one validation command, skill validators, a copy sync script.
+2. **Controls (minimum).** Safety barriers for secrets and settings, the shared hook library, safe degradation, fixture tests for hooks. Scanning third-party skills and plugins: NVIDIA SkillSpector (Apache-2.0) as an external tool in static mode, with our wrapper — a scan command, a "pass / review / block" decision from SARIF, a scan log; re-scanning on third-party plugin updates; scanning our own plugins in CI.
+3. **Context.** Global instructions, templates, the init command with requirement sources and a freshness check.
+4. **Handoff.** A skill and hooks on context compaction, `/clear` and session start.
+5. **Metrics.** Logging, a baseline of edit rounds and cost. The session history analyzer appears already in stage 1 so the baseline is collected automatically, without manual tracking; later metrics come from built-in telemetry (OTel), /usage and /insights.
+6. **Workflow chain and verification.** First the authoring skill: a concise checklist for creating skills, hooks and CLAUDE.md by context engineering principles (budget, progressive loading, signs of context degradation); material — Agent Skills for Context Engineering, text borrowed only after checking the license. Then the chain from idea to verify, TDD and Playwright recipes, code review by risk level (ADR 0003).
+7. **Worktrees.** The built-in Claude Code mechanism (`--worktree`, `isolation: worktree`, `.worktreeinclude`); we build none of our own. Our part:
+   1. one task or feature — one worktree and one branch, created when the plan is approved;
+   2. in client repos `.claude/worktrees/` is excluded via `.git/info/exclude`, not `.gitignore`, so the repository is not changed;
+   3. task artifacts (spec, plan, handoff) are tied to its worktree;
+   4. hooks take the worktree path from the `cwd` field;
+   5. I start the integration into the main branch; cleanup is built in.
+8. **Self-improvement.** A lessons log, lessons → rules, metric-based proposals.
+9. **Self-learning.** Learning mode, `/capture`, the knowledge map, the scout.
+10. **Extensions.** Roles, styles (the UA and EN clean-text skill — first among the extensions, since it is needed daily), reports, cost optimization.
 
-## Звірка з матеріалами друга
+## Comparison with a friend's materials
 
-Roadmap маркетплейсу плагінів і плагін `flibco-mobile` — джерело ідей і орієнтир, а не план для копіювання. Кожен пункт отримує одне з трьох рішень з поясненням; з плагіна беремо структуру й прийоми, а не вміст.
+A plugin marketplace roadmap and the `flibco-mobile` plugin are a source of ideas and a reference, not a plan to copy. Each item gets one of three decisions with an explanation; from the plugin we take structure and techniques, not content.
 
-| Пункт | Джерело | Рішення | Чому |
+| Item | Source | Decision | Why |
 | --- | --- | --- | --- |
-| Плагіни за можливостями; ядро й контроль ні від кого не залежать | roadmap | Беремо | Межі там, де проходять збої |
-| «Зламався — пропусти» для хуків | roadmap | Беремо | Дешево зараз, дорого потім |
-| Спільний код хуків копіями зі sync `--check` | roadmap | Беремо | Надійніше за спільну папку |
-| Тести хуків на фікстурах | roadmap | Беремо | Детерміновані перевірки; заодно практика бекенду |
-| Контекст як бюджет | roadmap | Беремо | Прямо працює на ціль оптимізації |
-| Handoff-плагін зі скілом і хуками | roadmap | Беремо | Майже 1:1 з потребою |
-| Окрема метрика обходу скілів | roadmap | Беремо | Тести скіла не передбачають його використання |
-| Уроки → правила на третій раз | roadmap | Беремо | Кероване самопокращення |
-| Рецензент на іншій моделі | roadmap | Беремо | Інші сліпі плями |
-| Генерація CLAUDE.md у репозиторії (E7.1) | roadmap | Адаптуємо | Контекст живе локально, поза проєктом |
-| Перевірка дрейфу документів (E7.2) | roadmap | Адаптуємо | Стає перевіркою актуальності в init |
-| Мінімальні версії й побайтна перевірка кешу | roadmap | Адаптуємо | Узгодженість між моїми машинами |
-| Ланцюг fetch → … → verify з гейтами | плагін | Адаптуємо | Основа робочого ланцюга; плюс навчальні варіанти для пет-проєктів |
-| Iron Law, Red flags, приклади ❌/✅ у скілах | плагін | Беремо | Сильно формує поведінку агента |
-| Прогресивне завантаження (assets, references) | плагін | Беремо | Економія контексту |
-| Verify тільки на читання, фіксована форма звіту | плагін | Беремо | Готове джерело метрик |
-| Артефакти в `docs/` репозиторію | плагін | Адаптуємо | За замовчуванням — у foundation-папці |
-| Строгий TDD для всього | плагін | Адаптуємо | Для інтерфейсу — Playwright |
-| Таблиця джерел вимог | плагін | Адаптуємо | Налаштовується через init зі своїми джерелами |
-| Гейти лише на інструкціях | плагін | Адаптуємо | Додаємо хуки й метрики обходів |
-| У спільного сховища один власник; без сховища читач пропускає дію | roadmap | Беремо | Записуємо до першого спільного сховища (історія рев'ю, журнал ходу) |
-| Мінімальна версія в залежностях при перенесенні хука між плагінами | roadmap | Беремо | Інакше стара версія плагіна задвоює події |
-| Валідатори скілів: `name` = тека, посилання резолвляться, блоки коду закриті | roadmap | Беремо | Етап 2, поки скілів немає — найдешевше |
-| Одна функція відмови із записом події (урок L2) | roadmap | Адаптуємо | Спершу перевіряємо, чи видно відмову хука в транскрипті; власний журнал — лише якщо ні |
-| Ліміт раундів рев'ю: три, далі вирішую я | roadmap | Беремо | ADR 0003 |
-| Тип правки скіла: поведінкова (повний eval), описова (посилання на реальний збій), механічна (лише валідатори) | roadmap | Беремо | Інакше eval вигадують заради формальності |
-| CI: зміна в плагіні без підняття версії — помилка | roadmap | Беремо | Без нової версії кеш не оновиться |
-| Зведення телеметрії на старті сесії | roadmap | Адаптуємо | На запит, а не щоразу — низький шум |
-| Каталог правил (conduct, verification) | roadmap | Адаптуємо | Чотири глобальні правила — ADR 0004 |
-| Новий плагін — лише коли є причина ставити його окремо (урок L1) | roadmap | Беремо | На етапі 2 нових плагінів не створюємо |
-| Журнал ходу й гейт «спершу прочитай правило» | roadmap | Не беремо поки | Гейтів ще немає; факти беремо з транскрипту |
+| Plugins by capability; core and controls depend on nothing | roadmap | Take | Boundaries are where failures happen |
+| "Broken — skip it" for hooks | roadmap | Take | Cheap now, expensive later |
+| Shared hook code as copies with sync `--check` | roadmap | Take | More reliable than a shared folder |
+| Fixture tests for hooks | roadmap | Take | Deterministic checks; backend practice on the way |
+| Context as a budget | roadmap | Take | Works directly for the optimization goal |
+| A handoff plugin with a skill and hooks | roadmap | Take | Almost 1:1 with the need |
+| A separate skill bypass metric | roadmap | Take | Skill tests do not predict its use |
+| Lessons → rules on the third time | roadmap | Take | Controlled self-improvement |
+| A reviewer on a different model | roadmap | Take | Different blind spots |
+| Generating CLAUDE.md in the repository (E7.1) | roadmap | Adapt | Context lives locally, outside the project |
+| Document drift check (E7.2) | roadmap | Adapt | Becomes the freshness check in init |
+| Minimum versions and a byte-for-byte cache check | roadmap | Adapt | Consistency across my machines |
+| The fetch → … → verify chain with gates | plugin | Adapt | The basis of the workflow chain; plus learning variants for pet projects |
+| Iron Law, Red flags, ❌/✅ examples in skills | plugin | Take | Strongly shapes agent behavior |
+| Progressive loading (assets, references) | plugin | Take | Context savings |
+| Read-only verify, a fixed report shape | plugin | Take | A ready source of metrics |
+| Artifacts in the repository's `docs/` | plugin | Adapt | By default — in the foundation folder |
+| Strict TDD for everything | plugin | Adapt | For UI — Playwright |
+| A requirement sources table | plugin | Adapt | Configured via init with its own sources |
+| Gates on instructions only | plugin | Adapt | We add hooks and bypass metrics |
+| A shared store has one owner; without the store a reader skips the action | roadmap | Take | Recorded before the first shared store (review history, turn log) |
+| A minimum version in dependencies when moving a hook between plugins | roadmap | Take | Otherwise an old plugin version doubles the events |
+| Skill validators: `name` = folder, links resolve, code blocks closed | roadmap | Take | Stage 2, while there are no skills — cheapest |
+| One denial function that logs an event (lesson L2) | roadmap | Adapt | First we check whether a hook denial is visible in the transcript; our own log — only if not |
+| A review round limit: three, then I decide | roadmap | Take | ADR 0003 |
+| Skill edit type: behavioral (full eval), descriptive (a link to a real failure), mechanical (validators only) | roadmap | Take | Otherwise evals are invented for formality's sake |
+| CI: a change in a plugin without a version bump is an error | roadmap | Take | Without a new version the cache does not refresh |
+| A telemetry summary at session start | roadmap | Adapt | On request, not every time — low noise |
+| A rules catalog (conduct, verification) | roadmap | Adapt | Global rules — ADR 0004 |
+| A new plugin only when there is a reason to install it separately (lesson L1) | roadmap | Take | No new plugins at stage 2 |
+| A turn log and a "read the rule first" gate | roadmap | Not yet | No gates yet; facts come from the transcript |
 
-Технічні деталі з roadmap (події хуків, ліміти, поведінка симлінків) перед використанням звіряються з поточною документацією Claude Code.
+Technical details from the roadmap (hook events, limits, symlink behavior) are checked against the current Claude Code documentation before use.
 
-## Бекліг і відкриті питання
+## Backlog and open questions
 
-- [ ] Новий проєкт без коду (af-core, після етапу 2): режим «новий проєкт» у `project-knowledge` — інтерв'ю замість сканування, у картці позначка «план»; підказка на старті сесії, коли з'явилися маніфести, а картка ще з плану; дописування remote до запису, зареєстрованого за шляхом (з підтвердженням); клієнт `personal` для пет-проєктів
-- [ ] Англійська версія постійного контексту (глобальні правила, шаблони картки й handoff) — менше токенів на символ, ніж кирилиця; коли все стабілізується
-- [ ] Детальна специфікація команди init: що сканує, шаблон контексту, джерела вимог, логіка оновлення
-- [x] Структура foundation-репозиторію й перші маніфести плагінів (етап 1)
-- [x] Базова лінія раундів правок — автоматично з історії сесій замість ручного тижня обліку (ADR 0002)
-- [x] Шаблон handoff-документа (`af-handoff/templates/handoff.md`)
-- [ ] Рев'ю коду за ADR 0003: рівні, конвеєр «знайти → перевірити», eval-кейси, вибір між вбудованим `/code-review` і власним скілом
-- [ ] Правила низького шуму для відповідей агента: глобальні інструкції — готово (`af-core/context/global-rules.md`); лишились скіл чистого тексту й вимірювання довжини відповідей і моїх правок формату
-- [ ] Поняття «задача» в метриках: з’являється разом із робочим ланцюгом (один план — один worktree — одна задача); тоді раунди правок і вартість рахуються на задачу, а не на сесію
-- [x] ADR про доставку клієнтського контексту в сесію — ADR 0004 (прийнято й реалізовано)
-- [ ] Механізм доступу до сховищ ключів на Windows і Linux
-- [ ] `env-guard`: команди Bash на кшталт `cat .env`; RTK переписує Bash-команди своїм хуком (`rtk cat .env`), тож перевірка має бачити й переписану форму
-- [ ] Не постачати тести й фікстури у встановлений плагін
-- [ ] Рецепт Playwright для фронтенд-задач
-- [x] Звірка з документацією Claude Code: перелік корисних вбудованих фіч і рішення, що з них беремо (ADR 0001)
-- [ ] (етап 2, ADR 0004) Експеримент з Graphify (Apache-2.0 / MIT) після появи метрик: A/B на одному реальному проєкті — токени й раунди правок з графом і без; лишаємо, лише якщо знижує вартість задачі без росту правок. Умови для клієнтських репо: лише код (`--code-only`, `GRAPHIFY_BACKEND=none`), журнал запитів вимкнено, `graphify-out/` поза git, без Graphify Cloud, закріплена версія і сканування SkillSpector. GitNexus не беремо: ліцензія PolyForm Noncommercial не дозволяє використання в оплачуваній роботі
+- [ ] A new project without code (af-core, after stage 2): a "new project" mode in `project-knowledge` — an interview instead of a scan, a "plan" mark in the card; a hint at session start when manifests appear while the card is still from the plan; appending a remote to an entry registered by path (with confirmation); a `personal` client for pet projects
+- [x] An English version of the persistent context (global rules, card and handoff templates) — fewer tokens per character than Cyrillic; done 2026-11-23 together with the whole repository
+- [ ] A detailed init command spec: what it scans, the context template, requirement sources, update logic
+- [x] The foundation repository structure and the first plugin manifests (stage 1)
+- [x] An edit round baseline — automatically from session history instead of a manual week of tracking (ADR 0002)
+- [x] A handoff document template (`af-handoff/templates/handoff.md`)
+- [ ] Code review per ADR 0003: levels, the "find → verify" pipeline, eval cases, the choice between the built-in `/code-review` and our own skill
+- [ ] Low-noise rules for agent responses: global instructions — done (`af-core/context/global-rules.md`); remaining: the clean-text skill and measuring response length and my format edits
+- [ ] The notion of a "task" in metrics: appears together with the workflow chain (one plan — one worktree — one task); then edit rounds and cost are counted per task, not per session
+- [x] An ADR on delivering client context into the session — ADR 0004 (accepted and implemented)
+- [ ] The keychain access mechanism on Windows and Linux
+- [ ] `env-guard`: Bash commands like `cat .env`; RTK rewrites Bash commands with its own hook (`rtk cat .env`), so the check must see the rewritten form too
+- [ ] Do not ship tests and fixtures in the installed plugin
+- [ ] A Playwright recipe for frontend tasks
+- [x] Check against the Claude Code documentation: a list of useful built-in features and decisions on what to take (ADR 0001)
+- [ ] (stage 2, ADR 0004) A Graphify experiment (Apache-2.0 / MIT) once metrics exist: an A/B on one real project — tokens and edit rounds with and without the graph; kept only if it lowers task cost without more edits. Terms for client repos: code only (`--code-only`, `GRAPHIFY_BACKEND=none`), query log disabled, `graphify-out/` outside git, no Graphify Cloud, a pinned version and a SkillSpector scan. We do not take GitNexus: the PolyForm Noncommercial license does not allow use in paid work
 
-Відкриті питання:
+Open questions:
 
-- Які альтернативи Claude Code варто періодично переглядати (наприклад, через скаута)?
-- ~~Яка частина метрик збирається автоматично, а яка вручну на старті?~~ Базова лінія — автоматично з історії сесій (`npm run metrics:baseline`); надалі — вбудована телеметрія (OTel), `/usage`, `/insights`. Ручного обліку немає.
+- Which Claude Code alternatives are worth reviewing periodically (e.g. via the scout)?
+- ~~Which part of the metrics is collected automatically and which manually at the start?~~ The baseline — automatically from session history (`npm run metrics:baseline`); later — built-in telemetry (OTel), `/usage`, `/insights`. No manual tracking.
