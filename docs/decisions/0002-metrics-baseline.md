@@ -1,134 +1,134 @@
-# 0002 — Базова лінія метрик з історії сесій
+# 0002 — Metrics baseline from session history
 
-- **Статус:** Прийняте (2026-11-20)
-- **Дата:** 2026-11-20
-- **Пов’язано:** ADR 0001 (пункт 11 «Транскрипти», «Наслідки» п. 9), `docs/tech-start.md` — останній пункт етапу 1
+- **Status:** Accepted (2026-11-20)
+- **Date:** 2026-11-20
+- **Related:** ADR 0001 (item 11 "Transcripts", "Consequences" item 9), `docs/tech-start.md` — the last item of stage 1
 
-## Контекст
+## Context
 
-Принцип 4: спершу виміряй, потім покращуй. Перш ніж додавати скіли, ролі чи самопокращення, потрібна базова лінія: як я зараз працюю з Claude Code. Джерело — транскрипти, які Claude Code уже зберігає локально (`<CLAUDE_CONFIG_DIR>/projects/<project>/<session>.jsonl`, за замовчуванням `~/.claude`).
+Principle 4: measure first, then improve. Before adding skills, roles or self-improvement we need a baseline: how I work with Claude Code now. The source is the transcripts Claude Code already stores locally (`<CLAUDE_CONFIG_DIR>/projects/<project>/<session>.jsonl`, default `~/.claude`).
 
-Обмеження з ADR 0001:
+Constraints from ADR 0001:
 
-- формат записів **внутрішній і змінюється між версіями** — парсер має бути толерантним;
-- токени дублюються: одна відповідь моделі — кілька рядків з однаковим `message.id`;
-- транскрипти містять вміст файлів, вхідні дані інструментів, e-mail — читаємо лише дозволені поля;
-- історія CLI живе 30 днів (`cleanupPeriodDays`), тож базова лінія покриває лише те, що лишилося.
+- the record format is **internal and changes between versions** — the parser has to be tolerant;
+- tokens are duplicated: one model response is several lines with the same `message.id`;
+- transcripts contain file contents, tool inputs, e-mails — we read only allowed fields;
+- CLI history lives 30 days (`cleanupPeriodDays`), so the baseline covers only what is left.
 
-Далі, після базової лінії, поточні метрики збирає вбудована телеметрія (OTel), а аналізатор лишається інструментом для історії.
+After the baseline, ongoing metrics are collected by built-in telemetry (OTel), and the analyzer stays a tool for history.
 
-## Рішення
+## Decision
 
-### 1. Що аналізуємо
+### 1. What we analyze
 
-- Усі `*.jsonl` під `<CLAUDE_CONFIG_DIR>/projects/`, включно з транскриптами субагентів, якщо вони лежать там окремими файлами.
-- **Дедуплікація глобально, а не в межах файлу:** `/branch`, `--fork-session` і resume копіюють історію в новий файл. Ключі: `message.id` для відповідей моделі, `uuid` для решти записів, `id` для викликів інструментів.
-- Записи без потрібних полів пропускаємо й рахуємо як «нерозпізнані» за типом — це сигнал, що формат змінився.
+- All `*.jsonl` under `<CLAUDE_CONFIG_DIR>/projects/`, including subagent transcripts if they are stored there as separate files.
+- **Deduplication is global, not per file:** `/branch`, `--fork-session` and resume copy history into a new file. Keys: `message.id` for model responses, `uuid` for other records, `id` for tool calls.
+- Records without the needed fields are skipped and counted as "unrecognized" by type — a signal that the format changed.
 
-### 2. Перший прогін — інвентаризація
+### 2. The first run — inventory
 
-Режим `--inventory` нічого не рахує, а лише описує дані агрегатами:
+The `--inventory` mode counts nothing and only describes the data in aggregates:
 
-- кількість файлів і рядків, діапазон дат;
-- типи записів, значення `entrypoint`, версії Claude Code;
-- набір ключів (без значень) для кожного типу запису.
+- number of files and lines, date range;
+- record types, `entrypoint` values, Claude Code versions;
+- the set of keys (without values) for each record type.
 
-Інвентаризація на Windows-машині закриває відкриті питання 4 і 5 з ADR 0001: чи збігається схема і чи потрапляють туди сесії Desktop. Лише після неї фіксуємо остаточний парсер.
+The inventory on the Windows machine closes open questions 4 and 5 from ADR 0001: whether the schema matches and whether Desktop sessions get there. Only after it do we pin down the final parser.
 
-### 3. Визначення метрик
+### 3. Metric definitions
 
-| Метрика | Визначення | Поля |
+| Metric | Definition | Fields |
 | --- | --- | --- |
-| **Сесія** | Унікальний `sessionId`. Тривалість — від першого до останнього `timestamp`; простої понад 30 хв не рахуються в «активний час» | `sessionId`, `timestamp`, `entrypoint`, `version` |
-| **Промпт людини** | Запис `user` поза субагентом (`isSidechain: false`), вміст якого не є результатом інструмента, без службових позначок (мета-повідомлення, підсумок стиснення) | `type`, `isSidechain`, тип блоків `message.content` (без тексту) |
-| **Відповідь моделі** | Унікальний `message.id` запису `assistant` | `message.id`, `message.model` |
-| **Токени** | Сума `usage` по унікальних `message.id`: input, output, cache read, cache creation, thinking — окремо для кожної моделі | `message.usage.*` |
-| **Вартість** | Останній знімок `cost-state.totalCostUSD` у сесії. Якщо знімка немає (старі версії), вартість — «невідома»; власну таблицю цін не ведемо (принцип 7) | `cost-state` |
-| **Виклики інструментів** | Блоки `tool_use` за назвою; MCP — згруповані за сервером (`mcp__<сервер>__*`) | `name` |
-| **Скіли й субагенти** | Для інструмента `Skill` — назва скіла; для `Agent`/`Task` — тип субагента. Це єдині поля з `input`, які читаємо | `input.skill`, `input.subagent_type` |
-| **Помилки** | (а) результат інструмента з `is_error: true` — за назвою інструмента; (б) помилки хуків з `hookErrors`; (в) записи помилок API, якщо інвентаризація їх знайде | `is_error`, `hookErrors` (кількість), підтип `system` |
-| **Відхилені дії** | `permissionDecision.decision` ≠ `accept`, за джерелом (`user_reject`, `hook`, `config` …). Точний набір значень уточнює інвентаризація | `permissionDecision.decision`, `.source` |
-| **Стиснення контексту** | Кількість стиснень у сесії (ручних і автоматичних) | службові записи стиснення |
+| **Session** | A unique `sessionId`. Duration — from the first to the last `timestamp`; idle periods over 30 min do not count towards "active time" | `sessionId`, `timestamp`, `entrypoint`, `version` |
+| **Human prompt** | A `user` record outside a subagent (`isSidechain: false`) whose content is not a tool result, without service markers (meta message, compaction summary) | `type`, `isSidechain`, `message.content` block types (no text) |
+| **Model response** | A unique `message.id` of an `assistant` record | `message.id`, `message.model` |
+| **Tokens** | Sum of `usage` over unique `message.id`s: input, output, cache read, cache creation, thinking — per model | `message.usage.*` |
+| **Cost** | The last `cost-state.totalCostUSD` snapshot in the session. Without a snapshot (old versions) the cost is "unknown"; we keep no price table of our own (principle 7) | `cost-state` |
+| **Tool calls** | `tool_use` blocks by name; MCP grouped by server (`mcp__<server>__*`) | `name` |
+| **Skills and subagents** | For the `Skill` tool — the skill name; for `Agent`/`Task` — the subagent type. The only fields from `input` we read | `input.skill`, `input.subagent_type` |
+| **Errors** | (a) a tool result with `is_error: true` — by tool name; (b) hook errors from `hookErrors`; (c) API error records, if the inventory finds them | `is_error`, `hookErrors` (count), `system` subtype |
+| **Denied actions** | `permissionDecision.decision` ≠ `accept`, by source (`user_reject`, `hook`, `config` …). The exact value set is refined by the inventory | `permissionDecision.decision`, `.source` |
+| **Context compaction** | Number of compactions in a session (manual and automatic) | compaction service records |
 
-### 4. Наближена оцінка раундів правок
+### 4. Approximate estimate of edit rounds
 
-Прямої метрики «скільки разів я виправляв агента» немає. Пропоную три наближення, які разом дають картину:
+There is no direct metric for "how many times I corrected the agent". I propose three approximations that together give a picture:
 
-1. **Хід із правками** — хід (від промпту людини до наступного), у якому був хоч один успішний `Edit`/`Write`/`MultiEdit`/`NotebookEdit`.
-2. **Раунд правок** — хід із правками, за яким іде ще один хід із правками в тій самій сесії. Рахуємо, скільки разів поспіль агент знову береться змінювати код після мого наступного промпту.
-3. **Повторно змінені файли** — файли, змінені в ≥ 2 різних ходах однієї сесії. Шлях файлу читаємо лише в пам’яті як ключ і **ніколи не виводимо** — у результат іде тільки кількість.
+1. **Edit turn** — a turn (from a human prompt to the next) with at least one successful `Edit`/`Write`/`MultiEdit`/`NotebookEdit`.
+2. **Edit round** — an edit turn followed by another edit turn in the same session. We count how many times in a row the agent goes back to changing code after my next prompt.
+3. **Re-edited files** — files changed in ≥ 2 different turns of one session. The file path is read only in memory as a key and **never printed** — only the count goes into the result.
 
-Головне число — частка ходів із правками, після яких одразу йде ще один хід із правками. Це оцінка, а не факт: наступний хід може бути й новою задачею. Звіт так її й підписує.
+The headline number is the share of edit turns immediately followed by another edit turn. It is an estimate, not a fact: the next turn may be a new task. The report labels it so.
 
-### 5. Результат
+### 5. Result
 
-- Файл `~/ai-foundation-data/metrics/baseline-<дата>.json` і короткий `baseline-<дата>.md` для читання.
-- Розрізи: загалом, по тижнях, по проєктах, по `entrypoint`, по моделях, по версіях Claude Code.
-- **Лише агрегати:** лічильники, суми токенів, назви інструментів, скілів, субагентів і моделей, версії, дати. Жодних текстів промптів і відповідей, шляхів файлів, команд, вмісту інструментів.
-- **Назви проєктів.** Це назви робочих папок (часто — назви клієнтів). Файл лишається локально поза git, тож за замовчуванням пропоную справжні назви. Прапорець `--anonymize` замінює їх на стабільні псевдоніми (`project-1`, …) — для випадків, коли звітом треба поділитися.
+- A file `~/ai-foundation-data/metrics/baseline-<date>.json` and a short `baseline-<date>.md` for reading.
+- Breakdowns: overall, by week, by project, by `entrypoint`, by model, by Claude Code version.
+- **Aggregates only:** counters, token sums, names of tools, skills, subagents and models, versions, dates. No prompt or reply texts, file paths, commands, tool contents.
+- **Project names.** These are working folder names (often client names). The file stays local outside git, so by default I propose real names. The `--anonymize` flag replaces them with stable aliases (`project-1`, …) — for cases where the report needs to be shared.
 
-### 6. Реалізація
+### 6. Implementation
 
-- `plugins/af-metrics/scripts/analyze-history.ts` — TypeScript без залежностей, потокове читання рядків (транскрипти бувають великими), лише читання транскриптів.
-- Запуск: `npm run metrics:baseline` з репозиторію або `node <шлях>/analyze-history.ts` з установленої копії. Прапорці: `--inventory`, `--since <дата>`, `--config-dir`, `--out`, `--anonymize`.
-- Команду чи скіл для сесії не робимо — на етапі 1 це функціональність (CLAUDE.md, «Поточний етап»).
-- Парсер читає поля через білий список; невідомі типи записів і поля ігнорує, але рахує в інвентаризації.
-- Тести — лише на синтетичних фікстурах. Разом з аналізатором до `validate` додається перевірка фікстур за білим списком (ADR 0001, «Наслідки» п. 9). Префікс дозволених шляхів у фікстурах — `/fixtures/` і `C:/fixtures/` (для перевірки Windows-шляхів).
+- `plugins/af-metrics/scripts/analyze-history.ts` — TypeScript without dependencies, streaming line reading (transcripts can be large), transcripts read-only.
+- Run: `npm run metrics:baseline` from the repository or `node <path>/analyze-history.ts` from the installed copy. Flags: `--inventory`, `--since <date>`, `--config-dir`, `--out`, `--anonymize`.
+- No command or skill for a session — at stage 1 that is functionality (CLAUDE.md, "Current stage").
+- The parser reads fields through an allow-list; unknown record types and fields are ignored but counted in the inventory.
+- Tests — on synthetic fixtures only. Together with the analyzer, `validate` gets an allow-list fixture check (ADR 0001, "Consequences" item 9). Allowed path prefixes in fixtures — `/fixtures/` and `C:/fixtures/` (for checking Windows paths).
 
-## Результати інвентаризації
+## Inventory results
 
-| Дата | Машина | Що знайдено |
+| Date | Machine | What was found |
 | --- | --- | --- |
-| 2026-11-20 | Хмарна сесія Cowork (Linux) | 1 файл `<project>/<session>.jsonl`, 1 121 запис, 0 невалідних; 11 типів записів, схема збігається з ADR 0001 (п. 11); версії Claude Code змінювалися в межах сесії (2.1.319 → 2.1.329); `entrypoint: remote_cowork`. Перевірено: у звіті немає шляхів, e-mail і назв |
-| 2026-11-20 | Основна Windows-машина | 63 файли (54 сесії + 9 транскриптів субагентів), 383,5 МБ, 60 959 записів, 0 невалідних; 10.09–20.11.2026; 27 версій Claude Code; `entrypoint`: `cli` 27 351, `claude-desktop` 2 890. Рішення про дозволи: `accept` 7 193, `reject` 33 (переважно класифікатор автоматичного режиму). Помилки API — записи `assistant` з `isApiErrorMessage`/`error`; стиснення — `system/compact_boundary` (24); тривалість ходів — `system/turn_duration` (533). `api-request-blob` містить копію розмови — у метриках не рахувати |
+| 2026-11-20 | Cloud Cowork session (Linux) | 1 file `<project>/<session>.jsonl`, 1,121 records, 0 invalid; 11 record types, the schema matches ADR 0001 (item 11); Claude Code versions changed within the session (2.1.319 → 2.1.329); `entrypoint: remote_cowork`. Checked: the report has no paths, e-mails or names |
+| 2026-11-20 | Main Windows machine | 63 files (54 sessions + 9 subagent transcripts), 383.5 MB, 60,959 records, 0 invalid; 10.09–20.11.2026; 27 Claude Code versions; `entrypoint`: `cli` 27,351, `claude-desktop` 2,890. Permission decisions: `accept` 7,193, `reject` 33 (mostly the auto mode classifier). API errors — `assistant` records with `isApiErrorMessage`/`error`; compaction — `system/compact_boundary` (24); turn duration — `system/turn_duration` (533). `api-request-blob` contains a copy of the conversation — not counted in metrics |
 
-Уточнення до визначень (п. 3) за результатами Windows:
+Refinements to the definitions (item 3) from the Windows results:
 
-- метрики рахують лише записи `assistant` і `user`; `api-request-blob` ігноруємо;
-- відповіді з `message.model: "<synthetic>"` (повідомлення про помилки API) — у помилки, не в токени;
-- активний час — сума `system/turn_duration.durationMs`, а не проміжки між записами;
-- стиснення — записи `system/compact_boundary`, тригер — `compactMetadata.trigger`;
-- відмови — `permissionDecision.decision: "reject"`, розріз за `source` і `reasonType`;
-- промпт людини — `origin.kind: "human"`; у версіях без `origin` — `promptSource` `typed` або `suggestion_accepted`; без обох полів — `user`-запис, що не є результатом інструмента, мета-повідомленням чи підсумком стиснення, **але лише в сесіях, де жоден запис не має `origin.kind`** (старі версії Claude Code). Діагностика на Windows показала: із 31 запису без позначок 30 — з версій 2.1.311–2.1.328, де `origin` уже є, тобто їх створила не людина (переривання, розгорнуті команди); такі записи рахуються як «інші промпти: `unlabeled`». `peer` позначені `isMeta` і відкидаються як службові. `peer` (повідомлення іншої сесії) і `task-notification` (сповіщення фонових задач) рахуються окремо як «інші промпти» (повторна інвентаризація на Windows: `human` 559, `task-notification` 77, `peer` 9);
-- відмови переважно від класифікатора автоматичного режиму: 17 із 33 — `classifier:auto-mode:unavailable` (класифікатор недоступний), 13 — рішення класифікатора, 1 — хук `env-guard`. Розріз відмов: `source / reasonCode / classifierCategory`;
-- вартість сесії: `cost-state` — накопичувальні знімки одного процесу Claude Code (`startTime`), тож беремо максимум на процес і сумуємо процеси сесії;
-- правки, зроблені субагентами (`isSidechain`), не входять у ходи й раунди правок, але входять у виклики інструментів і токени.
+- metrics count only `assistant` and `user` records; `api-request-blob` is ignored;
+- responses with `message.model: "<synthetic>"` (API error messages) go to errors, not tokens;
+- active time — the sum of `system/turn_duration.durationMs`, not gaps between records;
+- compaction — `system/compact_boundary` records, trigger — `compactMetadata.trigger`;
+- denials — `permissionDecision.decision: "reject"`, broken down by `source` and `reasonType`;
+- human prompt — `origin.kind: "human"`; in versions without `origin` — `promptSource` `typed` or `suggestion_accepted`; without both fields — a `user` record that is not a tool result, meta message or compaction summary, **but only in sessions where no record has `origin.kind`** (old Claude Code versions). Diagnostics on Windows showed: of 31 unlabeled records, 30 come from versions 2.1.311–2.1.328, where `origin` already exists, i.e. they were not created by a human (interruptions, expanded commands); such records count as "other prompts: `unlabeled`". `peer` records are marked `isMeta` and dropped as service records. `peer` (a message from another session) and `task-notification` (background task notifications) are counted separately as "other prompts" (repeated inventory on Windows: `human` 559, `task-notification` 77, `peer` 9);
+- denials come mostly from the auto mode classifier: 17 of 33 — `classifier:auto-mode:unavailable` (classifier unavailable), 13 — classifier decisions, 1 — the `env-guard` hook. Denial breakdown: `source / reasonCode / classifierCategory`;
+- session cost: `cost-state` are cumulative snapshots of one Claude Code process (`startTime`), so we take the max per process and sum the session's processes;
+- edits made by subagents (`isSidechain`) do not count towards edit turns and rounds, but do count towards tool calls and tokens.
 
-## Базова лінія (2026-11-20)
+## Baseline (2026-11-20)
 
-Основна Windows-машина, 10.09–20.11.2026, Claude Code 2.1.260–2.1.329. Звіт — `~/ai-foundation-data/metrics/baseline-2026-11-20.md`; тут — підсумки без назв проєктів, точка відліку для порівняння після змін.
+Main Windows machine, 10.09–20.11.2026, Claude Code 2.1.260–2.1.329. Report — `~/ai-foundation-data/metrics/baseline-2026-11-20.md`; here — totals without project names, the reference point for comparison after changes.
 
-| Метрика | Значення |
+| Metric | Value |
 | --- | --- |
-| Сесії (CLI / Desktop) | 54 (46 / 8) |
-| Промпти людини | 560; інші: `task-notification` 77, `unlabeled` 30 |
-| Відповіді моделі (основна / субагенти) | 6 431 / 190 |
-| Токени output / cache read / cache write | 3,9 M / 1 277 M / 25,9 M |
-| Вартість (оцінка Claude Code) | $333,56; без даних — 23 сесії зі старших версій |
-| Активний час | 19,9 год |
-| Виклики інструментів / з помилкою | 7 517 / 409 (5,4%); найбільше помилок — Bash 186, Playwright MCP ~150, PowerShell 27 |
-| Помилки API / хуків | 3 / 0 |
-| Відхилені дії | 33: 17 — класифікатор автоматичного режиму недоступний, 14 — рішення класифікатора (`credential_exploration`, `unauthorized_access` тощо), 1 — `env-guard`, 1 — вручну |
-| Стиснення контексту | 24 (22 автоматичні) |
-| Ходи / з правками / раунди правок | 560 / 143 / 45 (31,5%) |
-| Змінені файли / повторно в іншому ході | 255 / 31 |
-| Скіли | 7 різних, 31 виклик (переважно один скіл); субагенти — 9 запусків `general-purpose` |
+| Sessions (CLI / Desktop) | 54 (46 / 8) |
+| Human prompts | 560; other: `task-notification` 77, `unlabeled` 30 |
+| Model responses (main / subagents) | 6,431 / 190 |
+| Tokens output / cache read / cache write | 3.9 M / 1,277 M / 25.9 M |
+| Cost (Claude Code estimate) | $333.56; no data — 23 sessions from older versions |
+| Active time | 19.9 h |
+| Tool calls / with an error | 7,517 / 409 (5.4%); most errors — Bash 186, Playwright MCP ~150, PowerShell 27 |
+| API / hook errors | 3 / 0 |
+| Denied actions | 33: 17 — auto mode classifier unavailable, 14 — classifier decisions (`credential_exploration`, `unauthorized_access` etc.), 1 — `env-guard`, 1 — manual |
+| Context compactions | 24 (22 automatic) |
+| Turns / with edits / edit rounds | 560 / 143 / 45 (31.5%) |
+| Changed files / again in another turn | 255 / 31 |
+| Skills | 7 distinct, 31 calls (mostly one skill); subagents — 9 `general-purpose` runs |
 
-Що впадає в око (кандидати на етап 2, не рішення):
+What stands out (candidates for stage 2, not decisions):
 
-- **Скіли майже не використовуються** — 31 виклик на 560 промптів, з них 24 — один скіл.
-- **Помилки інструментів зосереджені в Bash і Playwright** — 80% усіх помилок.
-- **Половина відмов — недоступний класифікатор**, а не небезпечні дії.
-- **Майже третина ходів із правками — повторна правка** одразу в наступному ході.
+- **Skills are barely used** — 31 calls per 560 prompts, 24 of them one skill.
+- **Tool errors are concentrated in Bash and Playwright** — 80% of all errors.
+- **Half of the denials are an unavailable classifier**, not dangerous actions.
+- **Almost a third of edit turns are a repeat edit** right in the next turn.
 
-## Наслідки
+## Consequences
 
-- Базова лінія — знімок наявної історії. Через 30-денне зберігання вона неповна; що раніше піднятий `cleanupPeriodDays`, то більше даних матиме наступний прогін.
-- Кожне оновлення Claude Code може змінити формат. Захист: інвентаризація показує «нерозпізнані» записи, а фікстури позначені версією, з якої знято структуру.
-- Оцінка раундів правок навмисно груба. Якщо вона виявиться марною, її можна прибрати без зміни решти (принцип 7).
+- The baseline is a snapshot of the existing history. Because of 30-day retention it is incomplete; the earlier `cleanupPeriodDays` is raised, the more data the next run will have.
+- Every Claude Code update may change the format. Protection: the inventory shows "unrecognized" records, and fixtures are labeled with the version their structure was taken from.
+- The edit round estimate is deliberately rough. If it turns out useless, it can be removed without changing the rest (principle 7).
 
-## Ухвалено при затвердженні
+## Decided at approval
 
-1. Визначення раунду правок (п. 4) прийняте як перше наближення.
-2. Назви проєктів у звіті — справжні за замовчуванням; `--anonymize` — коли звітом треба поділитися. Звіт інвентаризації назв проєктів не містить зовсім: його можна пересилати для аналізу схеми.
-3. Сесії Desktop і Cowork включаються в базову лінію, якщо інвентаризація їх знайде; розріз по `entrypoint` показує їх окремо.
+1. The edit round definition (item 4) is accepted as a first approximation.
+2. Project names in the report are real by default; `--anonymize` — when the report needs to be shared. The inventory report contains no project names at all: it can be shared for schema analysis.
+3. Desktop and Cowork sessions are included in the baseline if the inventory finds them; the `entrypoint` breakdown shows them separately.
