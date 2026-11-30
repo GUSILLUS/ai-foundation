@@ -53,7 +53,7 @@ AI Foundation is a set of Claude Code plugins for my commercial development and 
 
 Stage 1 — scaffold — completed 2026-11-20 (release 0.1.0). Metrics baseline — `docs/decisions/0002-metrics-baseline.md`.
 
-Stage 2 — context once, then handoff; checklist — `docs/tech-start.md`, decisions — ADR 0004 (accepted). Stage code is ready (`af-core` 0.5.0, `af-handoff` 0.3.0, `af-metrics` 0.4.0 with the plugin audit, `af-controls` 0.2.0); remaining: the code graph experiment, the check on real projects, the English translation of docs, and the release. Client and project names are never written in the repo — only in `~/ai-foundation-data/`. The workflow chain, code review, worktrees, roles, self-learning and new metrics are **not** in this stage: stop and ask.
+Stage 2 — context once, then handoff; checklist — `docs/tech-start.md`, decisions — ADR 0004 (accepted). Stage code is ready (`af-core` 0.5.0, `af-handoff` 0.3.0, `af-metrics` 0.4.0 with the plugin audit, `af-controls` 0.2.0); remaining: the code graph experiment, the check on real projects and the release. Client and project names are never written in the repo — only in `~/ai-foundation-data/`. The workflow chain, code review, worktrees, roles, self-learning and new metrics are **not** in this stage: stop and ask.
 
 ## Where the details are
 
