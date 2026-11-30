@@ -1,220 +1,220 @@
-# AI Foundation — технічний старт
+# AI Foundation — tech start
 
-Nov 8, 2026 · @Ivan Ivakhnenko · оновлено 23.11.2026: етап 1 завершено, етап 2 — код готовий, триває перевірка на реальних проєктах
+Nov 8, 2026 · @Ivan Ivakhnenko · updated 23.11.2026: stage 1 complete, stage 2 — code ready, being checked on real projects
 
-## Призначення
+## Purpose
 
-Цей документ відповідає на питання «як саме починаємо»: рішення до першого рядка коду, структура репозиторію, середовище розробки, перевірки й критерій готовності першого етапу. Бачення («що і навіщо») — в окремому документі `docs/vision.md`, короткий постійний контекст для агента — у `CLAUDE.md`.
+This document answers "how exactly do we start": decisions before the first line of code, repository structure, development environment, checks and the readiness criteria of the stages. The vision ("what and why") is a separate document, `docs/vision.md`; the short persistent context for the agent is `CLAUDE.md`.
 
-Після створення репозиторію головним джерелом правди стає репо: зміни рішень фіксуються в `docs/decisions/`, а не тут.
+Once the repository exists, the repo is the main source of truth: decision changes are recorded in `docs/decisions/`, not here.
 
-## Рішення до першого рядка коду
+## Decisions before the first line of code
 
-Ці рішення найдорожче переробляти після старту. Усі рішення прийняті; зміна будь-якого з них — новим ADR у `docs/decisions/`.
+These decisions are the most expensive to redo after the start. All decisions are accepted; changing any of them — a new ADR in `docs/decisions/`.
 
-| Рішення | Пропозиція | Чому | Статус |
+| Decision | Proposal | Why | Status |
 | --- | --- | --- | --- |
-| Середовище | Claude Code | Альтернатив поки немає; періодично переглядаємо через скаута | Прийняте |
-| Мова хуків і скриптів | TypeScript на Node без кроку збірки (сучасний Node запускає .ts напряму); bash лише як тонка обгортка за потреби | Типи й тести без jq, кросплатформність, заодно практика бекенду на Node. Ціна — трохи повільніший старт процесу, ніж у bash. Лише «стираний» синтаксис TS (без enum і namespace); мінімум — Node 22.18 (з неї `.ts` запускається без прапорця й попереджень; ADR 0001); CI перевіряє Node 22 і 24 | Прийняте |
-| Тести | Вбудований тест-раннер Node (`node --test`) | Без залежностей і запускає .ts напряму; для фікстур хуків цього достатньо. Якщо знадобляться моки чи снапшоти — Vitest (Jest-сумісний API, нативний TS); Jest не беремо, бо потребує окремої трансформації TS | Прийняте |
-| Репозиторій | Один репозиторій-маркетплейс, плагіни поділені за можливостями | Одне місце для всього, встановлення на нову машину однією командою | Прийняте |
-| Спільний код | Канонічний файл + копії в плагінах + sync `--check` | Плагін працює сам по собі; розбіжність ловить перевірка | Прийняте |
-| Клієнтські дані | `projects/` з контекстами, специфікаціями й handoff — в окремій папці \~/ai-foundation-data/ поза будь-яким git; захист від втрати — системний бекап (не в `.gitignore` і не в окремому репо); секретів тут немає — вони окремо, див. рядок «Секрети» | Репо плагінів може бути публічним чи в портфоліо, а дані клієнтів туди потрапити не повинні | Прийняте |
-| Назви | Плагіни з префіксом `af-` (`af-core`, `af-controls`…), скіли й команди — kebab-case | Не конфліктують із сторонніми плагінами, легко шукати | Прийняте |
-| Версіонування | Semver лише в `plugin.json` кожного плагіна, `CHANGELOG.md`, теги через `claude plugin tag`; залежності — `dependencies` з мінімальною версією (`>=`, `^`, `~`) | Узгодженість між машинами й зрозуміла історія змін | Прийняте |
-| Секрети | Системне сховище ключів, окремо для кожного клієнта; запасний варіант — тека на клієнта поза даними: `~/.config/ai-foundation/secrets/<клієнт>/` (Linux), `%APPDATA%\ai-foundation\secrets\<клієнт>\` (Windows), права лише для власника, тека виключена з бекапу. Усередині: `_shared.env` (спільне для проєктів клієнта) і `<проєкт>.env`; пошук — проєкт, потім спільне | Ізоляція клієнтів (принцип 8); дані в `~/ai-foundation-data/` потрапляють у системний бекап, тож секретам там не місце | Прийняте |
-| Доставка на машини | Встановлення плагінів з власного git-маркетплейсу: `claude plugin marketplace add GUSILLUS/ai-foundation` + `claude plugin install af-<…>@ai-foundation`; автооновлення вмикаємо вручну на своїх машинах | Штатний механізм Claude Code (ADR 0001, п. 3) | Прийняте |
-| Версія Claude Code | Машини — ≥ 2.1.321; CI — рівно та сама версія з `package.json`, плюс не блокуючий job на `@latest` | Відтворюваний CI і свідоме підняття версії (ADR 0001, «Наслідки», п. 4) | Прийняте |
-| Ліцензія | MIT | Публічний репозиторій для портфоліо; клієнтських даних у ньому немає | Прийняте |
+| Environment | Claude Code | No alternatives yet; reviewed periodically via the scout | Accepted |
+| Hook and script language | TypeScript on Node without a build step (modern Node runs .ts directly); bash only as a thin wrapper if needed | Types and tests without jq, cross-platform, and Node backend practice on the way. The cost — slightly slower process start than bash. Only "erasable" TS syntax (no enum or namespace); minimum — Node 22.18 (from it `.ts` runs without a flag or warnings; ADR 0001); CI checks Node 22 and 24 | Accepted |
+| Tests | Node's built-in test runner (`node --test`) | No dependencies and runs .ts directly; enough for hook fixtures. If mocks or snapshots are needed — Vitest (Jest-compatible API, native TS); not Jest, since it needs a separate TS transform | Accepted |
+| Repository | One marketplace repository, plugins split by capability | One place for everything, installation on a new machine with one command | Accepted |
+| Shared code | A canonical file + copies in plugins + sync `--check` | A plugin works on its own; the check catches drift | Accepted |
+| Client data | `projects/` with contexts, specs and handoffs — in a separate folder ~/ai-foundation-data/ outside any git; protection from loss — the system backup (not `.gitignore` and not a separate repo); no secrets here — they are separate, see the "Secrets" row | The plugin repo may be public or in a portfolio, and client data must not get there | Accepted |
+| Names | Plugins with the `af-` prefix (`af-core`, `af-controls`…), skills and commands — kebab-case | No conflicts with third-party plugins, easy to search | Accepted |
+| Versioning | Semver only in each plugin's `plugin.json`, `CHANGELOG.md`, tags via `claude plugin tag`; dependencies — `dependencies` with a minimum version (`>=`, `^`, `~`) | Consistency across machines and a clear change history | Accepted |
+| Secrets | The system keychain, separately per client; fallback — a folder per client outside the data: `~/.config/ai-foundation/secrets/<client>/` (Linux), `%APPDATA%\ai-foundation\secrets\<client>\` (Windows), owner-only permissions, excluded from backup. Inside: `_shared.env` (shared by the client's projects) and `<project>.env`; lookup — project, then shared | Client isolation (principle 8); data in `~/ai-foundation-data/` goes into the system backup, so secrets do not belong there | Accepted |
+| Delivery to machines | Installing plugins from our own git marketplace: `claude plugin marketplace add GUSILLUS/ai-foundation` + `claude plugin install af-<…>@ai-foundation`; auto-update enabled manually on my machines | The standard Claude Code mechanism (ADR 0001, item 3) | Accepted |
+| Claude Code version | Machines — ≥ 2.1.321; CI — exactly the version from `package.json`, plus a non-blocking job on `@latest` | Reproducible CI and deliberate version bumps (ADR 0001, "Consequences", item 4) | Accepted |
+| License | MIT | A public repository for the portfolio; no client data in it | Accepted |
+| Language | Everything in the repository is English (since 2026-11-23); the agent replies in the user's language | Fewer tokens in persistent context, a shareable library | Accepted |
 
-## Структура репозиторію
+## Repository structure
 
-Репозиторій плагінів містить лише код, шаблони й документацію системи; клієнтські дані живуть окремо.
+The plugin repository holds only the system's code, templates and documentation; client data lives separately.
 
 ```
 ai-foundation/
 ├── .claude-plugin/
-│   └── marketplace.json        # каталог плагінів (маркетплейс ai-foundation)
-├── .github/workflows/ci.yml    # validate на Ubuntu і Windows, Node 22.18 і 24
+│   └── marketplace.json        # plugin catalog (the ai-foundation marketplace)
+├── .github/workflows/ci.yml    # validate on Ubuntu and Windows, Node 22.18 and 24
 ├── plugins/
-│   ├── af-core/                # контекст проєкту й база знань (ADR 0004)
+│   ├── af-core/                # project context and knowledge base (ADR 0004)
 │   │   ├── hooks/              # session-start, prompt-hints, tool-hints, inbox-reminder
-│   │   ├── lib/                # session-context, knowledge, hints, inbox; lib/shared/ — копії
-│   │   ├── context/global-rules.md  # глобальні правила (SessionStart)
-│   │   ├── templates/context.md     # шаблон картки проєкту
-│   │   ├── skills/project-knowledge/ # реєстрація, картка, записи знань, перевірка
+│   │   ├── lib/                # session-context, knowledge, hints, inbox; lib/shared/ — copies
+│   │   ├── context/global-rules.md  # global rules (SessionStart)
+│   │   ├── templates/context.md     # project card template
+│   │   ├── skills/project-knowledge/ # registration, card, knowledge records, verification
 │   │   ├── scripts/knowledge.ts     # where, register, index, stale
-│   │   ├── evals/              # сценарії claude plugin eval
+│   │   ├── evals/              # claude plugin eval scenarios
 │   │   └── tests/
-│   ├── af-controls/            # бар’єри безпеки
+│   ├── af-controls/            # safety barriers
 │   │   ├── .claude-plugin/plugin.json
-│   │   ├── hooks/hooks.json    # реєстрація хуків (exec-форма)
-│   │   ├── hooks/env-guard.ts  # точки входу хуків
-│   │   ├── lib/env-guard.ts    # логіка, яку тестуємо
-│   │   ├── lib/shared/         # копії з shared/ (npm run sync), не редагувати
-│   │   └── tests/              # тести й синтетичні фікстури
-│   ├── af-handoff/             # знімки сесії й ручний handoff
+│   │   ├── hooks/hooks.json    # hook registration (exec form)
+│   │   ├── hooks/env-guard.ts  # hook entry points
+│   │   ├── lib/env-guard.ts    # the logic we test
+│   │   ├── lib/shared/         # copies from shared/ (npm run sync), do not edit
+│   │   └── tests/              # tests and synthetic fixtures
+│   ├── af-handoff/             # session snapshots and manual handoff
 │   │   ├── hooks/              # pre-compact, session-end (clear), session-start
-│   │   ├── lib/snapshot.ts     # знімок з транскрипту без моделі
-│   │   ├── skills/handoff/     # ручний handoff за шаблоном
+│   │   ├── lib/snapshot.ts     # a snapshot from the transcript without a model
+│   │   ├── skills/handoff/     # manual handoff from a template
 │   │   ├── templates/handoff.md
 │   │   ├── scripts/handoff.ts  # where, snapshot
 │   │   └── tests/
-│   └── af-metrics/             # аналізатор історії сесій, аудит плагінів
+│   └── af-metrics/             # session history analyzer, plugin audit
 │       ├── scripts/analyze-history.ts
 │       ├── scripts/plugin-audit.ts
-│       ├── skills/plugin-audit/  # аудит плагінів, скілів і MCP з вердиктом
+│       ├── skills/plugin-audit/  # plugin, skill and MCP audit with a verdict
 │       ├── lib/                # transcripts, inventory, metrics, report, audit*
 │       ├── evals/
 │       └── tests/
-├── shared/                     # hook-runtime.ts, project-registry.ts + sync.json (мапа копій)
-├── .githooks/pre-push          # перевірка назв у нових комітах (npm run hooks:install)
-├── .private-names.json         # HMAC-відбитки назв клієнтів і проєктів (самі назви — лише локально)
+├── shared/                     # hook-runtime.ts, project-registry.ts + sync.json (copy map)
+├── .githooks/pre-push          # names check in new commits (npm run hooks:install)
 ├── scripts/
 │   ├── validate.ts             # npm run validate
-│   ├── checks/                 # окремі перевірки validate
+│   ├── checks/                 # individual validate checks
 │   ├── sync-shared.ts          # npm run sync / --check
 │   ├── test.ts                 # npm test
-│   ├── lib/                    # спільні утиліти скриптів
-│   └── tests/                  # тести валідатора й синхронізації
+│   ├── lib/                    # shared script utilities
+│   └── tests/                  # validator and sync tests
 ├── docs/
 │   ├── vision.md
 │   ├── tech-start.md
-│   ├── install-check.md        # перевірка встановлення з маркетплейсу + журнал
-│   ├── ai-foundation-handoff.md # стислий перенос контексту проєкту
-│   └── decisions/              # ADR: одне рішення — один файл
-├── CLAUDE.md                   # постійний контекст для агента
+│   ├── install-check.md        # checking installation from the marketplace + log
+│   ├── ai-foundation-handoff.md # a short project context handoff
+│   └── decisions/              # ADRs: one decision — one file
+├── CLAUDE.md                   # persistent context for the agent
 ├── CHANGELOG.md
 ├── LICENSE                     # MIT
-├── package.json                # engines, config.claudeCodeVersion, скрипти
+├── package.json                # engines, config.claudeCodeVersion, scripts
 └── tsconfig.json               # erasableSyntaxOnly, verbatimModuleSyntax
 
-~/ai-foundation-data/           # поза будь-яким git, на кожній машині
-├── projects.json               # реєстр: git remote чи шлях → клієнт і проєкт
-├── private-names.txt           # назви клієнтів і проєктів для перевірки names
-├── projects/<клієнт>/
-│   ├── _shared/knowledge/      # знання, спільні для проєктів клієнта
-│   └── <проєкт>/
-│       ├── context.md          # картка проєкту (SessionStart)
-│       ├── knowledge/          # дерево знань: _index.md, _topic.md, записи, _inbox/, _changes.md
-│       └── handoff/            # автоматичні знімки й ручні handoff
-├── unregistered/<тека>/handoff/ # знімки незареєстрованих тек
-└── metrics/                    # inventory-<дата>.json, baseline-<дата>.md/.json
+~/ai-foundation-data/           # outside any git, on every machine
+├── projects.json               # registry: git remote or path → client and project
+├── private-names.txt           # client and project names for the names check
+├── projects/<client>/
+│   ├── _shared/knowledge/      # knowledge shared by the client's projects
+│   └── <project>/
+│       ├── context.md          # project card (SessionStart)
+│       ├── knowledge/          # knowledge tree: _index.md, _topic.md, records, _inbox/, _changes.md
+│       └── handoff/            # automatic snapshots and manual handoffs
+├── unregistered/<folder>/handoff/ # snapshots of unregistered folders
+└── metrics/                    # inventory-<date>.json, baseline-<date>.md/.json, plugin-audit-<date>.md/.json
 ```
 
-Структуру звірено з документацією Claude Code (ADR 0001); каркас — етап 1, контекст і handoff — етап 2.
+The structure was checked against the Claude Code documentation (ADR 0001); the scaffold — stage 1, context and handoff — stage 2.
 
-## Середовище розробки
+## Development environment
 
-Плагіни розробляються на локальній копії репозиторію, а Claude Code підхоплює їх без перевстановлення після кожної зміни.
+Plugins are developed on a local copy of the repository, and Claude Code picks them up without reinstalling after every change.
 
-- **Інструменти:** Node ≥ 22.18 (запускає `.ts` напряму), git, Claude Code ≥ 2.1.321.
-- **Локальне підключення:** `claude --plugin-dir ./plugins` вантажить усі плагіни репозиторію на одну сесію; після змін у хуках чи агентах — `/reload-plugins`.
-- **Пісочниця:** окремий тестовий проєкт без клієнтських даних для ручної перевірки хуків і скілів.
-- **Робочі копії:** клієнтські проєкти працюють на версії з git-маркетплейсу (`claude plugin marketplace add GUSILLUS/ai-foundation`), а не на локальній копії: маркетплейс з локальної папки вантажить робочі файли на місці й ігнорує версії. Процедура перевірки встановлення — `docs/install-check.md`.
+- **Tools:** Node ≥ 22.18 (runs `.ts` directly), git, Claude Code ≥ 2.1.321.
+- **Local loading:** `claude --plugin-dir ./plugins` loads all repository plugins for one session; after hook or agent changes — `/reload-plugins`.
+- **Sandbox:** a separate test project without client data for manually checking hooks and skills.
+- **Working copies:** client projects run on the version from the git marketplace (`claude plugin marketplace add GUSILLUS/ai-foundation`), not on the local copy: a marketplace from a local folder loads the working files in place and ignores versions. The installation check procedure — `docs/install-check.md`.
 
-## Команда перевірки та CI
+## Validation command and CI
 
-Одна команда `npm run validate` запускає все, і та сама команда працює в CI на кожен push.
+One command, `npm run validate`, runs everything, and the same command runs in CI on every push.
 
-| Перевірка (`id`) | Що ловить |
+| Check (`id`) | What it catches |
 | --- | --- |
-| Маніфести (`manifests`) | Невалідний JSON, semver, ім’я = папка, префікс `af-`, записи маркетплейсу ↔ папки, версія лише в `plugin.json`, прямі слеші, залежності за іменем з мінімальною версією, що існує; `af-core` і `af-controls` без залежностей |
-| Скіли (`skills`) | Frontmatter, `description` + `when_to_use` ≤ 1 536 символів, `SKILL.md` ≤ 500 рядків, `name` збігається з текою; у всіх `.md` скіла — закриті блоки коду й посилання на файли, що існують (markdown-посилання й шляхи `references/…`, `scripts/…` у бектиках; приклади в блоках коду не перевіряються) |
-| Хуки (`hooks`) | Лише exec-форма (`node` + `args`), явний `timeout` ≤ 60 с, файл хука існує всередині плагіна |
-| Claude Code (`claude`) | `claude plugin validate --strict` для маркетплейсу й кожного плагіна; версія CLI не нижча за закріплену |
-| Типи (`typecheck`) | `tsc --noEmit`, зокрема заборона нестираного синтаксису |
-| Спільний код (`sync`) | Копії збігаються з `shared/`; немає відсутніх і зайвих копій |
-| Секрети (`secrets`) | Токени, ключі, `.env`; у звіті лише файл, рядок і тип |
-| Версії (`versions`) | Змінений плагін (крім `tests/`, `evals/`, `README.md`) має версію вищу, ніж у базі: `--base` у CI, upstream гілки локально |
-| Бюджет (`budget`) | Глобальні правила ≤ 2 000 і шаблон картки ≤ 6 000 символів, разом ≤ 10 000 (ліміт SessionStart); перевищення — попередження |
-| Назви (`names`) | Назви клієнтів і проєктів у файлах, шляхах і (з `--commits`) повідомленнях комітів. Локально — за списком `~/ai-foundation-data/private-names.txt`, у CI — за HMAC-відбитками `.private-names.json` і секретом `AF_NAMES_KEY`; без списку й ключа — пропуск, у CI без ключа — помилка. У звіті лише файл і рядок. Хук `pre-push` (`npm run hooks:install`) перевіряє нові коміти перед push |
-| Фікстури (`fixtures`) | Лише синтетичні дані: білий список значень, без e-mail, реальних шляхів і вільного тексту |
-| Тести (`tests`) | `node --test` для скриптів і плагінів |
+| Manifests (`manifests`) | Invalid JSON, semver, name = folder, the `af-` prefix, marketplace entries ↔ folders, version only in `plugin.json`, forward slashes, dependencies by name with an existing minimum version; `af-core` and `af-controls` without dependencies |
+| Skills (`skills`) | Frontmatter, `description` + `when_to_use` ≤ 1,536 characters, `SKILL.md` ≤ 500 lines, `name` matches the folder; in all of a skill's `.md` files — closed code blocks and links to existing files (markdown links and `references/…`, `scripts/…` paths in backticks; examples in code blocks are not checked) |
+| Hooks (`hooks`) | Exec form only (`node` + `args`), an explicit `timeout` ≤ 60 s, the hook file exists inside the plugin |
+| Claude Code (`claude`) | `claude plugin validate --strict` for the marketplace and each plugin; the CLI version is not below the pinned one |
+| Types (`typecheck`) | `tsc --noEmit`, including the ban on non-erasable syntax |
+| Shared code (`sync`) | Copies match `shared/`; no missing or extra copies |
+| Secrets (`secrets`) | Tokens, keys, `.env`; the report has only the file, line and type |
+| Versions (`versions`) | A changed plugin (except `tests/`, `evals/`, `README.md`) has a higher version than the base: `--base` in CI, the branch upstream locally |
+| Budget (`budget`) | Global rules ≤ 2,000 and the card template ≤ 6,000 characters, ≤ 10,000 in total (the SessionStart limit); exceeding it — a warning |
+| Names (`names`) | Client and project names in files, paths and (with `--commits`) commit messages, against the local list `~/ai-foundation-data/private-names.txt`; nothing about the list is in the repo. Without the list — skipped (CI has none). The report has only the file and line. The `pre-push` hook (`npm run hooks:install`) checks new commits before a push |
+| Fixtures (`fixtures`) | Synthetic data only: an allow-list of values, no e-mails, real paths or free text |
+| Tests (`tests`) | `node --test` for scripts and plugins |
 
-CI — GitHub Actions з матрицею `ubuntu-latest` + `windows-latest` і Node 22 + 24; Claude Code — закріплена версія з `package.json`. Окремий не блокуючий job раз на тиждень перевіряє `@latest`. macOS додаємо, коли з’являться залежні від ОС частини (наприклад, сховище ключів).
+CI — GitHub Actions with an `ubuntu-latest` + `windows-latest` matrix and Node 22 + 24; Claude Code — the pinned version from `package.json`. A separate non-blocking job checks `@latest` once a week. macOS is added when OS-dependent parts appear (e.g. the keychain).
 
-## Як тестуємо хуки й скіли
+## How we test hooks and skills
 
-Хуки тестуються детерміновано на фікстурах, скіли — сценаріями, а реальне використання скілів міряється окремо, бо пройдений тест не означає, що агент викликає скіл.
+Hooks are tested deterministically on fixtures, skills with scenarios, and real skill usage is measured separately, since a passing test does not mean the agent calls the skill.
 
-- **Хуки.** Кожен хук отримує JSON на вхід і повертає рішення. Тест подає записаний вхід (фікстуру) і перевіряє вихід і код завершення. Обов’язкові випадки: звичайний шлях, блокування, зламаний або порожній вхід (хук деградує, а не падає).
-- **Скіли.** Для кожного скіла — сценарії у форматі вбудованого `claude plugin eval` (`evals/` у плагіні): запит, грейдер `tool_used: Skill` (скіл справді викликано) і грейдер результату; порівняння з прогоном без плагіна. Прогони коштують токенів, тож запускаються свідомо, не на кожен push.
-- **Обходи.** Скільки разів скіл викликали насправді — з аналізатора історії (`af-metrics`), далі з OTel (`skill.name`) і `/usage`. Базова лінія етапу 1: 31 виклик скілів на 560 промптів.
-- **Регресія сетапу.** Набір тестових задач з відомим добрим результатом; проганяється після змін у скілах, ролях чи інструкціях.
+- **Hooks.** Every hook takes JSON input and returns a decision. A test feeds recorded input (a fixture) and checks the output and the exit code. Mandatory cases: the normal path, blocking, broken or empty input (the hook degrades instead of crashing).
+- **Skills.** For each skill — scenarios in the built-in `claude plugin eval` format (`evals/` in the plugin): a request, a `tool_used: Skill` grader (the skill was really called) and a result grader; compared with a run without the plugin. Runs cost tokens, so they are run deliberately, not on every push.
+- **Bypasses.** How many times a skill was actually called — from the history analyzer (`af-metrics`), later from OTel (`skill.name`) and `/usage`. Stage 1 baseline: 31 skill calls per 560 prompts.
+- **Setup regression.** A set of test tasks with a known good result; run after changes to skills, roles or instructions.
 
-## Етап 1: каркас — критерій готовності
+## Stage 1: scaffold — readiness criteria
 
-**Статус: завершено 2026-11-20** (реліз 0.1.0 усіх чотирьох плагінів).
+**Status: completed 2026-11-20** (release 0.1.0 of all four plugins).
 
-Етап 1 завершено, коли порожній, але правильний каркас встановлюється на нову машину й проходить усі перевірки. Функціональності ще немає — лише фундамент, на який вона ляже.
+Stage 1 is complete when an empty but correct scaffold installs on a new machine and passes all checks. No functionality yet — only the foundation it will sit on.
 
-- [x] Відкриті рішення вище підтверджені або змінені
-- [x] Репозиторій створено за структурою вище; `projects/` поза ним
-- [x] Маркетплейс і чотири порожні плагіни (`af-core`, `af-controls`, `af-handoff`, `af-metrics`) з валідними маніфестами
-- [x] `npm run validate` працює локально й у CI та падає на навмисно зламаному маніфесті (CI зелений на Ubuntu і Windows, Node 22.18 і 24 — 2026-11-20; тест `scripts/tests/validate.test.ts`)
-- [x] `sync-shared --check` падає на навмисно зміненій копії (тест `scripts/tests/sync-shared.test.ts`)
-- [x] Один тестовий хук з тестами на фікстурах, включно з деградацією на зламаному вході (`af-controls/env-guard`; ручна перевірка в сесії на Windows — 2026-11-20)
-- [x] Плагіни встановлюються з маркетплейсу на іншу машину чи в чистий профіль (`docs/install-check.md`)
-- [x] Перевірки проходять на Windows і Linux; плагіни встановлюються на обох (CI + `docs/install-check.md`, 2026-11-20)
-- [x] `CLAUDE.md`, `docs/vision.md`, `docs/tech-start.md` лежать у репо; перше рішення записано в `docs/decisions/`
-- [x] Звірка з документацією нижче виконана (`docs/decisions/0001-claude-code-facts.md`)
-- [x] Аналізатор історії сесій (`af-metrics`, лише читання): базова лінія з уже наявних транскриптів Claude Code — сесії, повідомлення, токени й вартість, виклики інструментів, помилки, відхилені дії, наближена оцінка раундів правок; результат лише агрегатами в `~/ai-foundation-data/metrics/`, без клієнтського коду (`npm run metrics:baseline`; базова лінія — ADR 0002, 2026-11-20)
+- [x] The open decisions above are confirmed or changed
+- [x] The repository is created with the structure above; `projects/` is outside it
+- [x] The marketplace and four empty plugins (`af-core`, `af-controls`, `af-handoff`, `af-metrics`) with valid manifests
+- [x] `npm run validate` works locally and in CI and fails on a deliberately broken manifest (CI green on Ubuntu and Windows, Node 22.18 and 24 — 2026-11-20; test `scripts/tests/validate.test.ts`)
+- [x] `sync-shared --check` fails on a deliberately changed copy (test `scripts/tests/sync-shared.test.ts`)
+- [x] One test hook with fixture tests, including degradation on broken input (`af-controls/env-guard`; manual check in a session on Windows — 2026-11-20)
+- [x] Plugins install from the marketplace on another machine or in a clean profile (`docs/install-check.md`)
+- [x] Checks pass on Windows and Linux; plugins install on both (CI + `docs/install-check.md`, 2026-11-20)
+- [x] `CLAUDE.md`, `docs/vision.md`, `docs/tech-start.md` are in the repo; the first decision is recorded in `docs/decisions/`
+- [x] The documentation check below is done (`docs/decisions/0001-claude-code-facts.md`)
+- [x] Session history analyzer (`af-metrics`, read-only): a baseline from the existing Claude Code transcripts — sessions, messages, tokens and cost, tool calls, errors, denied actions, an approximate estimate of edit rounds; the result in aggregates only in `~/ai-foundation-data/metrics/`, without client code (`npm run metrics:baseline`; baseline — ADR 0002, 2026-11-20)
 
-## Етап 2: контекст один раз — критерій готовності
+## Stage 2: context once — readiness criteria
 
-**Статус:** план затверджено 2026-11-21; ADR 0004 прийнято 2026-11-21. Код етапу готовий 2026-11-23 (`af-core` 0.4.1, `af-controls` 0.1.3, `af-handoff` 0.2.0, `af-metrics` 0.2.0); 2026-11-23 додано аудит плагінів (`af-metrics` 0.3.0). Лишились експеримент із графом, перевірка на реальних проєктах і реліз.
+**Status:** plan approved 2026-11-21; ADR 0004 accepted 2026-11-21. Stage code ready 2026-11-23 (`af-core` 0.4.1, `af-controls` 0.1.3, `af-handoff` 0.2.0, `af-metrics` 0.2.0); the plugin audit added 2026-11-23 (`af-metrics` 0.3.0); English translation of all plugins 2026-11-23 (`af-core` 0.5.0, `af-handoff` 0.3.0, `af-controls` 0.2.0, `af-metrics` 0.4.0). Remaining: the graph experiment, the check on real projects and the release.
 
-Етап 2 завершено, коли нова сесія у двох поточних комерційних проєктах одного клієнта знає проєкт без мого вступу, а після стиснення контексту чи `/clear` продовжує з того ж місця. Порядок: контекст → handoff. Робочий ланцюг, рев'ю коду (ADR 0003) і worktree — етап 3.
+Stage 2 is complete when a new session in two current commercial projects of one client knows the project without an introduction from me, and after context compaction or `/clear` continues from the same place. Order: context → handoff. The workflow chain, code review (ADR 0003) and worktrees — stage 3.
 
-Перевірки (дешеві, з досвіду roadmap друга):
+Checks (cheap, from the experience of a friend's roadmap):
 
-- [x] Назви клієнтів і проєктів не потрапляють у публічний репо: перевірка `names` у validate і CI, хук `pre-push` для повідомлень комітів (2026-11-21)
-- [x] Перевірка скілів: `name` збігається з назвою теки, посилання на файли скіла існують, блоки коду закриті; кожна — з падаючим тестом на зламаному прикладі
-- [x] Попередження в validate: глобальні правила + шаблон картки не вміщаються в бюджет SessionStart (перевірка `budget`)
-- [x] Відмову хука видно в транскрипті: `permissionDecision.source = hook`, `reasonCode = hook:PreToolUse` — окремо від класифікатора, але без імені хука. Тепер `processHook` пише ім'я в причину (`[af-controls/env-guard] …`), а `af-metrics` його розпізнає. У живій сесії (2026-11-21) причина з іменем хука видна агенту в результаті Read; `af-metrics` на справжньому транскрипті рахує її як `hook / hook:PreToolUse / af-controls/env-guard`
-- [x] CI: зміна в плагіні без підняття його версії — помилка (перевірка `versions`)
+- [x] Client and project names never reach the public repo: the `names` check in validate, the `pre-push` hook for commit messages (2026-11-21; since 2026-11-23 — against the local list only, nothing in the repo or CI)
+- [x] Skill check: `name` matches the folder name, links to skill files exist, code blocks are closed; each with a failing test on a broken example
+- [x] A validate warning: global rules + the card template do not fit the SessionStart budget (the `budget` check)
+- [x] A hook denial is visible in the transcript: `permissionDecision.source = hook`, `reasonCode = hook:PreToolUse` — separate from the classifier, but without the hook name. Now `processHook` writes the name into the reason (`[af-controls/env-guard] …`), and `af-metrics` recognizes it. In a live session (2026-11-21) the reason with the hook name is visible to the agent in the Read result; `af-metrics` on a real transcript counts it as `hook / hook:PreToolUse / af-controls/env-guard`
+- [x] CI: a change in a plugin without a version bump is an error (the `versions` check)
 
-Контекст (ADR 0004):
+Context (ADR 0004):
 
-- [x] ADR 0004 затверджено (2026-11-21)
-- [x] `af-core`: хук SessionStart — визначення проєкту за реєстром, глобальні правила + картка, деградація; тести на синтетичних фікстурах (звичайний шлях, невідомий проєкт, немає реєстру, зламаний вхід, картка понад ліміт) — `af-core` 0.2.0
-- [x] `af-core`: глобальні правила (ADR 0004, п. 8) — `context/global-rules.md`
-- [x] `af-core`: дерево знань — `_topic.md` і `_index.md` генеруються з frontmatter записів (`scripts/knowledge.ts index`), перевірка полів записів; тести на синтетичних даних
-- [x] `af-core`: скіл `project-knowledge` (0.3.0; eval-кейси написано, прогін — після першої роботи на реальному проєкті) — зареєструвати проєкт у `projects.json` (git remote, клієнт, проєкт; вручну більше не робимо — у майбутньому це частина `/foundation-init`), створити картку, додати чи оновити запис, перевірити актуальність (включно з перенесенням з auto memory); eval-кейси
-- [x] `af-core`: підказки — `UserPromptSubmit` за назвами й `aliases`, підказка при роботі з файлами під `paths` запису; тести на синтетичних даних (`af-core` 0.4.0). Перевірити в живій сесії, що `PostToolUse` приймає `additionalContext`
-- [x] `af-core`: кандидати в `_inbox/` під час сесії, пакетне затвердження, автооновлення лише дрібних підтверджених змін із журналом `_changes.md` (правила — у скілі); нагадування на `Stop` лише про нових кандидатів (`af-core` 0.4.0)
-- [x] `af-metrics`: обсяг результатів інструментів у символах, Read/Grep/Glob до першої правки, читання записів знань (`af-metrics` 0.2.0). Прийняті й відхилені кандидати — з журналу `_changes.md` і `_inbox/`, коли їх буде достатньо
-- [ ] Експеримент із графом коду на одному проєкті (умови — ADR 0004, п. 5); рішення записано
-- [x] `af-metrics`: скіл `plugin-audit` — використання встановлених плагінів, особистих скілів і MCP за транскриптами, оцінка вартості на старті (точне — `/context`), конфлікти з нашими правилами, вердикт з числами; видалення лише після підтвердження кожного елемента (`af-metrics` 0.3.0, 2026-11-23). Затверджено в межах етапу 2 як інструмент для оцінки внеску сторонніх плагінів (superpowers)
-- [ ] Перший аудит з `--all` і `/context`; рішення щодо сторонніх плагінів записано
+- [x] ADR 0004 approved (2026-11-21)
+- [x] `af-core`: SessionStart hook — project identification by the registry, global rules + card, degradation; tests on synthetic fixtures (normal path, unknown project, no registry, broken input, card over the limit) — `af-core` 0.2.0
+- [x] `af-core`: global rules (ADR 0004, item 8) — `context/global-rules.md`
+- [x] `af-core`: knowledge tree — `_topic.md` and `_index.md` are generated from record frontmatter (`scripts/knowledge.ts index`), record field check; tests on synthetic data
+- [x] `af-core`: `project-knowledge` skill (0.3.0; eval cases written, the run — after the first work on a real project) — register a project in `projects.json` (git remote, client, project; no longer done by hand — later part of `/foundation-init`), create a card, add or update a record, check freshness (including moving notes from auto memory); eval cases
+- [x] `af-core`: hints — `UserPromptSubmit` by names and `aliases`, a hint when working with files under a record's `paths`; tests on synthetic data (`af-core` 0.4.0). Check in a live session that `PostToolUse` accepts `additionalContext`
+- [x] `af-core`: candidates in `_inbox/` during a session, batch approval, automatic updates only for small confirmed changes with the `_changes.md` log (rules — in the skill); a `Stop` reminder only about new candidates (`af-core` 0.4.0)
+- [x] `af-metrics`: tool result volume in characters, Read/Grep/Glob before the first edit, knowledge record reads (`af-metrics` 0.2.0). Accepted and rejected candidates — from the `_changes.md` log and `_inbox/`, once there are enough of them
+- [ ] Code graph experiment on one project (terms — ADR 0004, item 7); the decision recorded
+- [x] `af-metrics`: `plugin-audit` skill — usage of installed plugins, personal skills and MCP from transcripts, an estimate of the cost at start (exact — `/context`), conflicts with our rules, a verdict with numbers; removal only after confirming each item (`af-metrics` 0.3.0, 2026-11-23). Approved within stage 2 as the tool for assessing third-party plugins' contribution (superpowers)
+- [ ] The first audit with `--all` and `/context`; the decision on third-party plugins recorded
 
 Handoff:
 
-- [x] Шаблон handoff: стан, рішення, відкриті питання, наступний крок, що вже вивчено (файли й записи знань) і незатверджені кандидати знань — `af-handoff/templates/handoff.md`
-- [x] `af-handoff`: скіл `handoff`, хуки PreCompact і SessionEnd (`clear`) зберігають знімок у `~/ai-foundation-data/projects/<клієнт>/<проєкт>/handoff/`; SessionStart після стиснення повертає знімок, після `/clear` і на новому старті — лише вказівку на нього (`/clear` лишається `/clear`); тести на синтетичних даних (`af-handoff` 0.2.0). Перевірити в живій сесії час SessionEnd на великому транскрипті
+- [x] Handoff template: state, decisions, open questions, the next step, what was already studied (files and knowledge records) and unapproved knowledge candidates — `af-handoff/templates/handoff.md`
+- [x] `af-handoff`: `handoff` skill, PreCompact and SessionEnd (`clear`) hooks save a snapshot to `~/ai-foundation-data/projects/<client>/<project>/handoff/`; SessionStart after compaction returns the snapshot, after `/clear` and on a fresh start — only a pointer to it (`/clear` stays `/clear`); tests on synthetic data (`af-handoff` 0.2.0). Check the SessionEnd timing on a large transcript in a live session. PreCompact on a real `/compact` — confirmed 2026-11-23 (a snapshot appeared in the project's handoff folder)
 
-Перевірка і реліз:
+Verification and release:
 
-- [ ] Картки й перші записи знань для обох проєктів (назви — лише в `~/ai-foundation-data/`, не в репо); два тижні роботи; порівняння з базовою лінією (ADR 0004, п. 9)
-- [ ] `npm run validate` зелений на Windows і Linux; реліз 0.2.0 змінених плагінів
+- [ ] Cards and the first knowledge records for both projects (names — only in `~/ai-foundation-data/`, not in the repo); two weeks of work; comparison with the baseline (ADR 0004, item 9)
+- [ ] `npm run validate` green on Windows and Linux; release of the changed plugins
 
-## Звірка з документацією Claude Code
+## Check against the Claude Code documentation
 
-Ці факти спершу були взяті з досвіду друга чи загальних знань, тож перед стартом етапу 1 кожен звірено з офіційною документацією. Коли піднімаємо `config.claudeCodeVersion`, переглядаємо changelog Claude Code і повторюємо звірку для пунктів ADR 0001, яких стосуються зміни. Сигнал, що час піднімати версію, — падіння щотижневого CI-job на `@latest`.
+These facts were first taken from a friend's experience or general knowledge, so before stage 1 started each was checked against the official documentation. When we bump `config.claudeCodeVersion`, we review the Claude Code changelog and repeat the check for the ADR 0001 items the changes concern. The signal that it is time to bump the version is a failure of the weekly CI job on `@latest`.
 
-Виконано: усі пункти звірено, результат — `docs/decisions/0001-claude-code-facts.md`.
+Done: all items checked, the result — `docs/decisions/0001-claude-code-facts.md`.
 
-- [x] Формат і шляхи `marketplace.json` та `plugin.json`, обов’язкові поля
-- [x] Як підключити плагін з локальної папки для розробки
-- [x] Як встановлюються й оновлюються плагіни з git-маркетплейсу; чи є вбудована команда валідації плагінів
-- [x] Список подій хуків (старт сесії, стиснення контексту, `/clear`, до й після виклику інструмента, завершення) і формат їхнього входу та виходу
-- [x] Як хук на старті сесії додає контекст агенту
-- [x] Як хук блокує дію і як повідомляє причину
-- [x] Формат скілів: frontmatter, ліміти опису, як працює прогресивне завантаження
-- [x] Субагенти: визначення ролі, вибір моделі, обмеження інструментів
-- [x] Правила з масками `paths:` і як вони вантажаться
-- [x] Підтримка git worktrees у Claude Code
-- [x] Де й у якому форматі Claude Code зберігає транскрипти сесій; які поля містять токени, виклики інструментів і помилки
-- [x] Вбудована телеметрія Claude Code (OpenTelemetry): які метрики віддає і чи може замінити частину аналізатора
-- [x] Що з цього списку вже вирішено вбудованими фічами, щоб не будувати власне
+- [x] Format and paths of `marketplace.json` and `plugin.json`, required fields
+- [x] How to load a plugin from a local folder for development
+- [x] How plugins install and update from a git marketplace; whether there is a built-in plugin validation command
+- [x] The list of hook events (session start, context compaction, `/clear`, before and after a tool call, stop) and their input and output format
+- [x] How a session start hook adds context for the agent
+- [x] How a hook blocks an action and how it reports the reason
+- [x] Skill format: frontmatter, description limits, how progressive loading works
+- [x] Subagents: role definition, model choice, tool restrictions
+- [x] Rules with `paths:` globs and how they load
+- [x] git worktree support in Claude Code
+- [x] Where and in what format Claude Code stores session transcripts; which fields hold tokens, tool calls and errors
+- [x] Claude Code's built-in telemetry (OpenTelemetry): what metrics it exports and whether it can replace part of the analyzer
+- [x] What on this list is already solved by built-in features, so we do not build our own
