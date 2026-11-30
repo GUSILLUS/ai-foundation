@@ -19,7 +19,7 @@ afterEach(() => repo.cleanup());
 const copy = (plugin: string) => path.join(repo.root, 'plugins', plugin, 'lib', 'shared', 'util.ts');
 const check = () => spawnSync(process.execPath, [CLI, '--check', '--root', repo.root], { encoding: 'utf8' });
 
-test('sync створює копії із заголовком, після чого --check проходить', () => {
+test('sync creates copies with a header, after which --check passes', () => {
   const r = syncShared(repo.root, 'write');
   assert.deepEqual(r.errors, []);
   assert.equal(r.changed.length, 2);
@@ -27,37 +27,37 @@ test('sync створює копії із заголовком, після чо�
   assert.equal(check().status, 0);
 });
 
-test('--check падає на навмисно зміненій копії', () => {
+test('--check fails on a deliberately changed copy', () => {
   syncShared(repo.root, 'write');
   writeFileSync(copy('af-metrics'), readFileSync(copy('af-metrics'), 'utf8').replace('42', '43'));
   const r = check();
   assert.equal(r.status, 1);
-  assert.match(r.stderr, /plugins\/af-metrics\/lib\/shared\/util\.ts: копія відрізняється/);
+  assert.match(r.stderr, /plugins\/af-metrics\/lib\/shared\/util\.ts: the copy differs/);
 });
 
-test('--check падає, якщо копії немає', () => {
+test('--check fails when a copy is missing', () => {
   const r = check();
   assert.equal(r.status, 1);
-  assert.match(r.stderr, /копії немає/);
+  assert.match(r.stderr, /no copy/);
 });
 
-test('--check падає на зайвому файлі без запису в мапі', () => {
+test('--check fails on an extra file without a map entry', () => {
   syncShared(repo.root, 'write');
   repo.write('plugins/af-core/lib/shared/stale.ts', 'export {};\n');
   const r = check();
   assert.equal(r.status, 1);
-  assert.match(r.stderr, /stale\.ts: немає запису/);
+  assert.match(r.stderr, /stale\.ts: no entry/);
 });
 
-test('CRLF у копії не вважається розбіжністю', () => {
+test('CRLF in a copy is not a difference', () => {
   syncShared(repo.root, 'write');
   writeFileSync(copy('af-core'), readFileSync(copy('af-core'), 'utf8').replace(/\n/g, '\r\n'));
   assert.equal(check().status, 0);
 });
 
-test('помилки мапи: неіснуюче джерело й плагін', () => {
+test('map errors: a missing source and plugin', () => {
   repo.write('shared/sync.json', { files: [{ source: 'missing.ts', plugins: ['af-core'] }, { source: 'util.ts', plugins: ['af-ghost'] }] });
   const r = syncShared(repo.root, 'check');
-  assert.ok(r.errors.some((e) => e.includes('shared/missing.ts не існує')), r.errors.join('\n'));
-  assert.ok(r.errors.some((e) => e.includes('plugins/af-ghost не існує')), r.errors.join('\n'));
+  assert.ok(r.errors.some((e) => e.includes('shared/missing.ts does not exist')), r.errors.join('\n'));
+  assert.ok(r.errors.some((e) => e.includes('plugins/af-ghost does not exist')), r.errors.join('\n'));
 });

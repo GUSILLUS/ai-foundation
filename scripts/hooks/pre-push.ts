@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * git pre-push: для кожного ref, що пушиться, перевіряє назви клієнтів і проєктів
- * у файлах і в повідомленнях нових комітів. Без локального списку назв — пропускає.
+ * git pre-push: for every ref being pushed, checks client and project names
+ * in files and in new commit messages. Without the local names list — skips.
  */
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
@@ -18,7 +18,7 @@ const input = await new Promise<string>((resolve) => {
 const ranges: string[] = [];
 for (const line of input.split(/\r?\n/)) {
   const [, localSha, , remoteSha] = line.trim().split(/\s+/);
-  if (!localSha || ZERO.test(localSha)) continue; // видалення гілки
+  if (!localSha || ZERO.test(localSha)) continue; // branch deletion
   ranges.push(remoteSha && !ZERO.test(remoteSha) ? `${remoteSha}..${localSha}` : `${localSha} --not --remotes`);
 }
 

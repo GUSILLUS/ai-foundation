@@ -6,31 +6,31 @@ import { compareSemver, isSemver } from '../lib/semver.ts';
 import { emptyResult, type Check } from '../lib/types.ts';
 
 const MANIFEST = '.claude-plugin/plugin.json';
-/** Не впливає на поведінку встановленого плагіна. */
+/** Does not affect the behavior of an installed plugin. */
 const DEV_ONLY = ['tests/', 'evals/', 'README.md'];
 
 /**
- * Змінений плагін — нова версія (E3.3 roadmap друга): без неї Claude Code не оновить кеш,
- * і на машині лишиться старий код. Зміни лише в `tests/`, `evals/` і `README.md` версії не потребують:
- * на поведінку встановленого плагіна вони не впливають.
- * База — `--base <ref>` (CI) або upstream поточної гілки (локально).
+ * A changed plugin needs a new version (E3.3 of a friend's roadmap): without it Claude Code does not refresh the cache,
+ * and the old code stays on the machine. Changes only in `tests/`, `evals/` and `README.md` need no version:
+ * they do not affect the behavior of an installed plugin.
+ * Base — `--base <ref>` (CI) or the current branch's upstream (locally).
  */
 export const versionsCheck: Check = {
   id: 'versions',
-  title: 'Версії: змінений плагін — нова версія',
+  title: 'Versions: a changed plugin needs a new version',
   run: ({ root, base }) => {
     const res = emptyResult();
-    if (!existsSync(path.join(root, '.git'))) return { ...res, skipped: 'не git-репозиторій' };
+    if (!existsSync(path.join(root, '.git'))) return { ...res, skipped: 'not a git repository' };
     const git = (...args: string[]) => run('git', args, { cwd: root });
 
     let ref = base;
     if (!ref) {
       const up = git('rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}');
-      if (up.code !== 0) return { ...res, skipped: 'немає бази для порівняння (--base або upstream гілки)' };
+      if (up.code !== 0) return { ...res, skipped: 'no base to compare against (--base or the branch upstream)' };
       ref = up.stdout.trim();
     }
     if (git('rev-parse', '--verify', '--quiet', `${ref}^{commit}`).code !== 0) {
-      res.warnings.push(`базу ${ref} не знайдено — перевірку версій пропущено`);
+      res.warnings.push(`base ${ref} not found — version check skipped`);
       return res;
     }
     const mb = git('merge-base', ref, 'HEAD');
@@ -52,16 +52,16 @@ export const versionsCheck: Check = {
       if (files.length === 0) continue;
       checked++;
       const before = git('show', `${from}:${prefix}${MANIFEST}`);
-      if (before.code !== 0) continue; // новий плагін
+      if (before.code !== 0) continue; // a new plugin
       const oldVersion = parseVersion(before.stdout);
       const now = readJson(path.join(root, prefix, MANIFEST));
       const newVersion = now.ok && isObject(now.value) ? now.value.version : undefined;
-      if (!oldVersion || !isSemver(newVersion)) continue; // формат версії перевіряє manifests
+      if (!oldVersion || !isSemver(newVersion)) continue; // the version format is checked by manifests
       if (compareSemver(newVersion, oldVersion) <= 0) {
-        res.errors.push(`${prefix.slice(0, -1)}: змінено ${files.length} файл(ів), а версія лишилась ${newVersion} — підніміть version у ${prefix}${MANIFEST} і додайте запис у CHANGELOG.md`);
+        res.errors.push(`${prefix.slice(0, -1)}: ${files.length} file(s) changed but the version is still ${newVersion} — bump version in ${prefix}${MANIFEST} and add a CHANGELOG.md entry`);
       }
     }
-    res.notes.push(`база ${ref}; змінених плагінів: ${checked}`);
+    res.notes.push(`base ${ref}; changed plugins: ${checked}`);
     return res;
   },
 };

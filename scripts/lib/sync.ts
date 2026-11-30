@@ -1,9 +1,9 @@
 /**
- * Логіка синхронізації спільного коду: shared/<файл> → plugins/<плагін>/lib/shared/<файл>
- * за мапою shared/sync.json. CLI — scripts/sync-shared.ts.
+ * Shared code sync logic: shared/<file> → plugins/<plugin>/lib/shared/<file>
+ * per the map shared/sync.json. CLI — scripts/sync-shared.ts.
  *
- * Копія = заголовок «не редагувати» + вміст джерела; порівняння без урахування CRLF/LF.
- * У --check помилкою також є відсутня копія й зайвий файл у lib/shared без запису в мапі.
+ * Copy = a "do not edit" header + the source content; compared ignoring CRLF/LF.
+ * In --check a missing copy and an extra file in lib/shared without a map entry are errors too.
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -28,14 +28,14 @@ export interface SyncReport {
 
 export function loadMap(root: string): Mapping[] {
   const raw = JSON.parse(readFileSync(path.join(root, MAP_FILE), 'utf8')) as { files?: unknown };
-  if (!Array.isArray(raw.files)) throw new Error(`${MAP_FILE}: очікується поле files — масив`);
+  if (!Array.isArray(raw.files)) throw new Error(`${MAP_FILE}: expected a files field — an array`);
   return raw.files.map((f, i) => {
     const m = f as Partial<Mapping>;
     if (typeof m.source !== 'string' || !Array.isArray(m.plugins) || m.plugins.some((p) => typeof p !== 'string')) {
-      throw new Error(`${MAP_FILE} → files[${i}]: очікується { "source": "<файл>", "plugins": ["<плагін>"] }`);
+      throw new Error(`${MAP_FILE} → files[${i}]: expected { "source": "<file>", "plugins": ["<plugin>"] }`);
     }
     if (m.source.includes('/') || m.source.includes('\\')) {
-      throw new Error(`${MAP_FILE} → files[${i}]: source — ім'я файлу в shared/, без підпапок`);
+      throw new Error(`${MAP_FILE} → files[${i}]: source — a file name in shared/, no subfolders`);
     }
     return { source: m.source, plugins: m.plugins as string[] };
   });
@@ -53,17 +53,17 @@ export function syncShared(root: string, mode: 'write' | 'check'): SyncReport {
     return report;
   }
 
-  const expected = new Map<string, string>(); // відносний шлях копії → очікуваний вміст
+  const expected = new Map<string, string>(); // relative copy path → expected content
   for (const { source, plugins } of map) {
     const srcFile = path.join(root, SHARED_DIR, source);
     if (!existsSync(srcFile)) {
-      report.errors.push(`${MAP_FILE}: джерела shared/${source} не існує`);
+      report.errors.push(`${MAP_FILE}: source shared/${source} does not exist`);
       continue;
     }
     const content = header(source) + normalize(readFileSync(srcFile, 'utf8'));
     for (const plugin of plugins) {
       if (!existsSync(path.join(root, 'plugins', plugin))) {
-        report.errors.push(`${MAP_FILE}: плагіна plugins/${plugin} не існує`);
+        report.errors.push(`${MAP_FILE}: plugin plugins/${plugin} does not exist`);
         continue;
       }
       expected.set(`plugins/${plugin}/${TARGET_SUBDIR}/${source}`, content);
@@ -75,7 +75,7 @@ export function syncShared(root: string, mode: 'write' | 'check'): SyncReport {
     const current = existsSync(file) ? normalize(readFileSync(file, 'utf8')) : null;
     if (current === content) continue;
     if (mode === 'check') {
-      report.errors.push(`${rel}: ${current === null ? 'копії немає' : 'копія відрізняється від shared/'} — виконайте npm run sync`);
+      report.errors.push(`${rel}: ${current === null ? 'no copy' : 'the copy differs from shared/'} — run npm run sync`);
     } else {
       mkdirSync(path.dirname(file), { recursive: true });
       writeFileSync(file, content);
@@ -83,7 +83,7 @@ export function syncShared(root: string, mode: 'write' | 'check'): SyncReport {
     }
   }
 
-  // Зайві файли в lib/shared — застарілі копії без запису в мапі.
+  // Extra files in lib/shared — stale copies without a map entry.
   const pluginsDir = path.join(root, 'plugins');
   const plugins = existsSync(pluginsDir) ? readdirSync(pluginsDir) : [];
   for (const plugin of plugins) {
@@ -91,7 +91,7 @@ export function syncShared(root: string, mode: 'write' | 'check'): SyncReport {
     if (!existsSync(dir)) continue;
     for (const name of readdirSync(dir)) {
       const rel = `plugins/${plugin}/${TARGET_SUBDIR}/${name}`;
-      if (!expected.has(rel)) report.errors.push(`${rel}: немає запису в ${MAP_FILE} — видаліть файл або додайте його в мапу`);
+      if (!expected.has(rel)) report.errors.push(`${rel}: no entry in ${MAP_FILE} — delete the file or add it to the map`);
     }
   }
   return report;

@@ -4,7 +4,7 @@ export interface RunResult {
   code: number | null;
   stdout: string;
   stderr: string;
-  /** Помилка запуску (наприклад, програму не знайдено). */
+  /** Launch error (e.g. the program was not found). */
   error?: Error;
 }
 
@@ -15,9 +15,9 @@ export interface RunOptions {
 }
 
 /**
- * Запуск програми з аргументами. На Windows команди на кшталт `claude` часто є `.cmd`-шимами,
- * які не запускаються без оболонки, тож там збираємо командний рядок самі й передаємо в shell.
- * Для `node` (process.execPath) оболонка не потрібна на жодній ОС.
+ * Run a program with arguments. On Windows commands like `claude` are often `.cmd` shims
+ * that do not run without a shell, so there we build the command line ourselves and pass it to the shell.
+ * `node` (process.execPath) needs no shell on any OS.
  */
 export function run(command: string, args: string[], opts: RunOptions): RunResult {
   const useShell = process.platform === 'win32' && command !== process.execPath;

@@ -2,16 +2,16 @@ export interface CheckResult {
   errors: string[];
   warnings: string[];
   notes: string[];
-  /** Причина, з якої перевірку пропущено; якщо задано, errors ігноруються. */
+  /** Reason the check was skipped; if set, errors are ignored. */
   skipped?: string;
 }
 
 export interface Context {
-  /** Абсолютний шлях до кореня репозиторію, який перевіряємо. */
+  /** Absolute path to the root of the repository being checked. */
   root: string;
-  /** Аргументи git log для перевірки повідомлень комітів (`--commits`). */
+  /** git log arguments for checking commit messages (`--commits`). */
   commits?: string[];
-  /** База для перевірки версій (`--base`); без неї — upstream гілки. */
+  /** Base for the version check (`--base`); without it — the branch upstream. */
   base?: string;
 }
 

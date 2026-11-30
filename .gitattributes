@@ -1,4 +1,4 @@
-# Усі текстові файли — LF на будь-якій ОС (ADR 0001, «Кросплатформність»)
+# All text files are LF on any OS (ADR 0001, "Cross-platform")
 * text=auto eol=lf
 
 *.png binary

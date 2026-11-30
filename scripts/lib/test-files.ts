@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { listPluginDirs, walkFiles } from './repo.ts';
 
-/** Усі тести репозиторію: scripts/tests і plugins/<плагін>/tests, файли *.test.ts. */
+/** All repository tests: scripts/tests and plugins/<plugin>/tests, *.test.ts files. */
 export function findTestFiles(root: string): string[] {
   const isTest = (f: string) => f.endsWith('.test.ts');
   return [

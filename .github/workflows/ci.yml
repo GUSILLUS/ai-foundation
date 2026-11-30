@@ -5,7 +5,7 @@ on:
     branches: [main]
   pull_request:
   schedule:
-    # Щопонеділка: перевірка на найновішому Claude Code — ранній сигнал, що час піднімати закріплену версію.
+    # Every Monday: a check on the latest Claude Code — an early signal that it is time to bump the pinned version.
     - cron: '17 6 * * 1'
   workflow_dispatch:
 
@@ -25,12 +25,12 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        # 22.18 — мінімум (engines у package.json), 24 — актуальна LTS.
+        # 22.18 — the minimum (engines in package.json), 24 — the current LTS.
         node: ['22.18', '24']
     steps:
       - uses: actions/checkout@v5
         with:
-          # Повна історія — щоб перевірити повідомлення нових комітів на назви клієнтів.
+          # Full history — so the version check can compare changed plugins against the base.
           fetch-depth: 0
 
       - uses: actions/setup-node@v5
@@ -38,10 +38,10 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
 
-      - name: Встановити залежності
+      - name: Install dependencies
         run: npm ci
 
-      - name: Встановити Claude Code (закріплена версія з package.json)
+      - name: Install Claude Code (pinned version from package.json)
         shell: bash
         run: |
           version=$(node -p "require('./package.json').config.claudeCodeVersion")
@@ -60,14 +60,14 @@ jobs:
           elif [ -n "$BEFORE" ] && ! echo "$BEFORE" | grep -qE '^0+$'; then
             base="$BEFORE"
           fi
-          # База: нові коміти перевіряються на назви, змінені плагіни — на підняту версію.
+          # Base: changed plugins must have a bumped version.
           if [ -n "$base" ]; then npm run validate -- --commits "$base..HEAD" --base "$base"; else npm run validate; fi
 
   latest-claude:
-    name: validate на Claude Code @latest (${{ matrix.os }})
+    name: validate on Claude Code @latest (${{ matrix.os }})
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ${{ matrix.os }}
-    # Не блокує: падіння означає «свідомо підняти config.claudeCodeVersion», а не зламаний main.
+    # Non-blocking: a failure means "bump config.claudeCodeVersion deliberately", not a broken main.
     continue-on-error: true
     strategy:
       fail-fast: false
@@ -81,10 +81,10 @@ jobs:
           node-version: '24'
           cache: npm
 
-      - name: Встановити залежності
+      - name: Install dependencies
         run: npm ci
 
-      - name: Встановити Claude Code @latest
+      - name: Install Claude Code @latest
         shell: bash
         run: |
           npm install --global "@anthropic-ai/claude-code@latest"

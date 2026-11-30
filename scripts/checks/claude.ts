@@ -3,14 +3,14 @@ import { isObject, listPluginDirs, readPackageJson } from '../lib/repo.ts';
 import { run } from '../lib/proc.ts';
 import { emptyResult, type Check, type CheckResult } from '../lib/types.ts';
 
-/** Шлях до CLI можна підмінити змінною AF_CLAUDE_BIN (наприклад, у тестах). */
+/** The CLI path can be overridden with AF_CLAUDE_BIN (e.g. in tests). */
 export function claudeBin(): string {
   return process.env.AF_CLAUDE_BIN || 'claude';
 }
 
 /**
- * Вбудована валідація Claude Code: `claude plugin validate --strict --json` для маркетплейсу
- * й кожного плагіна окремо (маркетплейс-прогін не відкриває скіли й хуки плагінів — ADR 0001, п. 3).
+ * Claude Code's built-in validation: `claude plugin validate --strict --json` for the marketplace
+ * and each plugin separately (the marketplace run does not open plugins' skills and hooks — ADR 0001, item 3).
  */
 export const claudeCheck: Check = {
   id: 'claude',
@@ -24,17 +24,17 @@ export const claudeCheck: Check = {
     const version = /(\d+\.\d+\.\d+)/.exec(v.stdout)?.[1];
     if (v.error || v.code !== 0 || !version) {
       res.errors.push(
-        `Claude Code CLI не знайдено або не відповідає (${bin}). Встановіть: npm i -g @anthropic-ai/claude-code@${pinned ?? '<версія з package.json>'}`,
+        `Claude Code CLI not found or not responding (${bin}). Install: npm i -g @anthropic-ai/claude-code@${pinned ?? '<version from package.json>'}`,
       );
       return res;
     }
     if (pinned) {
       const cmp = compareSemver(version, pinned);
-      if (cmp < 0) res.errors.push(`Claude Code ${version} старіший за мінімум ${pinned} (package.json → config.claudeCodeVersion)`);
-      else if (cmp > 0) res.notes.push(`Claude Code ${version}, у CI закріплено ${pinned}; якщо результат відрізняється від CI — час свідомо підняти версію`);
+      if (cmp < 0) res.errors.push(`Claude Code ${version} is older than the minimum ${pinned} (package.json → config.claudeCodeVersion)`);
+      else if (cmp > 0) res.notes.push(`Claude Code ${version}, CI pins ${pinned}; if the result differs from CI — time to bump the version deliberately`);
       else res.notes.push(`Claude Code ${version}`);
     } else {
-      res.errors.push('package.json: бракує config.claudeCodeVersion');
+      res.errors.push('package.json: config.claudeCodeVersion is missing');
     }
 
     const targets = ['.', ...listPluginDirs(root).map((d) => `plugins/${d}`)];
@@ -58,8 +58,8 @@ function validateTarget(bin: string, root: string, target: string, res: CheckRes
   const r = run(bin, ['plugin', 'validate', target, '--strict', '--json'], { cwd: root });
   const report = parseJson(r.stdout);
   if (r.error || r.code === 2 || !report) {
-    const reason = r.error?.message ?? (r.stderr.trim().split('\n')[0] || `код виходу ${r.code}`);
-    res.errors.push(`${target}: валідатор не відпрацював — ${reason}`);
+    const reason = r.error?.message ?? (r.stderr.trim().split('\n')[0] || `exit code ${r.code}`);
+    res.errors.push(`${target}: the validator did not run — ${reason}`);
     return;
   }
   if (report.success === true && r.code === 0) return;
@@ -82,7 +82,7 @@ function validateTarget(bin: string, root: string, target: string, res: CheckRes
       add(file, c.warnings, '⚠');
     }
   }
-  if (issues.length === 0) issues.push(`${target}: Validation failed (код ${r.code})`);
+  if (issues.length === 0) issues.push(`${target}: Validation failed (code ${r.code})`);
   res.errors.push(...issues);
 }
 

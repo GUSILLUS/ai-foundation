@@ -1,5 +1,5 @@
 {
-  "$comment": "Які файли з shared/ копіюються в які плагіни. Копія лягає в plugins/<плагін>/lib/shared/<файл>. Після змін — npm run sync.",
+  "$comment": "Which files from shared/ are copied into which plugins. A copy goes to plugins/<plugin>/lib/shared/<file>. After changes — npm run sync.",
   "files": [
     {
       "source": "hook-runtime.ts",

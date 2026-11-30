@@ -4,7 +4,7 @@ import { claudeBin } from '../checks/claude.ts';
 import { run } from '../lib/proc.ts';
 import { makeFakeRepo, runValidate, type FakeRepo } from './helpers/fake-repo.ts';
 
-/** Наші перевірки, які не потребують Claude Code, node_modules чи вкладених тестів. */
+/** Our checks that need neither Claude Code, node_modules nor nested tests. */
 const OWN = ['--only', 'manifests,skills,budget,hooks,secrets,fixtures'];
 
 let repo: FakeRepo;
@@ -15,33 +15,33 @@ afterEach(() => repo.cleanup());
 
 function expectFail(fragment: string | RegExp): void {
   const r = runValidate(repo.root, OWN);
-  assert.equal(r.code, 1, `очікувався код 1, вивід:\n${r.out}`);
-  if (typeof fragment === 'string') assert.ok(r.out.includes(fragment), `немає "${fragment}" у виводі:\n${r.out}`);
+  assert.equal(r.code, 1, `expected exit code 1, output:\n${r.out}`);
+  if (typeof fragment === 'string') assert.ok(r.out.includes(fragment), `no "${fragment}" in the output:\n${r.out}`);
   else assert.match(r.out, fragment);
 }
 
-test('чистий синтетичний репозиторій проходить наші перевірки', () => {
+test('a clean synthetic repository passes our checks', () => {
   const r = runValidate(repo.root, OWN);
   assert.equal(r.code, 0, r.out);
 });
 
-describe('маніфести', () => {
-  test('зламаний JSON у plugin.json', () => {
+describe('manifests', () => {
+  test('broken JSON in plugin.json', () => {
     repo.write('plugins/af-core/.claude-plugin/plugin.json', '{ "name": "af-core", ');
-    expectFail('plugins/af-core/.claude-plugin/plugin.json: невалідний JSON');
+    expectFail('plugins/af-core/.claude-plugin/plugin.json: invalid JSON');
   });
 
-  test('версія не semver', () => {
+  test('version is not semver', () => {
     repo.write('plugins/af-core/.claude-plugin/plugin.json', { name: 'af-core', version: 'banana', license: 'MIT', description: 'x' });
-    expectFail('не semver');
+    expectFail('not semver');
   });
 
-  test('ім’я не збігається з папкою', () => {
+  test('name does not match the folder', () => {
     repo.write('plugins/af-core/.claude-plugin/plugin.json', { name: 'af-kernel', version: '0.1.0', license: 'MIT', description: 'x' });
-    expectFail('не збігається з назвою папки');
+    expectFail('does not match the folder name');
   });
 
-  test('версія в записі маркетплейсу', () => {
+  test('version in a marketplace entry', () => {
     repo.write('.claude-plugin/marketplace.json', {
       name: 'fake-market',
       owner: { name: 'T' },
@@ -50,93 +50,93 @@ describe('маніфести', () => {
         { name: 'af-metrics', source: './plugins/af-metrics', description: 'm' },
       ],
     });
-    expectFail('version задається лише в plugin.json');
+    expectFail('version is set only in plugin.json');
   });
 
-  test('папка плагіна без запису в маркетплейсі', () => {
+  test('plugin folder without a marketplace entry', () => {
     repo.write('plugins/af-extra/.claude-plugin/plugin.json', { name: 'af-extra', version: '0.1.0', license: 'MIT', description: 'x' });
-    expectFail('plugins/af-extra: немає запису');
+    expectFail('plugins/af-extra: no entry');
   });
 
-  test('ім’я без префікса af-', () => {
+  test('name without the af- prefix', () => {
     repo.write('plugins/core/.claude-plugin/plugin.json', { name: 'core', version: '0.1.0', license: 'MIT', description: 'x' });
-    expectFail('має починатися з "af-"');
+    expectFail('must start with "af-"');
   });
 
-  test('зворотний слеш у шляху', () => {
+  test('backslash in a path', () => {
     repo.write('plugins/af-core/.claude-plugin/plugin.json', {
       name: 'af-core', version: '0.1.0', license: 'MIT', description: 'x', skills: ['.\\extra'],
     });
-    expectFail('зворотний слеш у skills[0]');
+    expectFail('backslash in skills[0]');
   });
 });
 
-describe('залежності між плагінами', () => {
+describe('inter-plugin dependencies', () => {
   const metrics = (deps: unknown) => ({ name: 'af-metrics', version: '0.1.0', license: 'MIT', description: 'x', dependencies: deps });
 
-  test('af-core не може мати залежностей', () => {
+  test('af-core cannot have dependencies', () => {
     repo.write('plugins/af-core/.claude-plugin/plugin.json', {
       name: 'af-core', version: '0.1.0', license: 'MIT', description: 'x', dependencies: [{ name: 'af-metrics', version: '>=0.1.0' }],
     });
-    expectFail('af-core ні від кого не залежить');
+    expectFail('af-core depends on nothing');
   });
 
-  test('залежність без мінімальної версії', () => {
+  test('a dependency without a minimum version', () => {
     repo.write('plugins/af-metrics/.claude-plugin/plugin.json', metrics(['af-core']));
-    expectFail('вкажіть мінімальну версію');
+    expectFail('give a minimum version');
   });
 
-  test('мінімальна версія новіша за існуючу', () => {
+  test('a minimum version newer than the existing one', () => {
     repo.write('plugins/af-metrics/.claude-plugin/plugin.json', metrics([{ name: 'af-core', version: '>=9.0.0' }]));
-    expectFail('новіша за поточну af-core 0.1.0');
+    expectFail('newer than the current af-core 0.1.0');
   });
 
-  test('коректна залежність проходить', () => {
+  test('a valid dependency passes', () => {
     repo.write('plugins/af-metrics/.claude-plugin/plugin.json', metrics([{ name: 'af-core', version: '>=0.1.0' }]));
     assert.equal(runValidate(repo.root, OWN).code, 0);
   });
 });
 
-describe('скіли', () => {
-  test('опис довший за 1536 символів', () => {
+describe('skills', () => {
+  test('a description longer than 1536 characters', () => {
     repo.write('plugins/af-core/skills/long/SKILL.md', `---\nname: long\ndescription: ${'a'.repeat(1600)}\n---\nBody\n`);
-    expectFail(/1600 символів, ліміт 1536/);
+    expectFail(/1600 characters, limit 1536/);
   });
 
-  test('скіл без frontmatter', () => {
+  test('a skill without frontmatter', () => {
     repo.write('plugins/af-core/skills/bare/SKILL.md', '# Bare\n');
-    expectFail('бракує frontmatter');
+    expectFail('frontmatter is missing');
   });
 
-  test('коректний скіл проходить', () => {
+  test('a valid skill passes', () => {
     repo.write('plugins/af-core/skills/ok/SKILL.md', '---\nname: ok\ndescription: Short description\n---\nBody\n');
     assert.equal(runValidate(repo.root, OWN).code, 0);
   });
 
-  test('name не збігається з текою', () => {
+  test('name does not match the folder', () => {
     repo.write('plugins/af-core/skills/folder/SKILL.md', '---\nname: other\ndescription: d\n---\nBody\n');
-    expectFail('name "other" не збігається з текою "folder"');
+    expectFail('name "other" does not match the folder "folder"');
   });
 
-  test('посилання на неіснуючий файл — markdown і бектики', () => {
-    repo.write('plugins/af-core/skills/refs/SKILL.md', '---\nname: refs\ndescription: d\n---\nДив. [гайд](references/guide.md).\n');
-    expectFail('SKILL.md:5: посилання на неіснуючий файл references/guide.md');
-    repo.write('plugins/af-core/skills/refs/SKILL.md', '---\nname: refs\ndescription: d\n---\nЗапусти `scripts/run.ts`.\n');
-    expectFail('посилання на неіснуючий файл scripts/run.ts');
+  test('link to a missing file — markdown and backticks', () => {
+    repo.write('plugins/af-core/skills/refs/SKILL.md', '---\nname: refs\ndescription: d\n---\nSee the [guide](references/guide.md).\n');
+    expectFail('SKILL.md:5: link to a missing file references/guide.md');
+    repo.write('plugins/af-core/skills/refs/SKILL.md', '---\nname: refs\ndescription: d\n---\nRun `scripts/run.ts`.\n');
+    expectFail('link to a missing file scripts/run.ts');
   });
 
-  test('посилання в reference-файлі резолвиться від нього', () => {
-    repo.write('plugins/af-core/skills/refs/SKILL.md', '---\nname: refs\ndescription: d\n---\n[гайд](references/guide.md)\n');
-    repo.write('plugins/af-core/skills/refs/references/guide.md', '[назад](../SKILL.md), [вийде](missing.md)\n');
-    expectFail('references/guide.md:1: посилання на неіснуючий файл missing.md');
+  test('a link in a reference file resolves from that file', () => {
+    repo.write('plugins/af-core/skills/refs/SKILL.md', '---\nname: refs\ndescription: d\n---\n[guide](references/guide.md)\n');
+    repo.write('plugins/af-core/skills/refs/references/guide.md', '[back](../SKILL.md), [out](missing.md)\n');
+    expectFail('references/guide.md:1: link to a missing file missing.md');
   });
 
-  test('незакритий блок коду', () => {
+  test('unclosed code block', () => {
     repo.write('plugins/af-core/skills/fence/SKILL.md', '---\nname: fence\ndescription: d\n---\n```ts\nconst a = 1;\n');
-    expectFail('SKILL.md:5: незакритий блок коду');
+    expectFail('SKILL.md:5: unclosed code block');
   });
 
-  test('посилання всередині блоку коду, зовнішні й якорі не перевіряються', () => {
+  test('links inside a code block, external links and anchors are not checked', () => {
     repo.write(
       'plugins/af-core/skills/ok2/SKILL.md',
       '---\nname: ok2\ndescription: d\n---\n```md\n[x](references/none.md)\n```\n[doc](https://example.com) [a](#top) [p](${CLAUDE_SKILL_DIR}/x.md)\n',
@@ -145,79 +145,79 @@ describe('скіли', () => {
   });
 });
 
-describe('бюджет контексту', () => {
-  test('перевищення — попередження, не помилка', () => {
+describe('context budget', () => {
+  test('exceeding it — a warning, not an error', () => {
     repo.write('plugins/af-core/context/global-rules.md', 'x'.repeat(2_500));
     repo.write('plugins/af-core/templates/context.md', 'y'.repeat(8_000));
     const r = runValidate(repo.root, ['--only', 'budget']);
     assert.equal(r.code, 0, r.out);
-    assert.match(r.out, /глобальні правила — 2500 символів, ліміт 2000/);
-    assert.match(r.out, /шаблон картки проєкту — 8000 символів, ліміт 6000/);
-    assert.match(r.out, /разом 10500 символів — більше за ліміт SessionStart 10000/);
+    assert.match(r.out, /global rules — 2500 characters, limit 2000/);
+    assert.match(r.out, /project card template — 8000 characters, limit 6000/);
+    assert.match(r.out, /10500 characters in total — over the SessionStart limit 10000/);
   });
 
-  test('у межах бюджету — без попереджень', () => {
+  test('within the budget — no warnings', () => {
     repo.write('plugins/af-core/context/global-rules.md', 'x'.repeat(1_000));
     const r = runValidate(repo.root, ['--only', 'budget']);
     assert.equal(r.code, 0, r.out);
     assert.doesNotMatch(r.out, /⚠/);
-    assert.match(r.out, /1000 \/ 10000 символів/);
+    assert.match(r.out, /1000 \/ 10000 characters/);
   });
 });
 
-describe('хуки', () => {
+describe('hooks', () => {
   const hooks = (hook: object) => ({ hooks: { PreToolUse: [{ matcher: 'Read', hooks: [{ type: 'command', ...hook }] }] } });
 
-  test('shell-форма заборонена', () => {
+  test('shell form is forbidden', () => {
     repo.write('plugins/af-core/hooks/hooks.json', hooks({ command: 'node "${CLAUDE_PLUGIN_ROOT}/hooks/x.ts"', timeout: 5 }));
-    expectFail('потрібна exec-форма');
+    expectFail('exec form required');
   });
 
-  test('без timeout', () => {
+  test('no timeout', () => {
     repo.write('plugins/af-core/hooks/x.ts', 'export {};\n');
     repo.write('plugins/af-core/hooks/hooks.json', hooks({ command: 'node', args: ['${CLAUDE_PLUGIN_ROOT}/hooks/x.ts'] }));
-    expectFail('потрібен явний timeout');
+    expectFail('an explicit timeout');
   });
 
-  test('скрипт не існує', () => {
+  test('script does not exist', () => {
     repo.write('plugins/af-core/hooks/hooks.json', hooks({ command: 'node', args: ['${CLAUDE_PLUGIN_ROOT}/hooks/missing.ts'], timeout: 5 }));
-    expectFail('файл hooks/missing.ts не існує');
+    expectFail('file hooks/missing.ts does not exist');
   });
 
-  test('коректний хук проходить', () => {
+  test('a valid hook passes', () => {
     repo.write('plugins/af-core/hooks/x.ts', 'export {};\n');
     repo.write('plugins/af-core/hooks/hooks.json', hooks({ command: 'node', args: ['${CLAUDE_PLUGIN_ROOT}/hooks/x.ts'], timeout: 5 }));
     assert.equal(runValidate(repo.root, OWN).code, 0);
   });
 });
 
-describe('секрети', () => {
-  // Фальшиві значення збираємо під час виконання, щоб у репозиторії не було рядків, схожих на секрети.
+describe('secrets', () => {
+  // Fake values are assembled at runtime so the repository has no secret-like strings.
   const fakeGithub = 'gh' + 'p_' + 'A1b2C3d4'.repeat(5);
 
-  test('файл .env заборонений', () => {
+  test('.env file is forbidden', () => {
     repo.write('.env', 'X=1\n');
-    expectFail('.env: файл оточення');
+    expectFail('.env: environment file');
   });
 
-  test('токен у файлі знайдено, а значення не виведено', () => {
+  test('a token in a file is found and the value is not printed', () => {
     repo.write('notes.md', `token here: ${fakeGithub}\n`);
     const r = runValidate(repo.root, OWN);
     assert.equal(r.code, 1, r.out);
-    assert.ok(r.out.includes('notes.md:1: токен GitHub'), r.out);
-    assert.ok(!r.out.includes(fakeGithub), 'значення секрету потрапило у вивід');
+    assert.ok(r.out.includes('notes.md:1: GitHub token'), r.out);
+    assert.ok(!r.out.includes(fakeGithub), 'the secret value reached the output');
   });
 
-  test('рядок з позначкою дозволу пропускається', () => {
+  test('a line with the allow marker is skipped', () => {
     repo.write('notes.md', `example ${fakeGithub} af-validate:allow-secret\n`);
     assert.equal(runValidate(repo.root, OWN).code, 0);
   });
 });
 
-describe('фікстури', () => {
+describe('fixtures', () => {
   const fx = 'plugins/af-core/tests/fixtures/';
 
-  test('синтетичні значення проходять', () => {
+  test('synthetic values pass', () => {
     repo.write(`${fx}ok.json`, {
       session_id: '00000000-0000-4000-8000-000000000001',
       cwd: '/fixtures/project-a',
@@ -232,43 +232,43 @@ describe('фікстури', () => {
     assert.equal(runValidate(repo.root, OWN).code, 0);
   });
 
-  test('реальний шлях падає, а значення не виводиться', () => {
+  test('a real path fails and the value is not printed', () => {
     const secretPath = ['', 'home', 'ivan', 'client-x', 'src', 'a.ts'].join('/');
     repo.write(`${fx}real.json`, { tool_input: { file_path: secretPath } });
     const r = runValidate(repo.root, OWN);
     assert.equal(r.code, 1, r.out);
-    assert.ok(r.out.includes('real.json → tool_input.file_path: абсолютний шлях поза /fixtures/'), r.out);
-    assert.ok(!r.out.includes('client-x'), 'значення потрапило у вивід');
+    assert.ok(r.out.includes('real.json → tool_input.file_path: absolute path outside /fixtures/'), r.out);
+    assert.ok(!r.out.includes('client-x'), 'the value reached the output');
   });
 
-  test('Windows-шлях поза C:/fixtures падає', () => {
+  test('a Windows path outside C:/fixtures fails', () => {
     repo.write(`${fx}win.json`, { cwd: 'D:\\Work\\client' });
-    expectFail('win.json → cwd: абсолютний шлях поза /fixtures/');
+    expectFail('win.json → cwd: absolute path outside /fixtures/');
   });
 
-  test('e-mail падає', () => {
+  test('an e-mail fails', () => {
     repo.write(`${fx}mail.jsonl`, JSON.stringify({ userEmail: ['someone', 'example.com'].join('@') }) + '\n');
     expectFail('mail.jsonl:1 → userEmail: e-mail');
   });
 
-  test('вільний текст замість заглушки падає', () => {
+  test('free text instead of a placeholder fails', () => {
     repo.write(`${fx}text.json`, { message: { content: 'please refactor the billing module' } });
-    expectFail('text.json → message.content: вільний текст');
+    expectFail('text.json → message.content: free text');
   });
 });
 
-/** Пункт чеклиста етапу 1: validate падає на навмисно зламаному маніфесті — і через Claude Code теж. */
+/** Stage 1 checklist item: validate fails on a deliberately broken manifest — via Claude Code too. */
 describe('claude plugin validate', () => {
   const v = run(claudeBin(), ['--version'], { cwd: process.cwd(), timeoutMs: 30_000 });
   const available = !v.error && v.code === 0;
-  const opts = available ? {} : { skip: 'Claude Code CLI недоступний (у CI він встановлений)' };
+  const opts = available ? {} : { skip: 'Claude Code CLI unavailable (it is installed in CI)' };
 
-  test('валідний репозиторій проходить', opts, () => {
+  test('a valid repository passes', opts, () => {
     const r = runValidate(repo.root, ['--only', 'claude']);
     assert.equal(r.code, 0, r.out);
   });
 
-  test('зламаний маніфест падає', opts, () => {
+  test('a broken manifest fails', opts, () => {
     repo.write('plugins/af-core/.claude-plugin/plugin.json', { name: 'af-core', version: '0.1.0', homepage: 'not a url' });
     const r = runValidate(repo.root, ['--only', 'claude']);
     assert.equal(r.code, 1, r.out);

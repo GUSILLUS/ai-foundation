@@ -21,19 +21,19 @@ afterEach(() => repo.cleanup());
 const check = (base = 'base') => versionsCheck.run({ root: repo.root, base }) as CheckResult;
 const manifest = (version: string) => ({ name: 'af-core', version, description: 'af-core plugin', author: { name: 'Test' }, license: 'MIT' });
 
-test('без змін у плагінах — чисто', () => {
+test('no changes in plugins — clean', () => {
   repo.write('docs/notes.md', 'x\n');
   assert.deepEqual(check().errors, []);
 });
 
-test('змінено плагін без підняття версії — помилка', () => {
+test('a plugin changed without a version bump — error', () => {
   repo.write('plugins/af-core/hooks/x.ts', 'export {};\n');
   const r = check();
   assert.equal(r.errors.length, 1);
-  assert.match(r.errors[0] ?? '', /^plugins\/af-core: змінено 1 файл\(ів\), а версія лишилась 0\.1\.0/);
+  assert.match(r.errors[0] ?? '', /^plugins\/af-core: 1 file\(s\) changed but the version is still 0\.1\.0/);
 });
 
-test('змінено плагін і піднято версію — чисто (також після коміту)', () => {
+test('a plugin changed and the version bumped — clean (also after a commit)', () => {
   repo.write('plugins/af-core/hooks/y.ts', 'export {};\n');
   repo.write('plugins/af-core/.claude-plugin/plugin.json', manifest('0.1.1'));
   assert.deepEqual(check().errors, []);
@@ -41,20 +41,20 @@ test('змінено плагін і піднято версію — чисто 
   assert.deepEqual(check().errors, []);
 });
 
-test('зміни лише в tests/, evals/ і README.md версії не потребують', () => {
+test('changes only in tests/, evals/ and README.md need no version', () => {
   repo.write('plugins/af-core/tests/x.test.ts', 'export {};\n');
   repo.write('plugins/af-core/evals/case/prompt.md', 'x\n');
-  repo.write('plugins/af-core/README.md', '# af-core\nоновлено\n');
+  repo.write('plugins/af-core/README.md', '# af-core\nupdated\n');
   assert.deepEqual(check().errors, []);
 });
 
-test('новий плагін — без порівняння', () => {
+test('a new plugin — no comparison', () => {
   repo.write('plugins/af-new/.claude-plugin/plugin.json', { ...manifest('0.1.0'), name: 'af-new' });
   assert.deepEqual(check().errors, []);
 });
 
-test('немає бази — попередження, не помилка', () => {
+test('no base — a warning, not an error', () => {
   const r = check('missing-ref');
   assert.deepEqual(r.errors, []);
-  assert.match(r.warnings[0] ?? '', /базу missing-ref не знайдено/);
+  assert.match(r.warnings[0] ?? '', /base missing-ref not found/);
 });

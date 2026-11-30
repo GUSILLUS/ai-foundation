@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseFrontmatter } from '../lib/frontmatter.ts';
 
-test('читає прості, лапкові й блокові значення', () => {
+test('reads plain, quoted and block values', () => {
   const fm = parseFrontmatter(
     ['---', 'name: demo', 'description: "Says: hello"', 'when_to_use: >', '  first line', '  second line', 'allowed-tools:', '  - Read', '---', 'Body', ''].join('\n'),
   );
@@ -13,12 +13,12 @@ test('читає прості, лапкові й блокові значення
   assert.equal(fm.lineCount, 10);
 });
 
-test('без відкриваючого чи закриваючого --- frontmatter відсутній', () => {
+test('without an opening or closing --- there is no frontmatter', () => {
   assert.equal(parseFrontmatter('# Title\n').present, false);
   assert.equal(parseFrontmatter('---\nname: x\n').present, false);
 });
 
-test('CRLF не заважає розбору', () => {
+test('CRLF does not break parsing', () => {
   const fm = parseFrontmatter('---\r\nname: crlf\r\n---\r\nbody\r\n');
   assert.equal(fm.fields.name, 'crlf');
 });

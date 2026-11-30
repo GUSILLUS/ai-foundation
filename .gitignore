@@ -1,21 +1,21 @@
-# Залежності й кеші
+# Dependencies and caches
 node_modules/
 .npm/
 *.tsbuildinfo
 
-# Секрети — ніколи в репо
+# Secrets — never in the repo
 .env
 .env.*
 !.env.example
 *.pem
 *.key
 
-# Локальні налаштування Claude Code
+# Local Claude Code settings
 .claude/settings.local.json
 .claude/worktrees/
 CLAUDE.local.md
 
-# Система й редактори
+# OS and editors
 .DS_Store
 Thumbs.db
 *.log

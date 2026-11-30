@@ -5,7 +5,7 @@ export function isSemver(value: unknown): value is string {
   return typeof value === 'string' && SEMVER.test(value);
 }
 
-/** Порівняння major.minor.patch; пре-реліз молодший за реліз. Повертає -1, 0 або 1. */
+/** Compare major.minor.patch; a pre-release is lower than the release. Returns -1, 0 or 1. */
 export function compareSemver(a: string, b: string): number {
   const pa = parse(a);
   const pb = parse(b);
@@ -25,8 +25,8 @@ function parse(v: string): { nums: number[]; pre: string } {
 }
 
 /**
- * Мінімальна версія з діапазону: `>=1.2.3`, `^1.2.3`, `~1.2.3` або `1.2.3`.
- * Для інших форм повертає null — такі діапазони ми не приймаємо.
+ * Minimum version of a range: `>=1.2.3`, `^1.2.3`, `~1.2.3` or `1.2.3`.
+ * Returns null for other forms — we do not accept such ranges.
  */
 export function minOfRange(range: unknown): string | null {
   if (typeof range !== 'string') return null;

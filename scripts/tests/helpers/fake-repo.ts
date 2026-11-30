@@ -10,8 +10,8 @@ export interface FakeRepo {
 }
 
 /**
- * Мінімальний синтетичний репозиторій у тимчасовій папці: маркетплейс і два валідні плагіни.
- * Тести псують окремі файли й перевіряють, що validate це ловить.
+ * A minimal synthetic repository in a temp folder: a marketplace and two valid plugins.
+ * Tests break individual files and check that validate catches it.
  */
 export function makeFakeRepo(): FakeRepo {
   const root = mkdtempSync(path.join(tmpdir(), 'af-validate-'));
@@ -50,7 +50,7 @@ export interface ValidateRun {
 
 const VALIDATE = path.join(import.meta.dirname, '..', '..', 'validate.ts');
 
-/** Запуск validate.ts на фейковому репо; тести самого репо всередині не запускаються. */
+/** Run validate.ts on the fake repo; the repo's own tests are not run inside. */
 export function runValidate(root: string, args: string[] = []): ValidateRun {
   const r = spawnSync(process.execPath, [VALIDATE, '--root', root, ...args], {
     encoding: 'utf8',

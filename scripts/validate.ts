@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 /**
- * Уся перевірка репозиторію однією командою: `npm run validate`.
+ * All repository checks in one command: `npm run validate`.
  *
- *   --root <dir>      корінь репозиторію (за замовчуванням — цей репозиторій)
- *   --only a,b        запустити лише вказані перевірки
- *   --skip a,b        пропустити вказані перевірки
- *   --base <ref>      база для перевірки версій плагінів (за замовчуванням — upstream гілки)
- *   --commits <range> перевірити й повідомлення комітів (аргументи git log, напр. "origin/main..HEAD")
+ *   --root <dir>      repository root (default — this repository)
+ *   --only a,b        run only the given checks
+ *   --skip a,b        skip the given checks
+ *   --base <ref>      base for the plugin version check (default — the branch upstream)
+ *   --commits <range> also check commit messages (git log arguments, e.g. "origin/main..HEAD")
  *
- * Код виходу 1, якщо хоч одна перевірка впала.
+ * Exit code 1 if any check fails.
  */
 import path from 'node:path';
 import { parseArgs } from 'node:util';
@@ -59,7 +59,7 @@ const commits = (values.commits ?? '').split(/\s+/).filter(Boolean);
 const known = new Set(CHECKS.map((c) => c.id));
 for (const id of [...only, ...skip]) {
   if (!known.has(id)) {
-    console.error(`Невідома перевірка "${id}". Доступні: ${[...known].join(', ')}`);
+    console.error(`Unknown check "${id}". Available: ${[...known].join(', ')}`);
     process.exit(2);
   }
 }
@@ -72,11 +72,11 @@ for (const check of CHECKS) {
   try {
     r = await check.run({ root, commits, ...(values.base ? { base: values.base } : {}) });
   } catch (e) {
-    r = { errors: [`перевірка впала з винятком: ${(e as Error).stack ?? e}`], warnings: [], notes: [] };
+    r = { errors: [`the check threw: ${(e as Error).stack ?? e}`], warnings: [], notes: [] };
   }
   const tag = `[${check.id}]`;
   if (r.skipped) {
-    console.log(`– ${check.title} ${tag}: пропущено — ${r.skipped}`);
+    console.log(`– ${check.title} ${tag}: skipped — ${r.skipped}`);
     continue;
   }
   const ok = r.errors.length === 0;
@@ -87,5 +87,5 @@ for (const check of CHECKS) {
   for (const w of r.warnings) console.log(`    ⚠ ${w}`);
 }
 
-console.log(failed ? `\n✘ Перевірок з помилками: ${failed}` : '\n✔ Усі перевірки пройдено');
+console.log(failed ? `\n✘ Checks with errors: ${failed}` : '\n✔ All checks passed');
 process.exit(failed ? 1 : 0);

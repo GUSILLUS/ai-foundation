@@ -4,22 +4,22 @@ import { listPluginDirs, rel, walkFiles } from '../lib/repo.ts';
 import { emptyResult, type Check, type CheckResult } from '../lib/types.ts';
 
 /**
- * Фікстури тестів — лише синтетичні (ADR 0001, «Наслідки» п. 9; ADR 0002).
+ * Test fixtures — synthetic only (ADR 0001, "Consequences" item 9; ADR 0002).
  *
- * Для JSON/JSONL діє білий список: кожне рядкове значення має бути
- *   - заглушкою `<fixture>` або `<fixture:щось>` (а також службовим `<synthetic>`-подібним значенням);
- *   - шляхом під дозволеним префіксом (`/fixtures/`, `C:/fixtures/`, `C:\fixtures\`)
- *     або відносним шляхом без пробілів;
- *   - коротким токеном без пробілів і слешів: ідентифікатор, версія, дата, назва інструмента чи моделі.
- * Вільний текст (з пробілами) і будь-які інші абсолютні шляхи — помилка. Так у git не потрапить
- * ні фрагмент реального транскрипту, ні нове поле з вмістом, яке з’явиться в майбутньому форматі.
+ * JSON/JSONL use an allow-list: every string value must be
+ *   - a placeholder `<fixture>` or `<fixture:something>` (or a service value like `<synthetic>`);
+ *   - a path under an allowed prefix (`/fixtures/`, `C:/fixtures/`, `C:\fixtures\`)
+ *     or a relative path without spaces;
+ *   - a short token without spaces or slashes: an identifier, version, date, tool or model name.
+ * Free text (with spaces) and any other absolute paths are errors. This way neither a fragment of a real
+ * transcript nor a new content field appearing in a future format can reach git.
  *
- * Для решти файлів — пошук e-mail і реальних абсолютних шляхів.
- * Повідомлення містять файл і місце, але ніколи значення.
+ * For other files — a search for e-mails and real absolute paths.
+ * Messages include the file and location, never the value.
  */
 export const fixturesCheck: Check = {
   id: 'fixtures',
-  title: 'Фікстури: лише синтетичні дані',
+  title: 'Fixtures: synthetic data only',
   run: ({ root }) => {
     const res = emptyResult();
     const dirs = [
@@ -33,27 +33,27 @@ export const fixturesCheck: Check = {
         checkFile(file, rel(root, file), res);
       }
     }
-    res.notes.push(count ? `${count} файл(ів)` : 'фікстур немає');
+    res.notes.push(count ? `${count} file(s)` : 'no fixtures');
     return res;
   },
 };
 
 const PLACEHOLDER = /^<fixture(?::[^<>]{0,60})?>$/;
-/** Службові значення Claude Code в кутових дужках, наприклад `<synthetic>` для повідомлень про помилки API. */
+/** Claude Code service values in angle brackets, e.g. `<synthetic>` for API error messages. */
 const ANGLE_TOKEN = /^<[a-z][a-z_-]{0,30}>$/;
 const FIXTURE_PATH = /^(?:\/fixtures\/|[A-Za-z]:[\\/]fixtures[\\/])[^\s]*$/;
 const RELATIVE_PATH = /^(?![\\/~])(?![A-Za-z]:)[\w.@+-]+(?:[\\/][\w.@+-]+)*[\\/]?$/;
 const TOKEN = /^[\w.:+@#=,-]{0,100}$/;
 const EMAIL = /[\w.+-]+@[\w-]+\.[\w.-]+/;
-/** Абсолютні шляхи поза префіксом /fixtures/ у будь-якому тексті. */
+/** Absolute paths outside the /fixtures/ prefix in any text. */
 const REAL_PATH = /(?:^|[\s"'=(])(?:\/(?:home|Users|root|mnt|sessions|var|opt|tmp)\/|~[\\/]|[A-Za-z]:[\\/](?!fixtures[\\/])|\\\\[\w.-]+\\)/;
 
 export function classifyString(value: string): string | null {
   if (EMAIL.test(value)) return 'e-mail';
   if (PLACEHOLDER.test(value) || ANGLE_TOKEN.test(value) || FIXTURE_PATH.test(value)) return null;
-  if (REAL_PATH.test(value) || /^[\\/]/.test(value)) return 'абсолютний шлях поза /fixtures/';
+  if (REAL_PATH.test(value) || /^[\\/]/.test(value)) return 'absolute path outside /fixtures/';
   if (TOKEN.test(value) || RELATIVE_PATH.test(value)) return null;
-  return 'вільний текст — замініть на "<fixture>"';
+  return 'free text — replace with "<fixture>"';
 }
 
 function checkFile(file: string, name: string, res: CheckResult): void {
@@ -67,7 +67,7 @@ function checkFile(file: string, name: string, res: CheckResult): void {
       try {
         value = JSON.parse(line);
       } catch {
-        // Навмисно зламаний JSON у фікстурі — допустимо, але перевіряємо як звичайний текст.
+        // Deliberately broken JSON in a fixture is allowed, but checked as plain text.
         scanText(line, where, res);
         return;
       }
@@ -81,12 +81,12 @@ function checkFile(file: string, name: string, res: CheckResult): void {
 function walk(value: unknown, at: string, where: string, res: CheckResult): void {
   if (typeof value === 'string') {
     const problem = classifyString(value);
-    if (problem) res.errors.push(`${where} → ${at || '(значення)'}: ${problem}`);
+    if (problem) res.errors.push(`${where} → ${at || '(value)'}: ${problem}`);
   } else if (Array.isArray(value)) {
     value.forEach((v, i) => walk(v, `${at}[${i}]`, where, res));
   } else if (typeof value === 'object' && value !== null) {
     for (const [k, v] of Object.entries(value)) {
-      const keyProblem = EMAIL.test(k) ? 'e-mail у ключі' : REAL_PATH.test(k) ? 'абсолютний шлях у ключі' : null;
+      const keyProblem = EMAIL.test(k) ? 'e-mail in a key' : REAL_PATH.test(k) ? 'absolute path in a key' : null;
       if (keyProblem) res.errors.push(`${where} → ${at}: ${keyProblem}`);
       walk(v, at ? `${at}.${k}` : k, where, res);
     }
@@ -95,5 +95,5 @@ function walk(value: unknown, at: string, where: string, res: CheckResult): void
 
 function scanText(line: string, where: string, res: CheckResult): void {
   if (EMAIL.test(line)) res.errors.push(`${where}: e-mail`);
-  else if (REAL_PATH.test(line)) res.errors.push(`${where}: абсолютний шлях поза /fixtures/`);
+  else if (REAL_PATH.test(line)) res.errors.push(`${where}: absolute path outside /fixtures/`);
 }

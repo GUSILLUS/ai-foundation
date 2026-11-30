@@ -2,7 +2,7 @@
   "name": "ai-foundation",
   "version": "0.0.0",
   "private": true,
-  "description": "Маркетплейс плагінів Claude Code для комерційної розробки й самонавчання",
+  "description": "Claude Code plugin marketplace for commercial development and self-learning",
   "license": "MIT",
   "author": "Ivan Ivakhnenko",
   "repository": {

@@ -12,12 +12,12 @@ export function readJson(file: string): JsonRead {
   try {
     text = readFileSync(file, 'utf8');
   } catch (e) {
-    return { ok: false, error: `не вдалося прочитати: ${(e as Error).message}` };
+    return { ok: false, error: `could not read: ${(e as Error).message}` };
   }
   try {
     return { ok: true, value: JSON.parse(text.replace(/^﻿/, '')) };
   } catch (e) {
-    return { ok: false, error: `невалідний JSON: ${(e as Error).message}` };
+    return { ok: false, error: `invalid JSON: ${(e as Error).message}` };
   }
 }
 
@@ -25,7 +25,7 @@ export function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
-/** Папки в `plugins/` (кожна має бути плагіном). */
+/** Folders in `plugins/` (each must be a plugin). */
 export function listPluginDirs(root: string): string[] {
   const dir = path.join(root, 'plugins');
   if (!existsSync(dir)) return [];
@@ -34,7 +34,7 @@ export function listPluginDirs(root: string): string[] {
     .sort();
 }
 
-/** Рекурсивний пошук файлів за предикатом, без node_modules і .git. */
+/** Recursive file search by predicate, without node_modules and .git. */
 export function walkFiles(dir: string, accept: (file: string) => boolean): string[] {
   const out: string[] = [];
   if (!existsSync(dir)) return out;
@@ -47,7 +47,7 @@ export function walkFiles(dir: string, accept: (file: string) => boolean): strin
   return out.sort();
 }
 
-/** Шлях відносно кореня з прямими слешами — для повідомлень. */
+/** Path relative to the root with forward slashes — for messages. */
 export function rel(root: string, file: string): string {
   return path.relative(root, file).split(path.sep).join('/');
 }
@@ -59,10 +59,10 @@ export function readPackageJson(root: string): Record<string, unknown> {
 
 export const KEBAB = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export const PLUGIN_PREFIX = 'af-';
-/** Плагіни, які ні від кого не залежать (CLAUDE.md, «Архітектурні правила»). */
+/** Plugins that depend on nothing (CLAUDE.md, "Architecture rules"). */
 export const INDEPENDENT_PLUGINS = new Set(['af-core', 'af-controls']);
 
-/** Відстежувані й нові неігноровані файли з git; без git — обхід папки. */
+/** Tracked and new non-ignored files from git; without git — a folder walk. */
 export function listRepoFiles(root: string): string[] {
   if (existsSync(path.join(root, '.git'))) {
     const r = run('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: root });

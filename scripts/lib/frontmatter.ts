@@ -1,15 +1,15 @@
 export interface Frontmatter {
-  /** Чи є блок frontmatter (перший рядок `---` і закриваючий `---`). */
+  /** Whether there is a frontmatter block (first line `---` and a closing `---`). */
   present: boolean;
-  /** Ключі верхнього рівня зі скалярними значеннями; списки й об’єкти — порожній рядок. */
+  /** Top-level keys with scalar values; lists and objects — an empty string. */
   fields: Record<string, string>;
-  /** Кількість рядків файлу разом із frontmatter. */
+  /** Number of file lines including frontmatter. */
   lineCount: number;
 }
 
 /**
- * Мінімальний розбір YAML-frontmatter без залежностей: рядкові значення верхнього рівня,
- * лапки й блокові скаляри `|` / `>`. Синтаксичну коректність YAML перевіряє `claude plugin validate`.
+ * Minimal YAML frontmatter parsing without dependencies: top-level string values,
+ * quotes and block scalars `|` / `>`. YAML syntax correctness is checked by `claude plugin validate`.
  */
 export function parseFrontmatter(text: string): Frontmatter {
   const lines = text.replace(/\r\n/g, '\n').split('\n');
