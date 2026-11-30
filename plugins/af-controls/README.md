@@ -1,22 +1,22 @@
 # af-controls
 
-Бар’єри безпеки й бібліотека хуків для AI Foundation.
+Safety barriers and a hook library for AI Foundation.
 
-Контроль і перевірки: хуки, що захищають від небезпечних дій і читання секретів. Кожен хук безпечно деградує: якщо не може виконати перевірку, повідомляє про це й не блокує роботу. Плагін ні від кого не залежить.
+Controls and checks: hooks that protect against dangerous actions and reading secrets. Every hook degrades safely: if it cannot run its check, it says so and does not block work. The plugin depends on nothing.
 
-Плагін входить до маркетплейсу [AI Foundation](../../README.md). Встановлення:
+The plugin is part of the [AI Foundation](../../README.md) marketplace. Installation:
 
 ```bash
 claude plugin marketplace add GUSILLUS/ai-foundation
 claude plugin install af-controls@ai-foundation
 ```
 
-## Хуки
+## Hooks
 
-| Хук | Подія | Що робить |
+| Hook | Event | What it does |
 | --- | --- | --- |
-| `env-guard` | `PreToolUse` (Read, Edit, Write, MultiEdit, NotebookEdit) | Блокує читання й редагування `.env`, `.env.*`, `*.env`, `.envrc`, щоб секрети не потрапляли в контекст. `.env.example`, `.sample`, `.template`, `.dist` дозволені. Команди Bash (`cat .env`) не розбирає |
+| `env-guard` | `PreToolUse` (Read, Edit, Write, MultiEdit, NotebookEdit) | Blocks reading and editing `.env`, `.env.*`, `*.env`, `.envrc` so secrets never reach the context. `.env.example`, `.sample`, `.template`, `.dist` are allowed. Does not parse Bash commands (`cat .env`) |
 
-Якщо хук не може виконати перевірку (зламаний вхід, внутрішня помилка), він не блокує дію, а показує попередження «перевірку пропущено».
+If the hook cannot run its check (broken input, internal error), it does not block the action and shows a "check skipped" warning.
 
-Версія 0.1.3. Кожна зміна — з тестом і записом у кореневому `CHANGELOG.md`.
+Version 0.2.0. Every change comes with a test and an entry in the root `CHANGELOG.md`.

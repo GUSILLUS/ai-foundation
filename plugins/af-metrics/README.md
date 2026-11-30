@@ -1,49 +1,48 @@
 # af-metrics
 
-Метрики використання агентів для AI Foundation.
+Agent usage metrics for AI Foundation.
 
-Метрики: аналізатор історії сесій Claude Code для базової лінії (лише читання, лише агрегати) і подальший збір через вбудовану телеметрію. Результати — у ~/ai-foundation-data/metrics/, без вмісту транскриптів і клієнтського коду.
+Metrics: a Claude Code session history analyzer for the baseline (read-only, aggregates only) and later collection through built-in telemetry. Results go to ~/ai-foundation-data/metrics/, without transcript contents or client code.
 
-Плагін входить до маркетплейсу [AI Foundation](../../README.md). Встановлення:
+The plugin is part of the [AI Foundation](../../README.md) marketplace. Installation:
 
 ```bash
 claude plugin marketplace add GUSILLUS/ai-foundation
 claude plugin install af-metrics@ai-foundation
 ```
 
-## Аналізатор історії сесій
+## Session history analyzer
 
-Лише читає транскрипти Claude Code (`<CLAUDE_CONFIG_DIR>/projects/**/*.jsonl`, за замовчуванням `~/.claude`). Визначення метрик — `docs/decisions/0002-metrics-baseline.md`.
+Only reads Claude Code transcripts (`<CLAUDE_CONFIG_DIR>/projects/**/*.jsonl`, default `~/.claude`). Metric definitions — `docs/decisions/0002-metrics-baseline.md`.
 
 ```bash
-npm run metrics:baseline              # базова лінія: baseline-<дата>.md і .json
+npm run metrics:baseline              # baseline: baseline-<date>.md and .json
 npm run metrics:baseline -- --since 2026-11-01 --anonymize
-npm run metrics:inventory             # опис даних для аналізу схеми
-# або з установленої копії:
-node <тека плагіна>/scripts/analyze-history.ts [--inventory] [--since YYYY-MM-DD] [--anonymize] [--config-dir <тека Claude Code>] [--out <тека звіту>]
+npm run metrics:inventory             # data description for schema analysis
+# or from the installed copy:
+node <plugin folder>/scripts/analyze-history.ts [--inventory] [--since YYYY-MM-DD] [--anonymize] [--config-dir <Claude Code folder>] [--out <report folder>]
 ```
 
-Звіти пишуться в `~/ai-foundation-data/metrics/`.
+Reports are written to `~/ai-foundation-data/metrics/`.
 
-- **Базова лінія** містить лише агрегати: лічильники, токени, вартість, назви інструментів, скілів, субагентів і моделей. Текстів промптів і відповідей, шляхів файлів і команд у ній немає. Назви проєктів — справжні (остання частина робочої теки); `--anonymize` замінює їх на `project-1`, `project-2`, … — для звіту, яким треба поділитися.
-- **Інвентаризація** описує структуру транскриптів: типи записів, ключі без значень, переліки, версії. Назв проєктів не містить — її можна пересилати для аналізу схеми після оновлення Claude Code.
+- **Baseline** contains aggregates only: counters, tokens, cost, names of tools, skills, subagents and models. No prompt or reply texts, file paths or commands. Project names are real (the last part of the working folder); `--anonymize` replaces them with `project-1`, `project-2`, … — for a report to share.
+- **Inventory** describes the transcript structure: record types, keys without values, enums, versions. It has no project names — it can be shared for schema analysis after a Claude Code update.
+- **Context and knowledge** (ADR 0004, item 9): tool result volume in characters, the count and volume of Read/Grep/Glob before the first edit in a session, which knowledge records the agent read (`project: branch/record` or `client: …` — without client or project names).
 
-- **Контекст і знання** (ADR 0004, п. 9): обсяг результатів інструментів у символах, кількість і обсяг Read/Grep/Glob до першої правки в сесії, які записи бази знань агент читав (`проєкт: гілка/запис` чи `клієнт: …` — без назв клієнтів і проєктів).
+## Plugin, skill and MCP audit
 
-## Аудит плагінів, скілів і MCP
-
-Скіл `plugin-audit` (`/af-metrics:plugin-audit`) або скрипт напряму — лише читає, нічого не видаляє:
+The `plugin-audit` skill (`/af-metrics:plugin-audit`) or the script directly — read-only, removes nothing:
 
 ```bash
-npm run metrics:audit                 # вікно — останні 30 днів
-npm run metrics:audit -- --all        # усі наявні транскрипти (перший запуск)
-node <тека плагіна>/scripts/plugin-audit.ts [--days <n> | --since YYYY-MM-DD | --all] [--print] [--config-dir <тека>] [--claude-json <файл>] [--out <тека>]
+npm run metrics:audit                 # window — the last 30 days
+npm run metrics:audit -- --all        # all available transcripts (first run)
+node <plugin folder>/scripts/plugin-audit.ts [--days <n> | --since YYYY-MM-DD | --all] [--print] [--config-dir <folder>] [--claude-json <file>] [--out <folder>]
 ```
 
-Звіт `plugin-audit-<дата>.md` і `.json` у `~/ai-foundation-data/metrics/`. Для кожного плагіна, окремого MCP-сервера й особистого скіла, агента чи команди: використання за вікно (скіли, субагенти, слеш-команди, виклики й помилки MCP, відмови наших хуків), оцінка символів на старті, конфлікти з правилами AI Foundation і вердикт «лишити / переглянути / прибрати» з причиною. Пороги — `THRESHOLDS` у `lib/audit.ts`.
+Report `plugin-audit-<date>.md` and `.json` in `~/ai-foundation-data/metrics/`. For every plugin, standalone MCP server and personal skill, agent or command: usage in the window (skills, subagents, slash commands, MCP calls and errors, our hooks' denials), estimated characters at start, conflicts with AI Foundation rules, and a verdict "keep / review / remove" with a reason. Thresholds — `THRESHOLDS` in `lib/audit.ts`.
 
-- Джерела: `installed_plugins.json` і `settings.json` теки Claude Code, теки встановлених плагінів, `skills/`, `agents/`, `commands/` теки Claude Code, `~/.claude.json` (лише імена MCP-серверів і рівень — без `env`, заголовків і шляхів проєктів).
-- Оцінка «на старті» — за описами в списку скілів, агентів і команд та інструкціями MCP з транскриптів. Схеми інструментів MCP і контекст хуків за плагінами не розподіляються — точні числа дає `/context`, і скіл просить його вивід.
-- Конфлікти — евристики: хук SessionStart чи UserPromptSubmit поруч з `af-core`, PreToolUse на Read/Edit/Write поруч з `env-guard`, згадка субагентів в інструкціях, однакові назви скілів у різних джерелах.
+- Sources: `installed_plugins.json` and `settings.json` in the Claude Code folder, installed plugin folders, `skills/`, `agents/`, `commands/` in the Claude Code folder, `~/.claude.json` (MCP server names and scope only — no `env`, headers or project paths).
+- The "at start" estimate is based on descriptions in the skill, agent and command listing and on MCP instructions from transcripts. MCP tool schemas and hook context are not split by plugin — `/context` gives exact numbers, and the skill asks for its output.
+- Conflicts are heuristics: a SessionStart or UserPromptSubmit hook next to `af-core`, PreToolUse on Read/Edit/Write next to `env-guard`, a subagent mention in instructions, duplicate skill names across sources.
 
-Версія 0.3.0. Кожна зміна — з тестом і записом у кореневому `CHANGELOG.md`.
+Version 0.4.0. Every change comes with a test and an entry in the root `CHANGELOG.md`.

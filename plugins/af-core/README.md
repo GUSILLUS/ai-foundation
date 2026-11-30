@@ -1,24 +1,24 @@
 # af-core
 
-Контекст проєкту, init, шаблони й робочий ланцюг для AI Foundation.
+Project context, init, templates and the workflow chain for AI Foundation.
 
-Ядро AI Foundation: агент отримує контекст проєкту з першого повідомлення, а init аналізує стек і готує контекст поза клієнтським репозиторієм. Ядро ні від кого не залежить.
+The AI Foundation core: the agent gets the project context from the first message, and init analyzes the stack and prepares the context outside the client repository. The core depends on nothing.
 
-Плагін входить до маркетплейсу [AI Foundation](../../README.md). Встановлення:
+The plugin is part of the [AI Foundation](../../README.md) marketplace. Installation:
 
 ```bash
 claude plugin marketplace add GUSILLUS/ai-foundation
 claude plugin install af-core@ai-foundation
 ```
 
-## Що є (0.4.0)
+## What it does (0.5.0)
 
-**Хук SessionStart** (`hooks/session-start.ts`) на кожному старті, `/clear`, відновленні й стисненні додає агенту:
+**SessionStart hook** (`hooks/session-start.ts`) on every start, `/clear`, resume and compaction gives the agent:
 
-1. глобальні правила — `context/global-rules.md` (до 2 000 символів);
-2. картку проєкту — `~/ai-foundation-data/projects/<клієнт>/<проєкт>/context.md` (до 6 000 символів, довша обрізається по розділу) і шляхи до бази знань проєкту й спільних знань клієнта.
+1. global rules — `context/global-rules.md` (up to 2,000 characters);
+2. the project card — `~/ai-foundation-data/projects/<client>/<project>/context.md` (up to 6,000 characters, a longer one is cut at a section) and paths to the project knowledge base and the client's shared knowledge.
 
-Проєкт визначається лише за реєстром `~/ai-foundation-data/projects.json` — за git remote (працює й у worktree), запасний варіант — за шляхом:
+The project is identified only by the registry `~/ai-foundation-data/projects.json` — by git remote (works in worktrees too), falling back to the path:
 
 ```json
 {
@@ -29,24 +29,24 @@ claude plugin install af-core@ai-foundation
 }
 ```
 
-`client` і `project` — slug (a-z, 0-9, `-`, `_`). Незареєстрована тека отримує лише правила: вгадувати проєкт за назвою теки не можна (ізоляція клієнтів). Збій (зламаний реєстр, неоднозначний remote) — правила без картки й один рядок користувачу; сесія не блокується. Тека даних перевизначається змінною `AF_DATA_DIR`.
+`client` and `project` are slugs (a-z, 0-9, `-`, `_`). An unregistered folder gets only the rules: guessing a project by folder name is not allowed (client isolation). A failure (broken registry, ambiguous remote) — rules without a card and one line for the user; the session is not blocked. The data folder can be overridden with `AF_DATA_DIR`.
 
-**Підказки на записи знань** (`hooks/prompt-hints.ts`, `hooks/tool-hints.ts`) — без моделі й лише за збігом:
+**Hints at knowledge records** (`hooks/prompt-hints.ts`, `hooks/tool-hints.ts`) — no model and only on a match:
 
-- на промпт: слова промпту ↔ назви записів і їхні `aliases` (з урахуванням закінчень) → один рядок «релевантні записи знань: …»;
-- після Read/Edit/Write: файл під `paths` запису проєкту → підказка цього запису.
+- on a prompt: prompt words ↔ record names and their `aliases` (inflection-aware, useful for Ukrainian) → one line "relevant knowledge records: …";
+- after Read/Edit/Write: a file under a project record's `paths` → a hint at that record.
 
-Не більше трьох записів за раз; уже підказане чи прочитане в сесії не повторюється, а після `/clear` чи стиснення стан скидається. Стан — у `CLAUDE_PLUGIN_DATA`.
+At most three records at a time; what was already hinted or read in the session is not repeated, and the state resets after `/clear` or compaction. State — in `CLAUDE_PLUGIN_DATA`.
 
-**Нагадування про кандидатів** (`hooks/inbox-reminder.ts`, `Stop`): коли в `_inbox/` проєкту чи клієнта з'явилися нові кандидати знань, користувач бачить один рядок із кількістю й командою розбору.
+**Candidate reminder** (`hooks/inbox-reminder.ts`, `Stop`): when new knowledge candidates appear in the project's or client's `_inbox/`, the user sees one line with the count and the review command.
 
-**Скіл `project-knowledge`** (`/af-core:project-knowledge [register | card | record <тема> | verify]`) веде картку й базу знань:
+**`project-knowledge` skill** (`/af-core:project-knowledge [register | card | record <topic> | verify]`) maintains the card and the knowledge base:
 
-- `register` — додає проєкт у `projects.json` за git remote (без нього — за шляхом); наявні записи не перезаписує;
-- `card` — сканує маніфести, конфіги, скрипти й структуру і заповнює шаблон картки;
-- `record` — запис знань (`process`, `flow`, `feature`, `edge-case`, `decision`, `glossary`) з джерелами, у проєкт чи в спільне клієнта;
-- `verify` — застарілі записи (код під `paths` змінився після `verified`) і перенесення корисного з auto memory у кандидати.
+- `register` — adds the project to `projects.json` by git remote (without one — by path); never overwrites existing entries;
+- `card` — scans manifests, configs, scripts and structure and fills the card template;
+- `record` — a knowledge record (`process`, `flow`, `feature`, `edge-case`, `decision`, `glossary`) with sources, in the project or in client-shared;
+- `verify` — stale records (code under `paths` changed after `verified`) and moving useful notes from auto memory into candidates.
 
-Усе показується перед записом і пишеться лише після затвердження. Детермінована частина — `scripts/knowledge.ts` (`where`, `register`, `index`, `stale`). Eval-кейси — `evals/`, запуск свідомо: `claude plugin eval plugins/af-core --runs 1 --max-cost-usd 2`.
+Everything is shown before writing and written only after approval. The deterministic part — `scripts/knowledge.ts` (`where`, `register`, `index`, `stale`). Eval cases — `evals/`, run deliberately: `claude plugin eval plugins/af-core --runs 1 --max-cost-usd 2`.
 
-Шаблон картки — `templates/context.md`. Рішення — ADR 0004. Кожна зміна — з тестом і записом у кореневому `CHANGELOG.md`.
+Card template — `templates/context.md`. Decisions — ADR 0004. Every change comes with a test and an entry in the root `CHANGELOG.md`.

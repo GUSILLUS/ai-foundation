@@ -2,68 +2,70 @@
 
 [![CI](https://github.com/GUSILLUS/ai-foundation/actions/workflows/ci.yml/badge.svg)](https://github.com/GUSILLUS/ai-foundation/actions/workflows/ci.yml)
 
-Набір плагінів [Claude Code](https://code.claude.com/docs) для комерційної розробки й самонавчання: контекст проєкту, контроль і перевірки, handoff між сесіями, метрики використання.
+A set of [Claude Code](https://code.claude.com/docs) plugins for commercial development and self-learning: project context, controls and checks, handoff between sessions, usage metrics.
 
-Інструмент особистий, але професійного рівня. Етап 1 «каркас» завершено (реліз 0.1.0): одна команда перевірки, CI на Windows і Linux, хук захисту `.env` і аналізатор історії сесій. Етап 2 «контекст один раз» — код готовий, триває перевірка на реальних проєктах: картка проєкту й база знань на старті сесії, підказки на записи знань, знімки сесії перед стисненням і `/clear`.
+The tool is personal but production-grade. Stage 1 "scaffold" is complete (release 0.1.0): one validation command, CI on Windows and Linux, a hook that protects `.env`, and a session history analyzer. Stage 2 "context once" — code is ready and being checked on real projects: a project card and knowledge base at session start, hints at knowledge records, session snapshots before compaction and `/clear`, and an audit of installed plugins.
 
-## Плагіни
+## Plugins
 
-| Плагін | Призначення |
+| Plugin | Purpose |
 | --- | --- |
-| `af-core` | Глобальні правила й картка проєкту на старті сесії, база знань поза репозиторієм (скіл `project-knowledge`), підказки на записи знань |
-| `af-controls` | Бар’єри безпеки й бібліотека хуків; зараз — хук `env-guard` проти читання `.env` |
-| `af-handoff` | Знімки сесії перед стисненням і `/clear`, повернення після стиснення, ручний handoff (скіл `handoff`) |
-| `af-metrics` | Аналізатор історії сесій: базова лінія, обсяг результатів інструментів, читання бази знань |
+| `af-core` | Global rules and the project card at session start, a knowledge base outside the repository (`project-knowledge` skill), hints at knowledge records |
+| `af-controls` | Safety barriers and a hook library; currently the `env-guard` hook against reading `.env` |
+| `af-handoff` | Session snapshots before compaction and `/clear`, restore after compaction, manual handoff (`handoff` skill) |
+| `af-metrics` | Session history analyzer: baseline, tool result volume, knowledge base reads; audit of installed plugins, skills and MCP servers (`plugin-audit` skill) |
 
-## Вимоги
+## Requirements
 
 - Claude Code ≥ 2.1.321
-- Node.js ≥ 22.18 (хуки й скрипти — TypeScript, Node запускає `.ts` без збірки)
+- Node.js ≥ 22.18 (hooks and scripts are TypeScript; Node runs `.ts` without a build)
 - git
-- Windows або Linux
+- Windows or Linux
 
-## Встановлення
+## Installation
 
 ```bash
 claude plugin marketplace add GUSILLUS/ai-foundation
 claude plugin install af-core@ai-foundation
 ```
 
-Решта плагінів встановлюється так само. Оновлення: `claude plugin marketplace update ai-foundation`, потім `/reload-plugins` у сесії.
+The other plugins install the same way. Updating: `claude plugin marketplace update ai-foundation`, then `claude plugin update <plugin>@ai-foundation` and `/reload-plugins` in a session.
 
-## Розробка
+## Development
 
 ```bash
 npm ci
-claude --plugin-dir ./plugins   # сесія з локальними копіями всіх плагінів
+claude --plugin-dir ./plugins   # a session with local copies of all plugins
 ```
 
-Після змін у хуках чи агентах — `/reload-plugins` у сесії.
+After changing hooks or agents — `/reload-plugins` in the session.
 
-Команди:
+Commands:
 
-| Команда | Що робить |
+| Command | What it does |
 | --- | --- |
-| `npm run validate` | Уся перевірка (запускати перед кожним комітом); `-- --only <id>` / `--skip <id>` — вибірково |
-| `npm test` | Лише тести |
-| `npm run sync` | Оновити копії спільного коду з `shared/` |
-| `npm run names:update` | Оновити відбитки назв клієнтів і проєктів (`.private-names.json`) з локального списку |
-| `npm run hooks:install` | Підключити git-хук `pre-push` (перевірка назв у нових комітах) |
-| `npm run metrics:baseline` | Базова лінія метрик з історії сесій (`-- --since YYYY-MM-DD`, `--anonymize`) |
-| `npm run metrics:inventory` | Опис структури транскриптів для аналізу схеми |
+| `npm run validate` | All checks (run before every commit); `-- --only <id>` / `--skip <id>` — selectively |
+| `npm test` | Tests only |
+| `npm run sync` | Update shared code copies from `shared/` |
+| `npm run hooks:install` | Enable the `pre-push` git hook (names check in new commits) |
+| `npm run metrics:baseline` | Metrics baseline from session history (`-- --since YYYY-MM-DD`, `--anonymize`) |
+| `npm run metrics:inventory` | Transcript structure description for schema analysis |
+| `npm run metrics:audit` | Audit of installed plugins, skills and MCP servers (`-- --all`, `--days <n>`, `--since <date>`) |
 
-Перед кожним комітом — `npm run validate`. Потрібен Claude Code CLI у `PATH` (інший шлях можна задати змінною `AF_CLAUDE_BIN`).
+Before every commit — `npm run validate`. It needs the Claude Code CLI on `PATH` (another path can be set with `AF_CLAUDE_BIN`).
 
-## Дані
+## Data
 
-Плагіни не зберігають жодних даних у цьому репозиторії й у клієнтських проєктах. Реєстр проєктів, картки, база знань, handoff і метрики живуть у `~/ai-foundation-data/` на кожній машині, поза будь-яким git. Назви клієнтів і проєктів у репозиторій не потрапляють — це перевіряє `npm run validate` (перевірка `names`).
+The plugins store no data in this repository or in client projects. The project registry, cards, knowledge base, handoffs and metrics live in `~/ai-foundation-data/` on each machine, outside any git.
 
-## Документація
+Client and project names never reach the repository. `npm run validate` (the `names` check) and the `pre-push` hook check files and commit messages against a local list, `~/ai-foundation-data/private-names.txt` — one name per line, `#` for comments. Nothing about the list is committed; without it the check is skipped (CI has no list).
 
-- [`docs/vision.md`](docs/vision.md) — що і навіщо
-- [`docs/tech-start.md`](docs/tech-start.md) — технічні рішення й критерій готовності етапу 1
-- [`docs/decisions/`](docs/decisions/) — рішення з поясненням «чому»
+## Documentation
 
-## Ліцензія
+- [`docs/vision.md`](docs/vision.md) — what and why
+- [`docs/tech-start.md`](docs/tech-start.md) — technical decisions and stage readiness criteria
+- [`docs/decisions/`](docs/decisions/) — decisions with the "why"
+
+## License
 
 [MIT](LICENSE)

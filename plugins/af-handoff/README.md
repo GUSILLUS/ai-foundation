@@ -1,30 +1,30 @@
 # af-handoff
 
-Передача контексту між сесіями для AI Foundation.
+Context handoff between sessions for AI Foundation.
 
-Handoff: збереження й відновлення стану роботи між сесіями, щоб нова сесія продовжувала з того місця, де зупинилася попередня. Дані зберігаються в ~/ai-foundation-data/, поза будь-яким git.
+Handoff: saving and restoring the state of work between sessions so a new session continues where the previous one stopped. Data is stored in ~/ai-foundation-data/, outside any git.
 
-Плагін входить до маркетплейсу [AI Foundation](../../README.md). Встановлення:
+The plugin is part of the [AI Foundation](../../README.md) marketplace. Installation:
 
 ```bash
 claude plugin marketplace add GUSILLUS/ai-foundation
 claude plugin install af-handoff@ai-foundation
 ```
 
-## Що є (0.2.0)
+## What it does (0.3.0)
 
-**Автоматичні знімки** — з транскрипту, без моделі й без вмісту файлів:
+**Automatic snapshots** — from the transcript, no model and no file contents:
 
-| Подія | Що відбувається |
+| Event | What happens |
 | --- | --- |
-| `PreCompact` | знімок: останні запити, задачі, змінені й прочитані файли, записи знань, кандидати, остання відповідь (до 4 000 символів) |
-| `SessionEnd` (`clear`) | те саме перед `/clear` |
-| `SessionStart` (`compact`) | знімок цієї сесії повертається в контекст — доповнює підсумок стиснення |
-| `SessionStart` (`clear`) | лише вказівка на свіжий (до 2 год) знімок: агент читає його, якщо ти продовжуєш ту саму роботу |
-| `SessionStart` (новий старт) | вказівка на ручний handoff проєкту за останній тиждень |
+| `PreCompact` | snapshot: recent requests, tasks, changed and read files, knowledge records, candidates, the last reply (up to 4,000 characters) |
+| `SessionEnd` (`clear`) | the same before `/clear` |
+| `SessionStart` (`compact`) | this session's snapshot returns into the context — complements the compaction summary |
+| `SessionStart` (`clear`) | only a pointer to a fresh (up to 2 h) snapshot: the agent reads it if you continue the same work |
+| `SessionStart` (fresh start) | a pointer to the project's manual handoff from the last week |
 
-Знімки лежать у `~/ai-foundation-data/projects/<клієнт>/<проєкт>/handoff/` (проєкт — за реєстром `projects.json`, як в `af-core`); незареєстровані теки — окремо, в `~/ai-foundation-data/unregistered/`. Зберігаються останні 20 автоматичних знімків; ручні не видаляються.
+Snapshots live in `~/ai-foundation-data/projects/<client>/<project>/handoff/` (the project — by the `projects.json` registry, as in `af-core`); unregistered folders — separately, in `~/ai-foundation-data/unregistered/`. The last 20 automatic snapshots are kept; manual ones are never deleted.
 
-**Скіл `handoff`** (`/af-handoff:handoff`) — ручний handoff за шаблоном `templates/handoff.md`: стан, рішення з причинами, відкриті питання, один наступний крок, що вже вивчено, кандидати знань. Факти сесії бере скрипт `scripts/handoff.ts snapshot`. Перед записом показує наступний крок і відкриті питання й питає «Зберегти / Змінити / Не зберігати» — це рішення користувача.
+**`handoff` skill** (`/af-handoff:handoff`) — a manual handoff from the template `templates/handoff.md`: state, decisions with reasons, open questions, one next step, what was already studied, knowledge candidates. Session facts come from `scripts/handoff.ts snapshot`. Before writing it shows the next step and open questions and asks "Save / Change / Do not save" — this is the user's decision.
 
-Плагін ні від кого не залежить: визначення проєкту — спільна копія `lib/shared/project-registry.ts`. Кожна зміна — з тестом і записом у кореневому `CHANGELOG.md`.
+The plugin depends on nothing: project identification is a shared copy, `lib/shared/project-registry.ts`. Every change comes with a test and an entry in the root `CHANGELOG.md`.
