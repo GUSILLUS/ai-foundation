@@ -1,8 +1,8 @@
-# Перевірка встановлення з маркетплейсу
+# Checking installation from the marketplace
 
-Пункт етапу 1: «Плагіни встановлюються з маркетплейсу на іншу машину чи в чистий профіль». Повторювати після змін у маніфестах, структурі плагінів чи спільному коді — і перед кожним релізом.
+Stage 1 item: "Plugins install from the marketplace on another machine or in a clean profile". Repeat after changes to manifests, plugin structure or shared code — and before every release.
 
-Чистий профіль — тимчасовий `CLAUDE_CONFIG_DIR`: Claude Code не бачить ваших налаштувань, установлених плагінів і логіну. Для `plugin marketplace add/install/list/details` логін не потрібен. Сесію в чистому профілі не запускаємо — вона попросила б увійти заново; роботу хука перевіряємо прямим запуском встановленої копії.
+A clean profile is a temporary `CLAUDE_CONFIG_DIR`: Claude Code does not see your settings, installed plugins or login. `plugin marketplace add/install/list/details` need no login. We do not start a session in the clean profile — it would ask to log in again; the hook is checked by running the installed copy directly.
 
 ## Windows (PowerShell)
 
@@ -13,12 +13,12 @@ foreach ($p in 'af-core', 'af-controls', 'af-handoff', 'af-metrics') { claude pl
 claude plugin list
 claude plugin details af-controls@ai-foundation
 
-# Хук із встановленої копії (кеш), вхід — синтетична фікстура з репозиторію
+# The hook from the installed copy (cache), input — a synthetic fixture from the repository
 $hook = (Get-ChildItem "$env:CLAUDE_CONFIG_DIR\plugins\cache\ai-foundation\af-controls\*\hooks\env-guard.ts" | Select-Object -Last 1).FullName
 Get-Content "D:\Pet Projects\ai-foundations\plugins\af-controls\tests\fixtures\read-env.json" | node $hook
 Get-Content "D:\Pet Projects\ai-foundations\plugins\af-controls\tests\fixtures\read-normal.json" | node $hook
 
-# Прибрати за собою
+# Clean up
 Remove-Item -Recurse -Force $env:CLAUDE_CONFIG_DIR
 Remove-Item Env:CLAUDE_CONFIG_DIR
 ```
@@ -39,19 +39,19 @@ node "$hook" < plugins/af-controls/tests/fixtures/read-normal.json
 rm -rf "$(dirname "$CLAUDE_CONFIG_DIR")"; unset CLAUDE_CONFIG_DIR
 ```
 
-Без SSH-ключа GitHub додайте `CLAUDE_CODE_PLUGIN_PREFER_HTTPS=1`, щоб Claude Code одразу клонував через HTTPS.
+Without a GitHub SSH key, add `CLAUDE_CODE_PLUGIN_PREFER_HTTPS=1` so Claude Code clones over HTTPS right away.
 
-## Очікуваний результат
+## Expected result
 
 - `marketplace add` — `Successfully added marketplace: ai-foundation`.
-- Кожен `install` — `Successfully installed plugin: <плагін>@ai-foundation (scope: user)`.
-- `plugin list` — чотири плагіни з версіями з їхніх `plugin.json`, `Status: ✔ enabled`.
+- Each `install` — `Successfully installed plugin: <plugin>@ai-foundation (scope: user)`.
+- `plugin list` — four plugins with versions from their `plugin.json`, `Status: ✔ enabled`.
 - `plugin details af-controls@ai-foundation` — `Hooks (1) PreToolUse`; `af-core` — `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `Stop`; `af-handoff` — `PreCompact`, `SessionEnd`, `SessionStart`.
-- Хук на `read-env.json` — JSON з `"permissionDecision":"deny"`; на `read-normal.json` — порожній вивід. Обидва з кодом 0.
+- The hook on `read-env.json` — JSON with `"permissionDecision":"deny"`; on `read-normal.json` — empty output. Both with exit code 0.
 
-## Журнал перевірок
+## Check log
 
-| Дата | ОС | Claude Code | Коміт | Результат |
+| Date | OS | Claude Code | Commit | Result |
 | --- | --- | --- | --- | --- |
-| 2026-11-20 | Linux (Ubuntu, Node 22.23) | 2.1.321 | `b740d2b` | ✔ усе як очікується; хук з кешу: deny на `.env`, тиша на звичайному файлі, деградація на зламаному JSON |
-| 2026-11-20 | Windows (PowerShell) | 2.1.321 | `b740d2b` | ✔ чотири плагіни `0.1.0 enabled`, `Hooks (1) PreToolUse`; хук з кешу: deny на `.env`, тиша на звичайному файлі |
+| 2026-11-20 | Linux (Ubuntu, Node 22.23) | 2.1.321 | `b740d2b` | ✔ everything as expected; hook from the cache: deny on `.env`, silence on a normal file, degradation on broken JSON |
+| 2026-11-20 | Windows (PowerShell) | 2.1.321 | `b740d2b` | ✔ four plugins `0.1.0 enabled`, `Hooks (1) PreToolUse`; hook from the cache: deny on `.env`, silence on a normal file |

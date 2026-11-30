@@ -1,83 +1,83 @@
-# 0003 — Рев'ю коду
+# 0003 — Code review
 
-- **Статус:** Пропозиція (на затвердження; реалізація — етап 3, разом із робочим ланцюгом і worktree)
-- **Дата:** 2026-11-21
-- **Пов’язано:** бачення («Перевірка та якість», «Ролі»), ADR 0002 (метрики), принципи 6, 7, 9
+- **Status:** Proposed (for approval; implementation — stage 3, together with the workflow chain and worktrees)
+- **Date:** 2026-11-21
+- **Related:** vision ("Verification and quality", "Roles"), ADR 0002 (metrics), principles 6, 7, 9
 
-## Контекст
+## Context
 
-Окремого кроку рев'ю в робочому ланцюгу немає: verify перевіряє, чи зроблено те, що просили, але не якість змін. Дослідження (джерела внизу) показують, що цінність AI-рев'ю визначає шум, а не кількість знахідок: розробники виправляють ~60% зауважень людей і лише 1–19% зауважень AI-інструментів, а інструмент з понад 30% хибних спрацювань перестають читати. Найбільший приріст точності дає окремий крок, що намагається спростувати знахідки.
+The workflow chain has no separate review step: verify checks whether what was asked was done, but not the quality of the changes. Research (sources below) shows that the value of AI review is determined by noise, not by the number of findings: developers fix ~60% of human comments and only 1–19% of AI tool comments, and a tool with over 30% false positives stops being read. The largest precision gain comes from a separate step that tries to refute the findings.
 
-## Рішення
+## Decision
 
-### 1. Що рецензуємо
+### 1. What we review
 
-Будь-який дифф проти базової гілки: зміни агента, мої зміни й чужі PR. Чужий PR підтягується в окремий worktree (`claude --worktree "#123"`, виключення через `.git/info/exclude`) і рецензується лише на читання: коментарі — чернетки, публікую я.
+Any diff against the base branch: the agent's changes, my changes and others' PRs. Someone else's PR is checked out into a separate worktree (`claude --worktree "#123"`, excluded via `.git/info/exclude`) and reviewed read-only: comments are drafts, I publish them.
 
-### 2. Рівні змін
+### 2. Change levels
 
-| Рівень | Що сюди потрапляє | Мій огляд |
+| Level | What goes here | My review |
 | --- | --- | --- |
-| 0 | Форматування, коментарі, документація, опечатки, перейменування, підтверджені лінтером і `tsc` | Не потрібен — рядок у звіті |
-| 1 | Без зміни поведінки: нові тести, логування, рефакторинг під зеленими тестами | Підсумок |
-| 2 | Зміна поведінки: умови, обчислення, перетворення даних, поведінка інтерфейсу | Ці місця |
-| 3 | Автентифікація й доступи, гроші, міграції й схеми, публічні API й контракти, залежності, CI й інфраструктура, видалення даних, секрети, **видалення чи послаблення тестів** | Повністю + `/security-review` |
+| 0 | Formatting, comments, docs, typos, renames confirmed by the linter and `tsc` | Not needed — a line in the report |
+| 1 | No behavior change: new tests, logging, refactoring under green tests | Summary |
+| 2 | Behavior change: conditions, calculations, data transformations, UI behavior | These places |
+| 3 | Auth and access, money, migrations and schemas, public APIs and contracts, dependencies, CI and infrastructure, data deletion, secrets, **removing or weakening tests** | Fully + `/security-review` |
 
-- Детерміновані правила (шляхи, типи файлів, ознаки диффу) задають мінімальний рівень; модель може лише підвищити. Чутливі шляхи проєкту — з контексту init.
-- Зміна рівня 3 понад ~400 рядків — пропозиція розбити, а не рецензувати: далі помилки ловляться погано.
+- Deterministic rules (paths, file types, diff features) set the minimum level; the model can only raise it. The project's sensitive paths come from the init context.
+- A level 3 change over ~400 lines — a proposal to split it, not to review it: beyond that, bugs are caught poorly.
 
-### 3. Конвеєр
+### 3. Pipeline
 
-1. **Рівні 0–1 — без моделі:** лінтер, типи, тести. Токенів не витрачаємо.
-2. **Рівні 2–3 — знайти:** в основній сесії, по файлах цих рівнів, з вузьким контекстом: хунк, функція, що його охоплює, потік змінених змінних, намір із плану чи тікета. Не весь репозиторій і не інші репозиторії.
-3. **Перевірити:** окремий короткий виклик `claude -p` з лімітом `--max-budget-usd` і явною `--model`, іншою, ніж у сесії-авторі (типово дешевшою): та сама модель повторює ті самі сліпі плями. Бачить лише дифф і знахідки, може тільки видаляти й намагається спростувати кожну; якщо збій — нічого не видаляє (принцип 6).
-4. **Звірити з наміром (зміни агента):** дифф переказується як список задач і порівнюється із затвердженим планом; позначаються лише ризиковані зміни, яких не просили (клас Silent expansion у verify).
-5. **Рівень 3:** додатково `/security-review`.
+1. **Levels 0–1 — no model:** linter, types, tests. No tokens spent.
+2. **Levels 2–3 — find:** in the main session, file by file for these levels, with narrow context: the hunk, the enclosing function, the flow of changed variables, the intent from the plan or ticket. Not the whole repository and not other repositories.
+3. **Verify:** a separate short `claude -p` call with a `--max-budget-usd` limit and an explicit `--model` different from the authoring session's (usually cheaper): the same model repeats the same blind spots. It sees only the diff and the findings, can only delete, and tries to refute each one; on failure it deletes nothing (principle 6).
+4. **Check against intent (agent changes):** the diff is restated as a task list and compared with the approved plan; only risky changes that were not asked for are flagged (the Silent expansion class in verify).
+5. **Level 3:** additionally `/security-review`.
 
-**Раунди.** Цикл «рев'ю → правки» має не більше трьох раундів. З другого раунду рецензент бачить лише зміни після попереднього раунду й уже видані зауваження. Після третього рішення за мною: далі токени йдуть без збіжності.
+**Rounds.** The "review → fixes" loop has at most three rounds. From the second round the reviewer sees only the changes since the previous round and the comments already given. After the third, I decide: beyond that tokens go without convergence.
 
-Субагентів у нашій частині немає. Вбудований `/code-review` сам працює як фоновий субагент; чи брати його на низькому рівні ретельності, чи перевизначити власним скілом `code-review` в основній сесії — вирішуємо вимірюванням (`claude plugin eval`: точність і вартість). `ultrareview` не використовуємо — $5–25 за рев'ю.
+There are no subagents in our part. The built-in `/code-review` itself runs as a background subagent; whether to use it at a low thoroughness level or override it with our own `code-review` skill in the main session is decided by measurement (`claude plugin eval`: precision and cost). We do not use `ultrareview` — $5–25 per review.
 
-### 4. На що дивиться
+### 4. What it looks at
 
-Коректність, безпека, контракти, дані. Не дивиться на форматування й стиль, які ловлять лінтер і CI. Без похвали, переказу диффу й загальних порад.
+Correctness, security, contracts, data. It does not look at formatting and style, which the linter and CI catch. No praise, no retelling of the diff, no generic advice.
 
-### 5. Звіт
+### 5. Report
 
-- Групи за рівнями: рівень 3 нагорі, рівень 0 згорнутий.
-- Кожна знахідка: `файл:рядок`, важливість (`Important` / `Nit` / `Pre-existing`), фрагмент коду, доказ, конкретна пропозиція.
-- Не більше 5 `Nit`; уже обговорене в попередньому рев'ю цієї гілки не повторюється.
-- У кінці — мітка зусиль на мій огляд (мінімальні / низькі / середні / високі). Рецензент нічого не затверджує.
+- Grouped by level: level 3 on top, level 0 collapsed.
+- Each finding: `file:line`, severity (`Important` / `Nit` / `Pre-existing`), a code fragment, evidence, a concrete suggestion.
+- At most 5 `Nit`s; what was already discussed in a previous review of this branch is not repeated.
+- At the end — an effort label for my review (minimal / low / medium / high). The reviewer approves nothing.
 
-### 6. Правила проєкту
+### 6. Project rules
 
-Починаємо з 2–3 правил на проєкт; кожне — інваріант, безпечний шлях і безпечний контрприклад. Зберігаються в контексті проєкту в `~/ai-foundation-data/projects/<клієнт>/<проєкт>/`, не в клієнтському репозиторії.
+We start with 2–3 rules per project; each is an invariant, a safe path and a safe counterexample. They are stored in the project context in `~/ai-foundation-data/projects/<client>/<project>/`, not in the client repository.
 
-### 7. Метрики
+### 7. Metrics
 
-- Частка виправлених зауважень — чи змінився позначений рядок, — за категоріями й правилами (рахує `af-metrics`).
-- Мої незгоди з рівнем і позначки «хибне» — для уточнення правил рівнів.
-- Вартість рев'ю.
-- Правила з низькою точністю й рідким прийняттям видаляємо (принцип 7).
+- Share of fixed comments — whether the flagged line changed — by category and rule (counted by `af-metrics`).
+- My disagreements with the level and "false" marks — to refine the level rules.
+- Review cost.
+- Rules with low precision and rare acceptance are removed (principle 7).
 
-## Наслідки
+## Consequences
 
-- Більшість змін (рівні 0–1) не коштує токенів; модель працює лише там, де змінюється поведінка.
-- Точність важливіша за повноту: щось пропустимо, але звіт читатимуть.
-- Потрібна історія рев'ю поза клієнтським репозиторієм — для дедуплікації й метрик.
+- Most changes (levels 0–1) cost no tokens; the model works only where behavior changes.
+- Precision matters more than recall: we will miss something, but the report will be read.
+- A review history outside the client repository is needed — for deduplication and metrics.
 
-## Відкрите
+## Open
 
-1. Вбудований `/code-review` чи власний скіл — за результатами eval.
-2. Формат і місце історії рев'ю в `~/ai-foundation-data/`.
-3. Набір eval-кейсів: відомі баги, безпечні контрприклади, зміни кожного рівня.
+1. Built-in `/code-review` or our own skill — by eval results.
+2. Format and location of the review history in `~/ai-foundation-data/`.
+3. A set of eval cases: known bugs, safe counterexamples, changes of every level.
 
-## Джерела
+## Sources
 
-- Claude Code: [/code-review локально](https://code.claude.com/docs/en/code-review-local), [Code Review](https://code.claude.com/docs/en/code-review)
-- [BitsAI-CR (ByteDance)](https://arxiv.org/pdf/2501.15134) — генерація + фільтр, точність 57% → 75%
-- [OpenCodeReview (Alibaba)](https://huggingface.co/papers/2608.09290.md) — асиметричний перевіряльник, у 5–15 разів менше токенів
-- [Code Critique: Intent, Drift, Spotlight (Meta)](https://arxiv.org/pdf/2607.29516) — звірка з наміром для змін агента
-- [Does AI Code Review Lead to Code Changes?](https://arxiv.org/html/2508.18771v2) і [Which comments developers resolve (Atlassian)](https://arxiv.org/html/2510.05450v1) — що реально виправляють
-- [Risk-based code review](https://dev.to/pyor/risk-based-code-review-tier-rigor-by-blast-radius-352j), [Cortex](https://www.cortex.io/post/risk-based-code-review) — рівні ризику
-- [Augment: AI code review accuracy](https://www.augmentcode.com/guides/ai-code-review-accuracy), [Atlassian: PR context](https://www.atlassian.com/blog/development/improving-code-reviewer-with-pr-context) — шум і контекст
+- Claude Code: [/code-review locally](https://code.claude.com/docs/en/code-review-local), [Code Review](https://code.claude.com/docs/en/code-review)
+- [BitsAI-CR (ByteDance)](https://arxiv.org/pdf/2501.15134) — generation + filter, precision 57% → 75%
+- [OpenCodeReview (Alibaba)](https://huggingface.co/papers/2608.09290.md) — an asymmetric verifier, 5–15 times fewer tokens
+- [Code Critique: Intent, Drift, Spotlight (Meta)](https://arxiv.org/pdf/2607.29516) — checking agent changes against intent
+- [Does AI Code Review Lead to Code Changes?](https://arxiv.org/html/2508.18771v2) and [Which comments developers resolve (Atlassian)](https://arxiv.org/html/2510.05450v1) — what actually gets fixed
+- [Risk-based code review](https://dev.to/pyor/risk-based-code-review-tier-rigor-by-blast-radius-352j), [Cortex](https://www.cortex.io/post/risk-based-code-review) — risk levels
+- [Augment: AI code review accuracy](https://www.augmentcode.com/guides/ai-code-review-accuracy), [Atlassian: PR context](https://www.atlassian.com/blog/development/improving-code-reviewer-with-pr-context) — noise and context
