@@ -28,13 +28,15 @@ export interface Unit {
   enabled: boolean | null;
   own: boolean;
   /** Composition: skills, agents, commands, MCP servers, hooks. */
-  parts: { skills: number; agents: number; commands: number; mcpServers: number; hooks: number };
+  parts: { skills: number; agents: number; commands: number; mcpServers: number; lspServers: number; hooks: number };
   uses: number;
   /** Usage by component: `skill:x` → n. Unused ones are not listed. */
   usedParts: Record<string, number>;
   unusedParts: string[];
   mcpCalls: number;
   mcpErrors: number;
+  /** LSP servers whose command does not resolve: `name (command)`. */
+  lspMissing: string[];
   hookRejections: number;
   /** Estimated characters at start: skill, agent, command listing + MCP instructions from transcripts. */
   startupChars: number;
@@ -124,8 +126,8 @@ function skillNamesOf(inst: Installed, id: string): string[] {
 function emptyUnit(kind: Unit['kind'], id: string, name: string): Unit {
   return {
     kind, id, name, version: null, enabled: null, own: false,
-    parts: { skills: 0, agents: 0, commands: 0, mcpServers: 0, hooks: 0 },
-    uses: 0, usedParts: {}, unusedParts: [], mcpCalls: 0, mcpErrors: 0, hookRejections: 0,
+    parts: { skills: 0, agents: 0, commands: 0, mcpServers: 0, lspServers: 0, hooks: 0 },
+    uses: 0, usedParts: {}, unusedParts: [], mcpCalls: 0, mcpErrors: 0, lspMissing: [], hookRejections: 0,
     startupChars: 0, hookEvents: [], conflicts: [], verdict: 'keep', reason: '', removeCommand: null,
   };
 }
@@ -135,7 +137,7 @@ function sourceUnit(src: Source, usage: Usage): Unit {
   u.version = src.version;
   u.enabled = src.enabled;
   u.own = src.kind === 'plugin' && src.name.startsWith('af-') && src.id.endsWith('@ai-foundation');
-  u.parts = { skills: src.skills.length, agents: src.agents.length, commands: src.commands.length, mcpServers: src.mcpServers.length, hooks: src.hooks.length };
+  u.parts = { skills: src.skills.length, agents: src.agents.length, commands: src.commands.length, mcpServers: src.mcpServers.length, lspServers: src.lspServers.length, hooks: src.hooks.length };
   const p = src.name;
   const isPlugin = src.kind === 'plugin';
 
@@ -173,6 +175,11 @@ function sourceUnit(src: Source, usage: Usage): Unit {
       if (key === server || (isPlugin && key.includes(p) && key.includes(server))) u.startupChars += v.avgChars;
     }
   }
+  // The LSP tool does not name its server: every server that can run gets the total; a missing binary served nothing.
+  for (const l of src.lspServers) {
+    count(`lsp:${l.name}`, l.commandFound === false ? 0 : usage.lspCalls);
+    if (l.commandFound === false) u.lspMissing.push(l.command ? `${l.name} (${l.command})` : l.name);
+  }
   u.hookRejections = usage.hookRejections[p] ?? 0;
   u.hookEvents = [...new Set(src.hooks.map((h) => h.event))].sort();
 
@@ -193,7 +200,7 @@ function sourceUnit(src: Source, usage: Usage): Unit {
 function personalUnit(kind: 'skill' | 'agent' | 'command', name: string, chars: number, subagents: boolean | undefined, usage: Usage): Unit {
   const u = emptyUnit(kind, `personal:${kind}:${name}`, name);
   u.enabled = true;
-  u.parts = { skills: kind === 'skill' ? 1 : 0, agents: kind === 'agent' ? 1 : 0, commands: kind === 'command' ? 1 : 0, mcpServers: 0, hooks: 0 };
+  u.parts = { skills: kind === 'skill' ? 1 : 0, agents: kind === 'agent' ? 1 : 0, commands: kind === 'command' ? 1 : 0, mcpServers: 0, lspServers: 0, hooks: 0 };
   u.uses = kind === 'skill' ? (usage.skills[name] ?? 0) + (usage.commands[name] ?? 0) : kind === 'agent' ? (usage.agents[name] ?? 0) : (usage.commands[name] ?? 0);
   if (u.uses) u.usedParts[`${kind}:${name}`] = u.uses;
   else u.unusedParts.push(`${kind}:${name}`);
@@ -207,13 +214,20 @@ function personalUnit(kind: 'skill' | 'agent' | 'command', name: string, chars: 
 /** Verdict rules — in order, the first that fires decides. */
 export function decide(u: Unit, days: number): void {
   const t = THRESHOLDS;
-  const invocable = u.parts.skills + u.parts.agents + u.parts.commands + u.parts.mcpServers > 0;
+  const invocable = u.parts.skills + u.parts.agents + u.parts.commands + u.parts.mcpServers + u.parts.lspServers > 0;
   const cost = u.startupChars ? `, ~${u.startupChars} chars at start` : '';
   const set = (v: Verdict, r: string) => {
     u.verdict = v;
     u.reason = r;
   };
   if (u.enabled === false) return set('review', 'disabled but installed');
+  // An LSP plugin whose server binary is missing does nothing, whatever the window.
+  if (u.parts.lspServers && u.lspMissing.length === u.parts.lspServers && u.uses === 0) {
+    return set(u.own ? 'review' : 'remove', `LSP server command not found: ${u.lspMissing.join(', ')} — the plugin does nothing; remove it or install the server`);
+  }
+  if (u.parts.lspServers && u.uses === 0 && u.parts.skills + u.parts.agents + u.parts.commands + u.parts.mcpServers === 0) {
+    return set('review', `LSP tool not called in ${days} days; passive diagnostics after edits are not visible in transcripts${cost}`);
+  }
   if (invocable && u.uses === 0) {
     if (days >= t.minWindowDays) return set(u.own ? 'review' : 'remove', `0 uses in ${days} days${cost}${u.own ? ' (our plugin — decide in the repository)' : ''}`);
     return set('review', `0 uses, but the window is ${days} days < ${t.minWindowDays}${cost}`);
@@ -250,7 +264,7 @@ export function formatAudit(r: AuditReport): string {
     if (u.kind !== 'plugin' && u.kind !== 'mcp') continue;
     const parts = Object.entries(u.parts).filter(([, n]) => n).map(([k, n]) => `${k} ${n}`).join(', ') || 'empty';
     const used = Object.entries(u.usedParts).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join(', ');
-    L.push(`- **${esc(u.id)}** — ${parts}${u.hookEvents.length ? `; hooks: ${u.hookEvents.join(', ')}` : ''}${u.mcpCalls ? `; MCP: ${u.mcpCalls} calls, ${u.mcpErrors} errors` : ''}`);
+    L.push(`- **${esc(u.id)}** — ${parts}${u.hookEvents.length ? `; hooks: ${u.hookEvents.join(', ')}` : ''}${u.mcpCalls ? `; MCP: ${u.mcpCalls} calls, ${u.mcpErrors} errors` : ''}${u.lspMissing.length ? `; LSP command not found: ${u.lspMissing.join(', ')}` : ''}`);
     if (used) L.push(`  - used: ${used}`);
     if (u.unusedParts.length && used) L.push(`  - unused: ${u.unusedParts.join(', ')}`);
     for (const c of u.conflicts) L.push(`  - ⚠ ${c}`);

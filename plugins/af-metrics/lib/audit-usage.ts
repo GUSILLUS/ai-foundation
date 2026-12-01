@@ -21,6 +21,9 @@ export interface Usage {
   mcpCalls: Record<string, number>;
   mcpErrors: Record<string, number>;
   commands: Record<string, number>;
+  /** Calls and errors of the built-in LSP tool (served by plugins' LSP servers). */
+  lspCalls: number;
+  lspErrors: number;
   /** Our hooks' denials by plugin (`af-controls`). */
   hookRejections: Record<string, number>;
   /** Average skill listing length per session (characters), if the transcript records it. */
@@ -42,6 +45,8 @@ export async function collectUsage(files: string[], projectsDir: string, since?:
     mcpCalls: {},
     mcpErrors: {},
     commands: {},
+    lspCalls: 0,
+    lspErrors: 0,
     hookRejections: {},
     skillListingChars: null,
     hookContext: {},
@@ -53,6 +58,8 @@ export async function collectUsage(files: string[], projectsDir: string, since?:
     merge(u.agents, s.subagents);
     for (const [tool, n] of Object.entries(s.toolCalls)) if (tool.startsWith('mcp__')) bump(u.mcpCalls, tool, n);
     for (const [tool, n] of Object.entries(s.toolErrors)) if (tool.startsWith('mcp__')) bump(u.mcpErrors, mcpLabel(tool), n);
+    u.lspCalls += s.toolCalls.LSP ?? 0;
+    u.lspErrors += s.toolErrors.LSP ?? 0;
     for (const [reason, n] of Object.entries(s.rejections)) {
       const last = reason.split(' / ').pop() ?? '';
       const m = HOOK_MARKER.exec(last);

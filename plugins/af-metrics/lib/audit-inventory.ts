@@ -25,6 +25,14 @@ export interface HookInfo {
   matcher: string;
 }
 
+export interface LspInfo {
+  name: string;
+  /** Base name of the server command; `null` if missing or unsafe to print. */
+  command: string | null;
+  /** The command resolves to an existing file; `null` — not checked. */
+  commandFound: boolean | null;
+}
+
 export interface Source {
   /** `plugin` — a plugin; `personal` — ~/.claude/skills|agents|commands; `mcp` — a standalone MCP server. */
   kind: 'plugin' | 'personal' | 'mcp';
@@ -41,6 +49,8 @@ export interface Source {
   commands: Component[];
   hooks: HookInfo[];
   mcpServers: string[];
+  /** LSP servers: name, the command's base name and whether it resolves (PATH or the plugin folder). */
+  lspServers: LspInfo[];
   /** What could not be read — without content. */
   problems: string[];
 }
@@ -56,6 +66,8 @@ export interface InventoryPaths {
   configDir: string;
   /** `~/.claude.json` — MCP servers of user and local scope. */
   claudeJson: string;
+  /** Does a bare command resolve on PATH; tests inject their own. */
+  findCommand?: (command: string) => boolean;
 }
 
 export function collectInstalled(p: InventoryPaths): Installed {
@@ -65,6 +77,7 @@ export function collectInstalled(p: InventoryPaths): Installed {
 
   const installedFile = path.join(p.configDir, 'plugins', 'installed_plugins.json');
   const installed = readJson(installedFile, out, 'plugins/installed_plugins.json');
+  const marketCache = new Map<string, unknown[] | null>();
   if (isObj(installed) && isObj(installed.plugins)) {
     for (const [key, raw] of Object.entries(installed.plugins as Record<string, unknown>)) {
       if (!SAFE.test(key)) {
@@ -82,7 +95,9 @@ export function collectInstalled(p: InventoryPaths): Installed {
       src.lastUpdated = str(entry.lastUpdated);
       src.enabled = key in enabledMap ? enabledMap[key] === true : null;
       const dir = typeof entry.installPath === 'string' ? entry.installPath : null; // for reading only, never printed
-      if (dir && existsSync(dir)) readPluginDir(dir, src);
+      const [pluginName, marketplace] = key.split('@') as [string, string | undefined];
+      const mEntry = marketplace ? marketplaceEntry(p.configDir, marketplace, pluginName, marketCache) : undefined;
+      if (dir && existsSync(dir)) readPluginDir(dir, src, { entry: mEntry, findCommand: p.findCommand ?? onPath });
       else src.problems.push('install folder not found');
       out.sources.push(src);
     }
@@ -122,11 +137,17 @@ export function collectInstalled(p: InventoryPaths): Installed {
 }
 
 function emptySource(kind: Source['kind'], id: string, name: string): Source {
-  return { kind, id, name, version: null, enabled: null, scope: null, installedAt: null, lastUpdated: null, skills: [], agents: [], commands: [], hooks: [], mcpServers: [], problems: [] };
+  return { kind, id, name, version: null, enabled: null, scope: null, installedAt: null, lastUpdated: null, skills: [], agents: [], commands: [], hooks: [], mcpServers: [], lspServers: [], problems: [] };
 }
 
-/** Plugin folder: manifest, standard component folders and paths from the manifest. */
-export function readPluginDir(dir: string, src: Source): void {
+export interface PluginDirOptions {
+  /** The plugin's marketplace entry: with `strict: false` it is the manifest (e.g. `lspServers` live only there). */
+  entry?: Record<string, unknown>;
+  findCommand?: (command: string) => boolean;
+}
+
+/** Plugin folder: manifest, standard component folders and paths from the manifest and the marketplace entry. */
+export function readPluginDir(dir: string, src: Source, opts: PluginDirOptions = {}): void {
   const manifestFile = path.join(dir, '.claude-plugin', 'plugin.json');
   let manifest: Record<string, unknown> = {};
   if (existsSync(manifestFile)) {
@@ -163,6 +184,78 @@ export function readPluginDir(dir: string, src: Source): void {
     const servers = isObj(m.mcpServers) ? m.mcpServers : m;
     for (const name of Object.keys(servers)) if (SAFE.test(name) && !src.mcpServers.includes(name)) src.mcpServers.push(name);
   }
+  if (opts.entry) for (const m of toList(opts.entry.mcpServers)) {
+    if (!isObj(m)) continue;
+    for (const name of Object.keys(m)) if (SAFE.test(name) && !src.mcpServers.includes(name)) src.mcpServers.push(name);
+  }
+
+  // LSP: .lsp.json, manifest.lspServers and the marketplace entry's lspServers (object or path).
+  const lspSources: unknown[] = [];
+  const lspStd = path.join(dir, '.lsp.json');
+  if (existsSync(lspStd)) lspSources.push(readJsonQuiet(lspStd, src, '.lsp.json'));
+  for (const holder of [manifest, opts.entry ?? {}]) {
+    for (const l of toList(holder.lspServers)) {
+      if (typeof l === 'string') lspSources.push(readJsonQuiet(path.join(dir, l), src, 'lspServers'));
+      else lspSources.push(l);
+    }
+  }
+  for (const l of lspSources) {
+    if (!isObj(l)) continue;
+    const servers = isObj(l.lspServers) ? l.lspServers : l;
+    for (const [name, cfg] of Object.entries(servers)) {
+      if (!SAFE.test(name) || src.lspServers.some((x) => x.name === name)) continue;
+      src.lspServers.push(lspInfo(name, cfg, dir, opts.findCommand ?? onPath));
+    }
+  }
+}
+
+function lspInfo(name: string, cfg: unknown, dir: string, findCommand: (c: string) => boolean): LspInfo {
+  const raw = isObj(cfg) && typeof cfg.command === 'string' ? cfg.command.trim() : '';
+  if (!raw) return { name, command: null, commandFound: null };
+  const resolved = raw.replace(/\$\{CLAUDE_PLUGIN_ROOT\}/g, dir);
+  const base = path.basename(resolved.replace(/\\/g, '/'));
+  const command = SAFE.test(base) ? base : null;
+  if (/\$\{[^}]*\}/.test(resolved)) return { name, command, commandFound: null };
+  const found = resolved.includes('/') || resolved.includes('\\') ? existsSync(path.resolve(dir, resolved)) : findCommand(resolved);
+  return { name, command, commandFound: found };
+}
+
+/** A bare command on PATH (with PATHEXT on Windows). PATH is only split into folders, never printed. */
+export function onPath(command: string): boolean {
+  const dirs = (process.env.PATH ?? '').split(path.delimiter).filter(Boolean);
+  const exts = process.platform === 'win32' ? ['', ...(process.env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean)] : [''];
+  for (const d of dirs) for (const e of exts) {
+    try {
+      if (statSync(path.join(d, command + e)).isFile()) return true;
+    } catch {
+      // not here
+    }
+  }
+  return false;
+}
+
+/** The plugin's entry in its marketplace manifest; location from known_marketplaces.json, fallback — plugins/marketplaces/<name>. */
+function marketplaceEntry(configDir: string, marketplace: string, plugin: string, cache: Map<string, unknown[] | null>): Record<string, unknown> | undefined {
+  if (!cache.has(marketplace)) {
+    let location = path.join(configDir, 'plugins', 'marketplaces', marketplace);
+    try {
+      const known = JSON.parse(readFileSync(path.join(configDir, 'plugins', 'known_marketplaces.json'), 'utf8')) as unknown;
+      const m = isObj(known) ? known[marketplace] : undefined;
+      if (isObj(m) && typeof m.installLocation === 'string') location = m.installLocation; // for reading only, never printed
+    } catch {
+      // no file — the fallback location
+    }
+    let plugins: unknown[] | null = null;
+    try {
+      const mf = JSON.parse(readFileSync(path.join(location, '.claude-plugin', 'marketplace.json'), 'utf8')) as unknown;
+      if (isObj(mf) && Array.isArray(mf.plugins)) plugins = mf.plugins;
+    } catch {
+      // unreadable marketplace — components come from the plugin folder only
+    }
+    cache.set(marketplace, plugins);
+  }
+  const found = cache.get(marketplace)?.find((e) => isObj(e) && e.name === plugin);
+  return isObj(found) ? found : undefined;
 }
 
 function collectHooks(value: unknown, src: Source): void {

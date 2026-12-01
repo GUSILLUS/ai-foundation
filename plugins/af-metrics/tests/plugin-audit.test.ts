@@ -60,6 +60,17 @@ function makeConfig(dir: string): { config: string; claudeJson: string } {
   const ours = path.join(plugins, 'af-controls');
   write(path.join(ours, 'hooks', 'hooks.json'), { hooks: { PreToolUse: [{ matcher: 'Read|Edit|Write', hooks: [] }] } });
 
+  // lsp-missing: no plugin.json, strict: false — lspServers only in the marketplace entry, binary absent.
+  // lsp-ok: .lsp.json with a binary that resolves; the transcript has one LSP call.
+  const lspMissing = path.join(plugins, 'lsp-missing');
+  write(path.join(lspMissing, 'README.md'), 'Synthetic.');
+  const lspOk = path.join(plugins, 'lsp-ok');
+  write(path.join(lspOk, '.lsp.json'), { okls: { command: 'zz-present-ls', args: [SENTINEL] } });
+  write(path.join(config, 'plugins', 'marketplaces', 'mkt', '.claude-plugin', 'marketplace.json'), {
+    name: 'mkt',
+    plugins: [{ name: 'lsp-missing', source: './plugins/lsp-missing', strict: false, lspServers: { zzls: { command: 'zz-missing-ls', args: ['--stdio'] } } }],
+  });
+
   const entry = (p: string, version: string) => [{ scope: 'user', installPath: p, version, installedAt: '2026-10-01T00:00:00.000Z', lastUpdated: '2026-11-01T00:00:00.000Z' }];
   write(path.join(config, 'plugins', 'installed_plugins.json'), {
     version: 2,
@@ -70,6 +81,8 @@ function makeConfig(dir: string): { config: string; claudeJson: string } {
       'hooksonly@mkt': entry(hooksonly, '1.0.0'),
       'ghost@mkt': entry(path.join(plugins, 'missing'), '1.0.0'),
       'af-controls@ai-foundation': entry(ours, '0.1.3'),
+      'lsp-missing@mkt': entry(lspMissing, '1.0.0'),
+      'lsp-ok@mkt': entry(lspOk, '1.0.0'),
     },
   });
   write(path.join(config, 'settings.json'), { enabledPlugins: { 'alpha@mkt': true, 'beta@mkt': true, 'gamma@mkt': false, 'hooksonly@mkt': true, 'af-controls@ai-foundation': true } });
@@ -111,6 +124,7 @@ function makeConfig(dir: string): { config: string; claudeJson: string } {
           toolUse('t4', 'mcp__docs__search', {}),
           toolUse('t5', 'Agent', { subagent_type: 'alpha:helper' }),
           toolUse('t6', 'Read', { file_path: '/fixtures/project-a/.env' }),
+          toolUse('t7', 'LSP', { operation: 'hover', filePath: '/fixtures/project-a/a.ts' }),
         ],
       },
     }),
@@ -126,11 +140,12 @@ function makeConfig(dir: string): { config: string; claudeJson: string } {
 }
 
 const full = makeConfig(path.join(root, 'full'));
+const findCommand = (c: string) => c === 'zz-present-ls';
 const files = findTranscriptFiles(full.config);
 const projects = path.join(full.config, 'projects');
 
 describe('inventory', () => {
-  const inst = collectInstalled({ configDir: full.config, claudeJson: full.claudeJson });
+  const inst = collectInstalled({ configDir: full.config, claudeJson: full.claudeJson, findCommand });
   const byId = (id: string) => inst.sources.find((s) => s.id === id);
 
   test('plugins: components, hooks, MCP and versions', () => {
@@ -147,6 +162,13 @@ describe('inventory', () => {
     assert.deepEqual(byId('beta@mkt')?.commands.map((c) => c.name), ['cmd']);
     assert.equal(byId('gamma@mkt')?.enabled, false);
     assert.deepEqual(byId('ghost@mkt')?.problems, ['install folder not found']);
+  });
+
+  test('LSP servers: .lsp.json and a strict: false marketplace entry; command base name only', () => {
+    assert.deepEqual(byId('lsp-missing@mkt')?.lspServers, [{ name: 'zzls', command: 'zz-missing-ls', commandFound: false }]);
+    assert.deepEqual(byId('lsp-ok@mkt')?.lspServers, [{ name: 'okls', command: 'zz-present-ls', commandFound: true }]);
+    assert.deepEqual(byId('alpha@mkt')?.lspServers, []);
+    assert.ok(!JSON.stringify(inst).includes(SENTINEL));
   });
 
   test('personal skills: disable-model-invocation adds no characters to the listing', () => {
@@ -184,6 +206,8 @@ describe('usage', () => {
     assert.equal(u.mcpCalls['mcp__docs'], 1);
     assert.equal(u.commands['beta:cmd'], 1);
     assert.equal(u.hookRejections['af-controls'], 1);
+    assert.equal(u.lspCalls, 1);
+    assert.equal(u.lspErrors, 0);
   });
 
   test('start context from the transcript — lengths only', async () => {
@@ -201,7 +225,7 @@ describe('usage', () => {
 });
 
 describe('verdicts', async () => {
-  const inst = collectInstalled({ configDir: full.config, claudeJson: full.claudeJson });
+  const inst = collectInstalled({ configDir: full.config, claudeJson: full.claudeJson, findCommand });
   const usage = await collectUsage(files, projects, SINCE);
   const report = buildAudit(inst, usage, { since: SINCE, now: NOW, analyzer: 'test' });
   const unit = (id: string) => report.units.find((u) => u.id === id) as Unit;
@@ -238,6 +262,16 @@ describe('verdicts', async () => {
   test('a third-party hooks-only plugin without conflicts — keep', () => {
     assert.equal(unit('hooksonly@mkt').verdict, 'keep');
     assert.match(unit('hooksonly@mkt').reason, /hooks only/);
+  });
+
+  test('LSP: a missing server binary — remove with the reason; a working server gets the LSP calls — keep', () => {
+    const missing = unit('lsp-missing@mkt');
+    assert.equal(missing.verdict, 'remove');
+    assert.match(missing.reason, /LSP server command not found: zzls \(zz-missing-ls\)/);
+    assert.equal(missing.uses, 0);
+    const ok = unit('lsp-ok@mkt');
+    assert.equal(ok.uses, 1);
+    assert.equal(ok.verdict, 'keep');
   });
 
   test('a personal skill unused for 30 days — remove, with a path to move', () => {
@@ -282,12 +316,13 @@ describe('decide rules', () => {
     version: null,
     enabled: true,
     own: false,
-    parts: { skills: 1, agents: 0, commands: 0, mcpServers: 0, hooks: 0 },
+    parts: { skills: 1, agents: 0, commands: 0, mcpServers: 0, lspServers: 0, hooks: 0 },
     uses: 0,
     usedParts: {},
     unusedParts: [],
     mcpCalls: 0,
     mcpErrors: 0,
+    lspMissing: [],
     hookRejections: 0,
     startupChars: 100,
     hookEvents: [],
@@ -313,7 +348,7 @@ describe('decide rules', () => {
   });
 
   test('MCP errors from the threshold', () => {
-    const mcp = { skills: 0, agents: 0, commands: 0, mcpServers: 1, hooks: 0 };
+    const mcp = { skills: 0, agents: 0, commands: 0, mcpServers: 1, lspServers: 0, hooks: 0 };
     const u = base({ uses: 10, mcpCalls: 10, mcpErrors: 5, parts: mcp });
     decide(u, 30);
     assert.equal(u.verdict, 'review');

@@ -4,6 +4,10 @@ Format — [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), plugin vers
 
 ## [Unreleased]
 
+### Fixed
+
+- `af-metrics` 0.4.1: `plugin-audit` sees LSP servers — from `.lsp.json`, `lspServers` in `plugin.json` and the marketplace entry (plugins with `strict: false` declare them only there, e.g. `typescript-lsp`). It checks whether the server command resolves (PATH or the plugin folder; only the base name is printed) and counts calls of the built-in `LSP` tool. A missing server binary — "remove" (the plugin does nothing); a pure-LSP plugin with no `LSP` calls — "review" (passive diagnostics are not visible in transcripts). Before, such plugins showed as "no components found".
+
 ### Changed
 
 - `af-core` 0.5.0, `af-handoff` 0.3.0, `af-controls` 0.2.0, `af-metrics` 0.4.0: everything the model or the user sees is in English — global rules (plus rule 8: reply in the user's language, code and commits in English), card and handoff templates, skills and their references, eval prompts, hook and script messages, snapshot headings, report texts. `plugin-audit` verdicts are `keep / review / remove`. Behavior is unchanged; inflection-aware hint matching still supports Ukrainian aliases. Existing cards and knowledge records are not touched; `index` regenerates `_topic.md`, `_index.md` and the card's Knowledge section in English.
