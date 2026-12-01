@@ -6,12 +6,15 @@
  *   --inventory          data description in aggregates (the report can be shared for schema analysis)
  *   --since <YYYY-MM-DD> only sessions that started on or after this date
  *   --anonymize          project names → project-1, project-2, …
+ *   --compare-mcp <srv>  A/B: sessions with MCP server <srv> available vs without → compare-<srv>-<date>.json and .md
+ *   --project <label>    with --compare-mcp: only sessions of this project (the last part of cwd)
  *   --config-dir <dir>   Claude Code folder (default CLAUDE_CONFIG_DIR or ~/.claude)
  *   --out <dir>          where to write the report (default ~/ai-foundation-data/metrics)
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
+import { buildComparison, collectAvailability, formatComparison, isValidServer } from '../lib/compare.ts';
 import { buildInventory, formatInventory } from '../lib/inventory.ts';
 import { collectSessions } from '../lib/metrics.ts';
 import { buildReport, formatReport } from '../lib/report.ts';
@@ -22,6 +25,8 @@ const { values } = parseArgs({
     inventory: { type: 'boolean' },
     since: { type: 'string' },
     anonymize: { type: 'boolean' },
+    'compare-mcp': { type: 'string' },
+    project: { type: 'string' },
     'config-dir': { type: 'string' },
     out: { type: 'string' },
   },
@@ -34,6 +39,16 @@ if (values.since !== undefined) {
     process.exit(2);
   }
   since = new Date(values.since).toISOString();
+}
+
+const compareServer = values['compare-mcp'];
+if (compareServer !== undefined && !isValidServer(compareServer)) {
+  console.error('--compare-mcp expects an MCP server name (letters, digits, ".", "_", "-")');
+  process.exit(2);
+}
+if (values.project !== undefined && compareServer === undefined) {
+  console.error('--project works only with --compare-mcp');
+  process.exit(2);
 }
 
 const config = resolveConfigDir(values['config-dir']);
@@ -55,6 +70,15 @@ if (values.inventory) {
   console.log(formatInventory(inv));
   console.log(`\nReport: ${outFile}`);
   console.log('The report contains no texts, paths or project names — it can be shared for schema analysis.');
+} else if (compareServer !== undefined) {
+  const sessions = await collectSessions(files, projectsDir, { since });
+  const arms = await collectAvailability(files, compareServer, new Set(sessions.map((s) => s.sessionId)));
+  const cmp = buildComparison(sessions, arms, { server: compareServer, project: values.project ?? null, since: since ?? null });
+  const base = path.join(outDir, `compare-${compareServer}-${today}`);
+  writeFileSync(`${base}.json`, JSON.stringify({ generatedAt: new Date().toISOString(), analyzer: analyzerName(), ...cmp }, null, 2) + '\n');
+  writeFileSync(`${base}.md`, formatComparison(cmp));
+  console.log(formatComparison(cmp));
+  console.log(`Report: ${base}.md and .json`);
 } else {
   const sessions = await collectSessions(files, projectsDir, { since });
   const report = buildReport(sessions, { anonymize: values.anonymize, analyzer: analyzerName() });
