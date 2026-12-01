@@ -4,6 +4,10 @@ Format — [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), plugin vers
 
 ## [Unreleased]
 
+### Added
+
+- `af-core` 0.6.0: `setup` skill and `scripts/setup.ts` — machine setup for the Claude Code user settings AI Foundation relies on: auto-compact window 300k (`env.CLAUDE_CODE_AUTO_COMPACT_WINDOW`; the 1M default compacts only near ~967k) and transcript retention ≥ 365 days (`cleanupPeriodDays`; the default deletes transcripts after 30 days). Check by default, `--apply` after the user confirms; a backup `settings.json.bak`; an invalid `settings.json` is never written. Only the managed keys are read and printed.
+
 ### Fixed
 
 - `af-metrics` 0.4.1: `plugin-audit` sees LSP servers — from `.lsp.json`, `lspServers` in `plugin.json` and the marketplace entry (plugins with `strict: false` declare them only there, e.g. `typescript-lsp`). It checks whether the server command resolves (PATH or the plugin folder; only the base name is printed) and counts calls of the built-in `LSP` tool. A missing server binary — "remove" (the plugin does nothing); a pure-LSP plugin with no `LSP` calls — "review" (passive diagnostics are not visible in transcripts). Before, such plugins showed as "no components found".
