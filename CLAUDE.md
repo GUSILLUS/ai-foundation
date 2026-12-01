@@ -61,5 +61,5 @@ Read only when the task needs it:
 
 - `docs/vision.md` — what and why: directions, goals, scope, comparison with a friend's materials
 - `docs/tech-start.md` — decisions before the first line of code, environment, checks, stage readiness criteria, comparison with the docs
-- `docs/decisions/` — individual decisions with the "why"; a new decision — a new file (0001 — Claude Code facts, 0002 — metrics baseline, 0003 — code review, 0004 — project context and knowledge base)
+- `docs/decisions/` — individual decisions with the "why"; a new decision — a new file (0001 — Claude Code facts, 0002 — metrics baseline, 0003 — code review, 0004 — project context and knowledge base, 0005 — third-party plugins after the first audit)
 - `docs/install-check.md` — checking installation from the marketplace
