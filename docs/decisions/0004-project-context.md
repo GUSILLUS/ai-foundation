@@ -119,6 +119,8 @@ We build no graph of our own (principle 9). On one project — an A/B with Graph
 
 By default Graphify writes into the repository (`graphify-out/`, `.claude/skills/`, git hooks), so first we check whether all of this can be moved outside the repo. If not — the experiment runs only on a copy. The second candidate is Codebase-Memory, if its license allows commercial work. We do not take GitNexus: the PolyForm Noncommercial license, and `analyze` writes `CLAUDE.md`, `AGENTS.md`, skills and hooks into the repo. We keep the graph if, on the same tasks, it gives fewer tokens and search calls without more edits.
 
+**Update 2026-12-01.** Graphify 0.9.124 was dropped before the A/B: SkillSpector rated it DO_NOT_INSTALL (all 14 criticals were in its tests and the runtime findings looked like false positives, but it needs extra setup to stay out of the repo). The experiment runs on Codebase-Memory (`codebase-memory-mcp` v0.12.1, MIT): one native binary, index in `~/.cache/codebase-memory-mcp`, no telemetry, nothing written into the repo by default. Release verified by SHA-256 and Sigstore; its `install` is not used (it writes skills, profiles and hooks); the MCP server is registered manually at local scope. Code-review-graph and Serena were rejected: both keep their data inside the repository.
+
 ### 8. Global rules
 
 They go in the same SessionStart, since a plugin cannot ship `CLAUDE.md`. Up to 2,000 characters in total.
