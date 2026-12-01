@@ -121,6 +121,8 @@ By default Graphify writes into the repository (`graphify-out/`, `.claude/skills
 
 **Update 2026-12-01.** Graphify 0.9.124 was dropped before the A/B: SkillSpector rated it DO_NOT_INSTALL (all 14 criticals were in its tests and the runtime findings looked like false positives, but it needs extra setup to stay out of the repo). The experiment runs on Codebase-Memory (`codebase-memory-mcp` v0.12.1, MIT): one native binary, index in `~/.cache/codebase-memory-mcp`, no telemetry, nothing written into the repo by default. Release verified by SHA-256 and Sigstore; its `install` is not used (it writes skills, profiles and hooks); the MCP server is registered manually at local scope. Code-review-graph and Serena were rejected: both keep their data inside the repository.
 
+Stage 2 was released without waiting for the result (2026-12-01): the comparison runs on transcripts — `af-metrics` 0.5.0 `analyze-history.ts --compare-mcp <server> --project <label>` splits sessions by whether the server's tools were available and applies this rule (at least 4 sessions per arm). The keep/drop decision is recorded here when there is data.
+
 ### 8. Global rules
 
 They go in the same SessionStart, since a plugin cannot ship `CLAUDE.md`. Up to 2,000 characters in total.

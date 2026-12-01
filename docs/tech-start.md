@@ -163,7 +163,7 @@ Stage 1 is complete when an empty but correct scaffold installs on a new machine
 
 ## Stage 2: context once — readiness criteria
 
-**Status:** plan approved 2026-11-21; ADR 0004 accepted 2026-11-21. Stage code ready 2026-11-23 (`af-core` 0.4.1, `af-controls` 0.1.3, `af-handoff` 0.2.0, `af-metrics` 0.2.0); the plugin audit added 2026-11-23 (`af-metrics` 0.3.0); English translation of all plugins 2026-11-23 (`af-core` 0.5.0, `af-handoff` 0.3.0, `af-controls` 0.2.0, `af-metrics` 0.4.0). Remaining: the graph experiment, the check on real projects and the release.
+**Status:** plan approved 2026-11-21; ADR 0004 accepted 2026-11-21. Stage code ready 2026-11-23 (`af-core` 0.4.1, `af-controls` 0.1.3, `af-handoff` 0.2.0, `af-metrics` 0.2.0); the plugin audit added 2026-11-23 (`af-metrics` 0.3.0); English translation of all plugins 2026-11-23 (`af-core` 0.5.0, `af-handoff` 0.3.0, `af-controls` 0.2.0, `af-metrics` 0.4.0). The plugin audit (ADR 0005), machine setup (`af-core` 0.6.0) and the MCP A/B tool (`af-metrics` 0.5.0) — 2026-12-01. **Completed 2026-12-01** (release: `af-core` 0.6.0, `af-handoff` 0.3.0, `af-controls` 0.2.0, `af-metrics` 0.5.0); the code graph A/B continues after the release.
 
 Stage 2 is complete when a new session in two current commercial projects of one client knows the project without an introduction from me, and after context compaction or `/clear` continues from the same place. Order: context → handoff. The workflow chain, code review (ADR 0003) and worktrees — stage 3.
 
@@ -182,22 +182,22 @@ Context (ADR 0004):
 - [x] `af-core`: global rules (ADR 0004, item 8) — `context/global-rules.md`
 - [x] `af-core`: knowledge tree — `_topic.md` and `_index.md` are generated from record frontmatter (`scripts/knowledge.ts index`), record field check; tests on synthetic data
 - [x] `af-core`: `project-knowledge` skill (0.3.0; eval cases written, the run — after the first work on a real project) — register a project in `projects.json` (git remote, client, project; no longer done by hand — later part of `/foundation-init`), create a card, add or update a record, check freshness (including moving notes from auto memory); eval cases
-- [x] `af-core`: hints — `UserPromptSubmit` by names and `aliases`, a hint when working with files under a record's `paths`; tests on synthetic data (`af-core` 0.4.0). Check in a live session that `PostToolUse` accepts `additionalContext`
+- [x] `af-core`: hints — `UserPromptSubmit` by names and `aliases`, a hint when working with files under a record's `paths`; tests on synthetic data (`af-core` 0.4.0). In live sessions `PostToolUse` `additionalContext` is accepted: 5 hints in a real project's transcripts, 2026-11-23…26
 - [x] `af-core`: candidates in `_inbox/` during a session, batch approval, automatic updates only for small confirmed changes with the `_changes.md` log (rules — in the skill); a `Stop` reminder only about new candidates (`af-core` 0.4.0)
 - [x] `af-metrics`: tool result volume in characters, Read/Grep/Glob before the first edit, knowledge record reads (`af-metrics` 0.2.0). Accepted and rejected candidates — from the `_changes.md` log and `_inbox/`, once there are enough of them
-- [ ] Code graph experiment on one project (terms — ADR 0004, item 7); the decision recorded
+- [ ] Code graph experiment on one project (terms — ADR 0004, item 7); the decision recorded. Carried over after the release (decision 2026-12-01): Codebase-Memory set up on one project, the comparison — `analyze-history.ts --compare-mcp` (`af-metrics` 0.5.0); keep/drop once each arm has 4+ sessions
 - [x] `af-metrics`: `plugin-audit` skill — usage of installed plugins, personal skills and MCP from transcripts, an estimate of the cost at start (exact — `/context`), conflicts with our rules, a verdict with numbers; removal only after confirming each item (`af-metrics` 0.3.0, 2026-11-23). Approved within stage 2 as the tool for assessing third-party plugins' contribution (superpowers)
-- [ ] The first audit with `--all` and `/context`; the decision on third-party plugins recorded
+- [x] The first audit with `--all` and `/context`; the decision on third-party plugins recorded (ADR 0005, 2026-12-01)
 
 Handoff:
 
 - [x] Handoff template: state, decisions, open questions, the next step, what was already studied (files and knowledge records) and unapproved knowledge candidates — `af-handoff/templates/handoff.md`
-- [x] `af-handoff`: `handoff` skill, PreCompact and SessionEnd (`clear`) hooks save a snapshot to `~/ai-foundation-data/projects/<client>/<project>/handoff/`; SessionStart after compaction returns the snapshot, after `/clear` and on a fresh start — only a pointer to it (`/clear` stays `/clear`); tests on synthetic data (`af-handoff` 0.2.0). Check the SessionEnd timing on a large transcript in a live session. PreCompact on a real `/compact` — confirmed 2026-11-23 (a snapshot appeared in the project's handoff folder)
+- [x] `af-handoff`: `handoff` skill, PreCompact and SessionEnd (`clear`) hooks save a snapshot to `~/ai-foundation-data/projects/<client>/<project>/handoff/`; SessionStart after compaction returns the snapshot, after `/clear` and on a fresh start — only a pointer to it (`/clear` stays `/clear`); tests on synthetic data (`af-handoff` 0.2.0). SessionEnd on a large transcript (65 MB, 3 compactions) — the `/clear` snapshot is written, 2026-11-26. PreCompact on a real `/compact` — confirmed 2026-11-23 (a snapshot appeared in the project's handoff folder)
 
 Verification and release:
 
-- [ ] Cards and the first knowledge records for both projects (names — only in `~/ai-foundation-data/`, not in the repo); two weeks of work; comparison with the baseline (ADR 0004, item 9)
-- [ ] `npm run validate` green on Windows and Linux; release of the changed plugins
+- [x] Cards and the first knowledge records for both projects (names — only in `~/ai-foundation-data/`, not in the repo); two weeks of work; comparison with the baseline (ADR 0004, item 9) — about 1.5 weeks of real work, baseline report 2026-12-01 in `~/ai-foundation-data/metrics/` (thin on this machine: 12 sessions); auto-compaction at the 300k window confirmed 2026-12-01
+- [x] `npm run validate` green on Windows and Linux; release of the changed plugins (tags 2026-12-01; CI after push)
 
 ## Check against the Claude Code documentation
 

@@ -47,13 +47,13 @@ Goals: not explaining context again; optimizing responses (quality, format, cost
 
 ## Current state
 
-**Stage 1 "scaffold" completed 20.11.2026, release 0.1.0. Stage 2 "context once" — code ready 23.11.2026, being checked on real projects. The repository is fully in English (30.11.2026).**
+**Stage 1 "scaffold" completed 20.11.2026, release 0.1.0. Stage 2 "context once" completed 01.12.2026 (`af-core` 0.6.0, `af-handoff` 0.3.0, `af-controls` 0.2.0, `af-metrics` 0.5.0); the code graph A/B continues. The repository is fully in English (30.11.2026). Stage 3 direction — ADR 0006.**
 
 - `npm run validate` — 12 checks: manifests, versions (a changed plugin needs a new version), skills (limits, names, links, code blocks), the SessionStart context budget, hooks, `claude plugin validate --strict`, types, shared code, secrets, client and project names (local list only), fixtures, tests. CI green on Windows and Linux.
-- `af-core` 0.5.0 — SessionStart: eight global rules (the eighth — language: reply in the user's language, code and commits in English) and the project card by the registry `~/ai-foundation-data/projects.json` (git remote, worktree, fallback — path); the `project-knowledge` skill (registration, card, knowledge records with sources, stale check, candidates and auto memory — all with approval); hints at knowledge records (prompt by names and `aliases`, files under `paths`); a reminder about new candidates on Stop.
+- `af-core` 0.6.0 — the `setup` skill (auto-compact window 300k, transcript retention ≥ 365 days); SessionStart: eight global rules (the eighth — language: reply in the user's language, code and commits in English) and the project card by the registry `~/ai-foundation-data/projects.json` (git remote, worktree, fallback — path); the `project-knowledge` skill (registration, card, knowledge records with sources, stale check, candidates and auto memory — all with approval); hints at knowledge records (prompt by names and `aliases`, files under `paths`); a reminder about new candidates on Stop.
 - `af-handoff` 0.3.0 — session snapshots from the transcript without a model before compaction and `/clear`; after compaction the snapshot returns, after `/clear` and on a fresh start — only a pointer to it; the `handoff` skill from a template. PreCompact on a real `/compact` — confirmed.
 - `af-controls` 0.2.0 — `env-guard` blocks reading and editing `.env*`; the hook name in the denial reason.
-- `af-metrics` 0.4.0 — the baseline (ADR 0002), our hook denials told apart, tool result volume, Read/Grep/Glob before the first edit, knowledge record reads; the `plugin-audit` skill — an audit of installed plugins, personal skills and MCP (usage, cost at start, conflicts, a `keep / review / remove` verdict; removal only with confirmation), `npm run metrics:audit`.
+- `af-metrics` 0.5.0 — MCP A/B (`--compare-mcp`, ADR 0004 §7); LSP servers in `plugin-audit`; the baseline (ADR 0002), our hook denials told apart, tool result volume, Read/Grep/Glob before the first edit, knowledge record reads; the `plugin-audit` skill — an audit of installed plugins, personal skills and MCP (usage, cost at start, conflicts, a `keep / review / remove` verdict; removal only with confirmation), `npm run metrics:audit`.
 - Real cards for both of the client's projects and the first knowledge records were created by the skill (data — only in `~/ai-foundation-data/`). They are still in Ukrainian; `index` regenerates the generated parts in English. If prompts switch to English, add English `aliases` to records.
 - Session start budget: `af-core` up to ~8,000 characters, `af-handoff` up to ~4,100, up to ~12,000 in total (ADR 0004).
 
@@ -63,13 +63,9 @@ Baseline (10.09–20.11.2026, ADR 0002): 54 sessions, 560 prompts, 19.9 active h
 
 ## Next
 
-- Update the plugins on all machines (`claude plugin marketplace update ai-foundation` + `claude plugin update af-<…>@ai-foundation`), check `/context` after the translation and compare with the numbers above.
-- The first plugin audit: `/af-metrics:plugin-audit --all` in Claude Code, `/context` output; record the decision on third-party plugins (superpowers in particular).
-- Check in a live session: whether Claude Code accepts `additionalContext` from PostToolUse; whether the snapshot before `/clear` makes it on a large transcript.
-- Two weeks of work on both projects with cards, knowledge and handoff; comparison with the baseline (ADR 0004, item 9).
-- Code graph experiment (Graphify, terms — ADR 0004, item 7).
-- Release of the changed plugins (`claude plugin tag`).
-- Stage 3: the workflow chain, code review (ADR 0003), worktrees.
+- Update the plugins on all machines (`claude plugin marketplace update ai-foundation` + `claude plugin update af-<…>@ai-foundation`); run the `af-core` `setup` skill on each machine.
+- Code graph A/B on one project (Codebase-Memory; protocol in `~/ai-foundation-data/experiments/`): 4–5 tasks per arm, then `analyze-history.ts --compare-mcp codebase-memory-mcp --project <label>`; record keep/drop in ADR 0004.
+- Stage 3 (ADR 0006): plan first — lead and worker sessions in worktrees, automatic review, condensed response style after a SkillSpector scan.
 - After stage 2: a new project without code (an interview instead of a scan, a "plan" card, appending a remote, a `personal` client).
 
 ## Open questions and backlog
@@ -80,7 +76,6 @@ Baseline (10.09–20.11.2026, ADR 0002): 54 sessions, 560 prompts, 19.9 active h
 - Tests and fixtures get into the installed plugin.
 - How to store OTel data locally.
 - Which Claude Code alternatives to review periodically via the scout.
-- Raise `cleanupPeriodDays` on all machines so CLI transcripts do not disappear after 30 days.
 
 ## Materials
 

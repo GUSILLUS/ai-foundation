@@ -4,6 +4,10 @@ Format — [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), plugin vers
 
 ## [Unreleased]
 
+## [Stage 2] — 2026-12-01
+
+Released: `af-core` 0.6.0, `af-handoff` 0.3.0, `af-controls` 0.2.0, `af-metrics` 0.5.0.
+
 ### Added
 
 - `af-metrics` 0.5.0: MCP A/B comparison — `analyze-history.ts --compare-mcp <server> [--project <label>]`. Splits sessions by whether the server's tools were available (from `deferred_tools_delta` / `mcp_instructions_delta` attachments in the transcript, no manual log), excludes sessions where it was switched off mid-way and sessions without prompts, and compares medians: tokens, cost, tool calls, Read/Grep/Glob before the first edit, edit rounds, server calls. Verdict by ADR 0004 §7 — `keep` / `drop` / `not enough data` (under 4 sessions per arm). For the code graph experiment.
