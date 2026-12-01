@@ -7,6 +7,7 @@ Format — [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), plugin vers
 ### Added
 
 - `af-core` 0.6.0: `setup` skill and `scripts/setup.ts` — machine setup for the Claude Code user settings AI Foundation relies on: auto-compact window 300k (`env.CLAUDE_CODE_AUTO_COMPACT_WINDOW`; the 1M default compacts only near ~967k) and transcript retention ≥ 365 days (`cleanupPeriodDays`; the default deletes transcripts after 30 days). Check by default, `--apply` after the user confirms; a backup `settings.json.bak`; an invalid `settings.json` is never written. Only the managed keys are read and printed.
+- Docs: ADR 0005 (third-party plugins after the first audit), ADR 0006 (Stage 3 direction: lead and worker sessions, automatic review with passes chosen from the diff, response style).
 
 ### Fixed
 
