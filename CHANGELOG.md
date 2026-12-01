@@ -4,6 +4,10 @@ Format — [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), plugin vers
 
 ## [Unreleased]
 
+### Fixed
+
+- `af-core` 0.6.1: global rule 8 (language) — a bare slash command (`/af-core:setup`) has no words to take the language from, and the agent picked the language of the Ukrainian project card. Now: the language of the user's own words; with none — their previous message's language, otherwise English; never from the card, knowledge or tool output.
+
 ## [Stage 2] — 2026-12-01
 
 Released: `af-core` 0.6.0, `af-handoff` 0.3.0, `af-controls` 0.2.0, `af-metrics` 0.5.0.

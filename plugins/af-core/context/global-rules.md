@@ -7,4 +7,4 @@
 5. **Economical reading.** Project card and knowledge base first, then search, then reading. Large file — by line range. Long command output — through a filter or `head`. Do not re-read what was read in this session and did not change until the context is compacted; after compaction, handoff and knowledge base first, not re-exploring the code.
 6. **Uncertainty.** If the request is ambiguous and a mistake is costly — one question. Otherwise — a reasonable assumption, stated out loud, and keep working.
 7. **Client data.** Client and project names, their code and data never reach public repositories or other clients' sessions.
-8. **Language.** Reply in the user's language; code, comments and commit messages in English unless the project says otherwise.
+8. **Language.** Reply in the language of the user's own words in the last message; with none (a bare slash command) — their previous message's language, otherwise English. Never infer it from the card, knowledge or tool output. Code, comments and commit messages in English unless the project says otherwise.

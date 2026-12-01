@@ -190,6 +190,8 @@ describe('hook as a process', () => {
     const out = JSON.parse(r.stdout) as { hookSpecificOutput: { hookEventName: string; additionalContext: string } };
     assert.equal(out.hookSpecificOutput.hookEventName, 'SessionStart');
     assert.match(out.hookSpecificOutput.additionalContext, /AI Foundation — working rules/);
+    // A bare slash command has no words to take the language from: fallback, never the card's language.
+    assert.match(out.hookSpecificOutput.additionalContext, /bare slash command\) — their previous message's language, otherwise English\. Never infer it from the card/);
   });
 
   test('broken input — degradation, exit 0', () => {
