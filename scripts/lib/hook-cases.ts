@@ -4,15 +4,15 @@
  * A corpus is a JSONL file, one case per line:
  *   {"name":"…","stdin":{…}|"raw text","expect":"allow|deny|degraded|context|block","rule":"…","text":"…",
  *    "env":{"HC_TERMINAL_ID":"t1"},"hc":{"get":{…}},"files":{"@HOME@/.claude/settings.json":"…"}}
- * Placeholders `@HOME@` and `@TMP@` in stdin, env and files are replaced by a temporary home and temp folder.
- * Both live under the OS temp folder, which the guard treats as scratch space on Linux: a case that expects a
- * denial for a path must use an absolute path outside it (e.g. `/work/…` with `worktreeDir` set through `files`).
+ * Placeholders `@HOME@` and `@TMP@` in stdin, env and files are replaced by a sandbox home and temp folder.
+ * The sandbox is created outside `/tmp` (in `$XDG_CACHE_HOME` or `~/.cache` on POSIX): the guard treats
+ * `/tmp` as scratch space, so a home under it would make every `@HOME@` path look allowed.
  * `hc` — canned JSON per `hc` subcommand, served by a stub `hc` on PATH (POSIX only; such cases are
  * skipped on Windows). Each case runs the hook as a child process with a fresh sandbox.
  */
 import { spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 
 export interface HookCase {
@@ -52,9 +52,18 @@ function substitute<T>(v: T, home: string, tmp: string): T {
   return JSON.parse(s) as T;
 }
 
+/** Where sandboxes go: never under `/tmp` on POSIX (see the header). */
+export function sandboxRoot(env: NodeJS.ProcessEnv = process.env): string {
+  if (process.platform === 'win32') return tmpdir();
+  const root = path.join(env.XDG_CACHE_HOME || path.join(homedir(), '.cache'), 'af-hook-cases');
+  if (root === '/tmp' || root.startsWith('/tmp/')) throw new Error(`hook case sandbox ${root} is under /tmp, which the guard always allows; set XDG_CACHE_HOME elsewhere`);
+  mkdirSync(root, { recursive: true });
+  return root;
+}
+
 export function runCase(hook: string, c: HookCase): CaseResult {
   if (c.hc && process.platform === 'win32') return { name: c.name, ok: true, skipped: 'hc stub is POSIX-only', detail: '' };
-  const sandbox = mkdtempSync(path.join(tmpdir(), 'af-case-'));
+  const sandbox = mkdtempSync(path.join(sandboxRoot(), 'af-case-'));
   try {
     const home = path.join(sandbox, 'home');
     const tmp = path.join(sandbox, 'tmp');

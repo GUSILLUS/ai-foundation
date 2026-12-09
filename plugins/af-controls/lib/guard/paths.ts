@@ -54,6 +54,24 @@ export function isInside(p: string, dir: string): boolean {
   return a === b || a.startsWith(b.endsWith('/') ? b : `${b}/`);
 }
 
+/** Token and credential files in the home folder (relative to it). */
+const HOME_CREDENTIALS = [
+  '.aws/credentials',
+  '.claude/.credentials.json',
+  '.config/gh/hosts.yml',
+  '.docker/config.json',
+  '.kube/config',
+  '.npmrc',
+  '.pypirc',
+  '.yarnrc.yml',
+  '.config/gcloud/application_default_credentials.json',
+  '.azure/accessTokens.json',
+  '.azure/msal_token_cache.json',
+  '.terraform.d/credentials.tfrc.json',
+  '.config/hub',
+];
+/** Folders in the home folder that hold only keys and tokens. */
+const HOME_CREDENTIAL_DIRS = ['.gnupg', '.password-store', '.config/gcloud/legacy_credentials', '.config/sops/age'];
 const ENV_SAFE = new Set(['example', 'sample', 'template', 'dist', 'defaults']);
 const KEY_EXT = /\.(pem|key|p12|pfx)$/i;
 
@@ -69,12 +87,23 @@ export function secretKind(resolved: string, ctx: PathContext): string | null {
   if (KEY_EXT.test(base)) return 'key or certificate';
   if (base === 'keys.txt' && (parent === 'age' || parent === '.age')) return 'age key file';
   if (isInside(resolved, `${ctx.home}/.config/ai-foundation/secrets`)) return 'AI Foundation secrets folder';
+  if (base === '.git-credentials' || base === '.netrc' || base === '_netrc' || base === '.pgpass') return 'credentials file';
+  if (/^\/proc\/[^/]+\/environ$/.test(resolved)) return 'process environment';
+  if (/\.(jks|keystore)$/i.test(base)) return 'key store';
+  for (const f of HOME_CREDENTIALS) if (resolved === `${ctx.home}/${f}`) return 'credentials file';
+  for (const d of HOME_CREDENTIAL_DIRS) if (isInside(resolved, `${ctx.home}/${d}`)) return 'credentials file';
   return null;
 }
 
 /** Folders a worker may write to besides its worktree (stage-3-plan §7, `worktree-scope`). */
-export function scratchDirs(ctx: PathContext, env: NodeJS.ProcessEnv, dataDir: string): string[] {
-  const dirs = ['/tmp', norm(tmpdir()), `${ctx.home}/.claude/projects`, norm(dataDir)];
+export function scratchDirs(ctx: PathContext, env: NodeJS.ProcessEnv): string[] {
+  const dirs = ['/tmp', norm(tmpdir()), `${ctx.home}/.claude/projects`];
   if (env.TMPDIR) dirs.push(norm(env.TMPDIR));
   return dirs;
+}
+
+/** A handoff file of any project in the data folder — the only part of it a worker may write (not the registry, config or knowledge). */
+export function isHandoffPath(resolved: string, dataDir: string): boolean {
+  const root = norm(dataDir);
+  return isInside(resolved, root) && resolved.slice(root.length).split('/').includes('handoff');
 }

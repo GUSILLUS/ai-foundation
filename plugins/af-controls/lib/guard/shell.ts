@@ -216,3 +216,69 @@ export function pathCandidates(words: string[]): string[] {
   }
   return out;
 }
+
+const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh', 'fish']);
+
+/**
+ * The script a command runs as a string, if any: `bash -c '<script>'` (also `-lc`, `-ec`), `eval <words>`.
+ * Its commands are checked like top-level ones, so `bash -c "cat .env"` is not a way around a rule.
+ */
+export function nestedScript(words: string[]): string | undefined {
+  const prog = programName(words[0]);
+  if (prog === 'eval') return words.slice(1).join(' ') || undefined;
+  if (!SHELLS.has(prog)) return undefined;
+  for (let i = 1; i < words.length; i++) {
+    const w = words[i]!;
+    if (!w.startsWith('-')) return undefined; // `bash script.sh`: a file, not a string
+    if (/^-[A-Za-z]*c[A-Za-z]*$/.test(w)) return words[i + 1];
+  }
+  return undefined;
+}
+
+/** Command words of every segment, nested `sh -c` / `eval` scripts included (up to three levels). */
+export function allCommands(cmd: string, depth = 0): string[][] {
+  const out: string[][] = [];
+  for (const seg of splitSegments(stripHeredocs(cmd))) {
+    const words = commandWords(seg);
+    if (words.length) out.push(words);
+    const inner = nestedScript(words);
+    if (inner !== undefined && depth < 3) out.push(...allCommands(inner, depth + 1));
+  }
+  return out;
+}
+
+/** Raw segments (keywords and assignments dropped, wrappers kept), nested scripts included. */
+export function allRawSegments(cmd: string, depth = 0): string[][] {
+  const out: string[][] = [];
+  for (const seg of splitSegments(stripHeredocs(cmd))) {
+    let i = 0;
+    while (i < seg.length && (KEYWORDS.has(seg[i]!) || ASSIGNMENT.test(seg[i]!))) i++;
+    if (i < seg.length) out.push(seg.slice(i));
+    const inner = nestedScript(commandWords(seg));
+    if (inner !== undefined && depth < 3) out.push(...allRawSegments(inner, depth + 1));
+  }
+  return out;
+}
+
+/** Files a segment writes through a redirection: `> f`, `>> f`, `1>f`, `&> f`. */
+export function redirectTargets(words: string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < words.length; i++) {
+    const m = /^(\d*|&)>>?(.*)$/.exec(words[i]!);
+    if (!m || m[2]!.startsWith('&')) continue; // `2>&1` duplicates a descriptor
+    const target = m[2] || words[i + 1];
+    if (target) out.push(target);
+  }
+  return out;
+}
+
+/** The command itself and every script nested in it with `sh -c` / `eval` (up to three levels). */
+export function allScripts(cmd: string, depth = 0): string[] {
+  const out = [cmd];
+  if (depth >= 3) return out;
+  for (const seg of splitSegments(stripHeredocs(cmd))) {
+    const inner = nestedScript(commandWords(seg));
+    if (inner !== undefined) out.push(...allScripts(inner, depth + 1));
+  }
+  return out;
+}

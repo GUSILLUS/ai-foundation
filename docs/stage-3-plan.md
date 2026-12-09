@@ -96,18 +96,20 @@ First measurement (2026-12-09, Linux file system): node start-up 14 ms, every ho
 
 | Rule | Tools | Denies | Allows |
 | --- | --- | --- | --- |
-| `secrets-file` | Read, Edit, Write, MultiEdit, NotebookEdit | `.env`, `.env.*`, `*.env`, `.envrc`; private SSH keys `~/.ssh/id_*`; `*.pem`, `*.key`, `*.p12`, `*.pfx`; age `keys.txt`; anything under `~/.config/ai-foundation/secrets/` | `.env.example`, `.sample`, `.template`, `.dist`, `.defaults`; `*.pub` |
+| `secrets-file` | Read, Edit, Write, MultiEdit, NotebookEdit | env files, private keys and key stores, `.netrc`/`.pgpass`/`.git-credentials`, `/proc/*/environ`, home-folder token files (AWS, Claude, gh, Docker, kube, npm, PyPI, gcloud, Azure, Terraform), `~/.gnupg/`, `~/.password-store/`, `~/.config/ai-foundation/secrets/` (full list — `af-controls/README.md`) | `.env.example`, `.sample`, `.template`, `.dist`, `.defaults`; `*.pub` |
 | `secrets-bash` | Bash | a command whose tokens resolve to a secret file (rules above), including RTK-rewritten commands | the same files' allowed forms |
-| `secret-command` | Bash | password-manager reads from `guard.secretCommands` (defaults cover `pass`/`gopass show`, `op read`/`op item get`, `bw get`/`unlock`/`export`); the reason says to ask me to run it with `!` | other subcommands (`pass ls`, `op whoami`) |
-| `managed-config` | Edit, Write, MultiEdit | edits of `~/.claude/settings.json` that touch keys `setup` manages (`env.CLAUDE_CODE_AUTO_COMPACT_WINDOW`, `cleanupPeriodDays`, the deny rules below); any edit under `~/.claude/plugins/cache/` (installed copies, lost on update) | other settings keys |
-| `worktree-scope` | Edit, Write, MultiEdit, NotebookEdit | in a herdr terminal whose `cwd` is inside `worktreeDir/<repo>/<name>`: paths outside that worktree | the worktree, `/tmp`, `$TMPDIR`, `~/.claude/projects`, `~/ai-foundation-data` |
-| `sleep-poll` | Bash | a foreground `while`/`until` loop containing `sleep` | the same with `run_in_background`; loops inside a heredoc |
+| `secret-command` | Bash | commands that print secrets from `guard.secretCommands` (password managers, decryption, cloud secret and token reads, `kubectl get secret`, `gh auth token`, …); flags match anywhere, other words as a positional run; a config list extends the defaults; the reason says to ask me to run it with `!` | `guard.secretCommandsAllow` (`pass ls`, …), other subcommands |
+| `secret-env` | Bash | environment dumps (`env`, `printenv`, `export -p`, bare `set`) and `echo` of a token-named variable | `env VAR=1 cmd`, `printenv PATH`, using a token variable in a command |
+| `managed-config` | Edit, Write, MultiEdit, Bash | changes to what any Claude Code settings file grants (hooks, `disableAllHooks`, `permissions` except adding deny/ask entries, plugins, marketplaces, MCP approval and helper-command keys, keys `setup` manages) — the edit is replayed and compared; MCP servers in `~/.claude.json` / `.mcp.json`; any edit under `~/.claude/hooks/`, `~/.claude/plugins/cache/`, of `harness.json`; Bash writes to those files | other settings keys; reading and copying out |
+| `worktree-scope` | Edit, Write, MultiEdit, NotebookEdit | in a herdr terminal whose `cwd` is inside `worktreeDir/<repo>/<name>`: paths outside that worktree | the worktree, `/tmp`, `$TMPDIR`, `~/.claude/projects`, handoff folders in `~/ai-foundation-data` |
+| `sleep-poll` | Bash | a foreground `while`/`until`/`for` loop containing `sleep`, also inside `bash -c` | the same with `run_in_background`; loops inside a heredoc |
 | `hc-run` | Bash | `hc run` of a Claude program or role template without `--rm`; with `--no-parent`; with `--on <machine>`; a `herdr.space` label from a shell expansion, or one that is neither `wt-…` nor this terminal's own space (read with `hc get`; herdr unreachable → degrade); `herdr.space` without `herdr.tab` | correct calls; non-Claude programs |
 | `hc-send` | Bash | `hc send <t> /<word>` — it arrives as chat text, not a slash command; the reason gives the close command (§9) instead of `/exit` | plain text messages |
 | `agent-in-herdr` | Agent | only with `guard.agentInHerdr` on: the built-in Agent tool in a herdr **lead** session (§8), with the command to start a visible worker or a read-only helper tab | outside herdr; in workers (they may not start anything anyway) |
 
-### Shell parser (shared by `secrets-bash`, `secret-command`, `sleep-poll`, `hc-run`, `hc-send`)
+### Shell parser (shared by `secrets-bash`, `secret-command`, `secret-env`, `managed-config`, `sleep-poll`, `hc-run`, `hc-send`)
 
+0. Scripts of `sh -c '…'`, `bash -lc`, `eval` are read as commands too (three levels).
 1. Drop heredoc bodies (`<<EOF … EOF`, `<<-`, quoted markers) — they are text, not commands.
 2. Split into segments on `;`, `|`, `&`, `&&`, `||` outside quotes; inside single quotes nothing is special, a backslash escapes outside them.
 3. Tokenize each segment; drop leading keywords, assignments and wrappers (`sudo`, `env`, `timeout`, `xargs`, … with their own options); split `key=value` tokens; drop the filter argument of `jq` (but keep `-f <file>`) and the values of `--exclude`, `--exclude-dir`, `--ignore`, `--ignore-dir`, `--include`, `--glob`, `-g`, `-name`, `-iname`, `-path` — they are patterns, not paths. Words with spaces (commit messages) are not paths. `$(…)` and backticks open their own segments.
@@ -115,7 +117,7 @@ First measurement (2026-12-09, Linux file system): node start-up 14 ms, every ho
 
 ### Built-in deny rules (G7, step 1)
 
-The `setup` skill proposes — and writes after my yes — `permissions.deny` entries for force push, `git reset --hard`, `git clean -f/-d/-x`, `git branch -D`, `npm publish` and `rm -rf` / `rm -fr` by absolute path, in `~` or above the working folder (exact list — `shared/managed-settings.ts`; a `*` in the middle covers flags written later). "Outside the working tree" is not expressible as a pattern; an absolute path is the closest — a relative `rm -rf` inside the tree still runs. The guard covers only what these patterns cannot express and keeps the agent from editing them (`managed-config`).
+The `setup` skill proposes — and writes after my yes — `permissions.deny` entries for force push, `git reset --hard`, `git clean -f/-d/-x`, `git branch -D`, `npm publish` and `rm -rf` / `rm -fr` by absolute path, in `~` or above the working folder (exact list — `shared/managed-settings.ts`; a `*` in the middle covers flags written later). "Outside the working tree" is not expressible as a pattern; an absolute path is the closest — a relative `rm -rf` inside the tree still runs. The guard covers only what these patterns cannot express and keeps the agent from editing them or widening its own permissions (`managed-config`).
 
 ### Case corpus (T4)
 
@@ -127,7 +129,7 @@ The `setup` skill proposes — and writes after my yes — `permissions.deny` en
 {"name":"garbage stdin degrades","event":"PreToolUse","stdin":"not json{","expect":"degraded"}
 ```
 
-`expect`: `allow`, `deny`, `degraded`, `context`, `block`; optional `rule` (on an allow case it names the twin), `text`, `env` (e.g. `HC_TERMINAL_ID`), `hc` (canned JSON per subcommand for the stub), `files` (written into the sandbox first), placeholders `@HOME@`, `@TMP@`. One runner (`scripts/lib/hook-cases.ts`) feeds each line to the hook in a child process with a temp `HOME`; each plugin's test calls it for its own corpus. Every deny has an allow twin; every hook has a garbage-stdin case. The existing `env-guard` fixtures become cases. `hc` calls are tested with a stub `hc` on `PATH` that records its arguments and prints canned JSON — no herdr needed in CI.
+`expect`: `allow`, `deny`, `degraded`, `context`, `block`; optional `rule` (on an allow case it names the twin), `text`, `env` (e.g. `HC_TERMINAL_ID`), `hc` (canned JSON per subcommand for the stub), `files` (written into the sandbox first), placeholders `@HOME@`, `@TMP@`. One runner (`scripts/lib/hook-cases.ts`) feeds each line to the hook in a child process with a sandbox `HOME` outside `/tmp` (which the guard allows); each plugin's test calls it for its own corpus. Every deny has an allow twin; every hook has a garbage-stdin case. The existing `env-guard` fixtures become cases. `hc` calls are tested with a stub `hc` on `PATH` that records its arguments and prints canned JSON — no herdr needed in CI.
 
 ## 8. Lead and workers on herdr (T6–T9, T15)
 

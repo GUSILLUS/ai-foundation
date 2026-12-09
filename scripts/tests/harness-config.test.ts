@@ -39,9 +39,14 @@ test('wrong types, non-positive numbers and malformed lists keep the defaults', 
   assert.deepEqual(c.guard.secretCommands, DEFAULT_CONFIG.guard.secretCommands);
 });
 
-test('a valid custom secretCommands list replaces the default', () => {
-  const c = loadHarnessConfig(withFile(JSON.stringify({ guard: { secretCommands: [['vault', 'kv', 'get']] } })));
-  assert.deepEqual(c.guard.secretCommands, [['vault', 'kv', 'get']]);
+test('a valid custom secretCommands list extends the defaults, without duplicates', () => {
+  const c = loadHarnessConfig(withFile(JSON.stringify({ guard: { secretCommands: [['vault', 'kv', 'get'], ['mytool', 'reveal']] } })));
+  assert.deepEqual(c.guard.secretCommands, [...DEFAULT_CONFIG.guard.secretCommands, ['mytool', 'reveal']]);
+});
+
+test('an empty list from the file keeps the defaults', () => {
+  const c = loadHarnessConfig(withFile(JSON.stringify({ guard: { secretCommands: [] } })));
+  assert.deepEqual(c.guard.secretCommands, DEFAULT_CONFIG.guard.secretCommands);
 });
 
 test('expandHome', () => {

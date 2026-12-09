@@ -16,8 +16,13 @@ export interface HarnessConfig {
   worktreeDir: string;
   handoff: { warnTokens: number; strongTokens: number; toolOutputTokens: number; restart: boolean };
   guard: {
-    /** Password-manager read commands the guard denies, as word prefixes: `["op", "read"]`. */
+    /**
+     * Commands that print secrets, as word prefixes: `["op", "read"]`. Words that start with `-` match a flag
+     * anywhere in the command (`["gpg", "--decrypt"]`); the other words match a run of its positional words.
+     */
     secretCommands: string[][];
+    /** Exceptions: a command whose program and first positional words match one of these is allowed (`["pass", "ls"]`). */
+    secretCommandsAllow: string[][];
     /** Deny the built-in Agent tool in a herdr lead session (`agent-in-herdr`). Off until lead and workers exist (plan step 3). */
     agentInHerdr: boolean;
   };
@@ -30,13 +35,68 @@ export const DEFAULT_CONFIG: HarnessConfig = {
   handoff: { warnTokens: 150_000, strongTokens: 230_000, toolOutputTokens: 350_000, restart: false },
   guard: {
     secretCommands: [
-      ['pass', 'show'],
-      ['gopass', 'show'],
+      ['pass'],
+      ['gopass'],
       ['op', 'read'],
       ['op', 'item', 'get'],
+      ['op', 'document', 'get'],
+      ['op', 'run'],
+      ['op', 'inject'],
+      ['op', 'signin'],
       ['bw', 'get'],
+      ['bw', 'list'],
       ['bw', 'unlock'],
+      ['bw', 'login'],
       ['bw', 'export'],
+      ['secret-tool', 'lookup'],
+      ['secret-tool', 'search'],
+      ['security', 'find-generic-password'],
+      ['security', 'find-internet-password'],
+      ['gpg', '-d'],
+      ['gpg', '--decrypt'],
+      ['age', '-d'],
+      ['age', '--decrypt'],
+      ['sops', '-d'],
+      ['sops', '--decrypt'],
+      ['sops', 'exec-env'],
+      ['sops', 'exec-file'],
+      ['ansible-vault', 'view'],
+      ['ansible-vault', 'decrypt'],
+      ['vault', 'kv', 'get'],
+      ['vault', 'read'],
+      ['vault', 'print', 'token'],
+      ['aws', 'secretsmanager', 'get-secret-value'],
+      ['aws', 'ssm', 'get-parameter', '--with-decryption'],
+      ['aws', 'ssm', 'get-parameters', '--with-decryption'],
+      ['aws', 'ssm', 'get-parameters-by-path', '--with-decryption'],
+      ['aws', 'configure', 'get'],
+      ['aws', 'configure', 'export-credentials'],
+      ['aws', 'sts', 'get-session-token'],
+      ['aws', 'ecr', 'get-login-password'],
+      ['gcloud', 'secrets', 'versions', 'access'],
+      ['gcloud', 'auth', 'print-access-token'],
+      ['gcloud', 'auth', 'print-identity-token'],
+      ['gcloud', 'auth', 'application-default', 'print-access-token'],
+      ['az', 'keyvault', 'secret', 'show'],
+      ['az', 'account', 'get-access-token'],
+      ['kubectl', 'get', 'secret'],
+      ['kubectl', 'get', 'secrets'],
+      ['doppler', 'secrets'],
+      ['infisical', 'secrets'],
+      ['infisical', 'export'],
+      ['heroku', 'config'],
+      ['heroku', 'auth:token'],
+      ['railway', 'variables'],
+      ['gh', 'auth', 'token'],
+      ['gh', 'auth', 'status', '--show-token'],
+      ['gh', 'auth', 'status', '-t'],
+      ['git', 'credential', 'fill'],
+    ],
+    secretCommandsAllow: [
+      ...['ls', 'list', 'find', 'search', 'init', 'git', 'rm', 'mv', 'cp', 'version', 'help', 'sync', 'config'].flatMap((sub) => [
+        ['pass', sub],
+        ['gopass', sub],
+      ]),
     ],
     agentInHerdr: false,
   },
@@ -69,7 +129,10 @@ function merge<T>(def: T, raw: unknown): T {
   if (Array.isArray(def)) {
     if (!Array.isArray(raw)) return def;
     const ok = raw.every((x) => Array.isArray(x) && x.length > 0 && x.every((w) => typeof w === 'string' && w !== ''));
-    return (ok ? raw : def) as T;
+    if (!ok) return def;
+    // Lists from the file extend the shipped ones: a config cannot drop a default by accident (exceptions go in `…Allow`).
+    const seen = new Set(def.map((x) => JSON.stringify(x)));
+    return [...def, ...raw.filter((x) => !seen.has(JSON.stringify(x)))] as T;
   }
   if (typeof def === 'number') return (typeof raw === 'number' && Number.isFinite(raw) && raw > 0 ? raw : def) as T;
   return (typeof raw === typeof def ? raw : def) as T;

@@ -21,6 +21,10 @@ Format — [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), plugin vers
 - Removed `docs/ai-foundation-handoff.md`: everything in it lives in `CLAUDE.md`, `docs/tech-start.md`, `docs/vision.md` and ADR 0008; the `/context` numbers moved to ADR 0004.
 - `docs/setup-wsl-herdr.md` — a step-by-step checklist for moving daily work to WSL2 and setting up herdr (ADR 0008, T16, T15), with a results table.
 
+### Changed
+
+- `af-controls` guard hardened after a side-by-side review with the source harness's guard (ADR 0008) — `af-controls` 0.3.0, unreleased: scripts of `sh -c` / `bash -lc` / `eval` are checked like top-level commands; `secrets-file` covers home-folder token files (AWS, Claude credentials, gh, Docker, kube, npm, PyPI, gcloud, Azure, Terraform), `.netrc`, `.pgpass`, `.git-credentials`, key stores, `/proc/*/environ`, `~/.gnupg/`; `secret-command` defaults cover any `pass`/`gopass` entry (with `guard.secretCommandsAllow` for `ls`, `find`, …), decryption tools, cloud secret and token reads, `kubectl get secret`, `gh auth token`, with flags matched anywhere; config lists extend the defaults instead of replacing them; new `secret-env` rule for environment dumps and echoing token variables; `managed-config` replays an edit and denies changes to what any Claude Code settings file grants (hooks, `disableAllHooks`, permissions except new deny/ask entries, plugins, marketplaces, MCP approvals, helper commands), MCP servers in `~/.claude.json` and `.mcp.json`, edits under `~/.claude/hooks/` and of `harness.json`, and shell writes to those files; `worktree-scope` lets a worker write only handoff folders of the data folder; `sleep-poll` catches `for` loops and nested scripts; `hc run` / `hc send` options parsed as in `hc` 0.1.23, `env A=1 claude` recognized, label checks for every program. The case runner keeps its sandbox outside `/tmp`. 58 new cases (135 in all).
+
 ### Fixed
 
 - `af-controls` guard: an `hc` error object (`{"error":…}`) is no longer read as a terminal without a parent (a lead); the rule degrades instead. Checked against herdr-core 0.1.23.

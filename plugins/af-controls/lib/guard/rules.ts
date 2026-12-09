@@ -6,11 +6,11 @@ import { readFileSync } from 'node:fs';
 import { expandHome, loadHarnessConfig } from '../shared/harness-config.ts';
 import type { HarnessConfig } from '../shared/harness-config.ts';
 import { herdrTerminal } from '../shared/hook-runtime.ts';
-import { DENY_RULES, MANAGED_KEYS } from '../shared/managed-settings.ts';
+import { MANAGED_KEYS } from '../shared/managed-settings.ts';
 import { dataDir } from '../shared/project-registry.ts';
 import { isWorker, terminalInfo, type TerminalInfo } from './herdr.ts';
-import { isInside, norm, pathContext, resolvePath, scratchDirs, secretKind, type PathContext } from './paths.ts';
-import { commandWords, pathCandidates, programName, splitSegments, stripHeredocs } from './shell.ts';
+import { isHandoffPath, isInside, norm, pathContext, resolvePath, scratchDirs, secretKind, type PathContext } from './paths.ts';
+import { allCommands, allRawSegments, allScripts, commandWords, pathCandidates, programName, redirectTargets, splitSegments, stripHeredocs } from './shell.ts';
 
 export interface Call {
   tool: string;
@@ -59,10 +59,15 @@ export const targetPath = (call: Call): string | undefined => {
   return typeof v === 'string' && v ? v : undefined;
 };
 
-/** Segments of a Bash command with keywords and wrappers dropped; heredoc bodies removed. */
+/** Commands of a Bash call (keywords and wrappers dropped, heredoc bodies removed, `sh -c` / `eval` scripts included). */
 function bashCommands(call: Call): string[][] {
   const cmd = call.input.command;
-  return typeof cmd === 'string' ? splitSegments(stripHeredocs(cmd)).map(commandWords).filter((w) => w.length > 0) : [];
+  return typeof cmd === 'string' ? allCommands(cmd) : [];
+}
+
+function rawSegments(call: Call): string[][] {
+  const cmd = call.input.command;
+  return typeof cmd === 'string' ? allRawSegments(cmd) : [];
 }
 
 const a = (kind: string) => (/^[aeiou]/i.test(kind) ? `an ${kind}` : `a ${kind}`);
@@ -97,17 +102,66 @@ export const secretsBash: Rule = (call) => {
 
 // ---------- secret-command ----------
 
+/**
+ * Whether `words` (program first) match a secret-command prefix: the program, every flag word of the
+ * prefix present anywhere, and its other words as a contiguous run of the positional words.
+ */
+export function matchesPrefix(words: string[], prefix: string[]): boolean {
+  if (prefix.length === 0 || programName(words[0]) !== prefix[0]) return false;
+  const args = words.slice(1);
+  const flags = new Set(args.filter((w) => w.startsWith('-')).map((w) => w.split('=')[0]!));
+  const positional = args.filter((w) => !w.startsWith('-'));
+  const want = prefix.slice(1);
+  if (!want.filter((w) => w.startsWith('-')).every((f) => flags.has(f))) return false;
+  const run = want.filter((w) => !w.startsWith('-'));
+  if (run.length === 0) return true;
+  for (let k = 0; k + run.length <= positional.length; k++) if (run.every((w, n) => positional[k + n] === w)) return true;
+  return false;
+}
+
+/** An exception matches the program and the first positional words exactly. */
+function matchesAllow(words: string[], allow: string[]): boolean {
+  if (allow.length === 0 || programName(words[0]) !== allow[0]) return false;
+  const positional = words.slice(1).filter((w) => !w.startsWith('-'));
+  return allow.slice(1).every((w, n) => positional[n] === w);
+}
+
 export const secretCommand: Rule = (call) => {
   if (call.tool !== 'Bash') return null;
+  const { secretCommands, secretCommandsAllow } = call.config.guard;
   for (const words of bashCommands(call)) {
-    const prog = programName(words[0]);
-    for (const prefix of call.config.guard.secretCommands) {
-      if (prefix.length === 0 || prefix[0] !== prog) continue;
-      const rest = words.slice(1).filter((w) => !w.startsWith('-'));
-      if (prefix.slice(1).every((p, i) => rest[i] === p)) {
-        return { rule: 'secret-command', reason: `secret-command: \`${prefix.join(' ')}\` prints a secret. ${ASK_ME}` };
-      }
+    if (secretCommandsAllow.some((a) => matchesAllow(words, a))) continue;
+    if ((programName(words[0]) === 'pass' || programName(words[0]) === 'gopass') && words.length === 1) continue; // bare: lists entry names
+    const hit = secretCommands.find((p) => matchesPrefix(words, p));
+    if (hit) return { rule: 'secret-command', reason: `secret-command: \`${hit.join(' ')}\` prints a secret. ${ASK_ME}` };
+  }
+  return null;
+};
+
+// ---------- secret-env ----------
+
+const SECRET_VAR = /\$\{?[A-Za-z0-9_]*(TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|PRIVATE_?KEY|CREDENTIAL|ACCESS_?KEY)[A-Za-z0-9_]*\}?/i;
+const ENV_FLAGS_ONLY = /^(-[0iv]+|--null|--ignore-environment|--debug|-u|--unset)$/;
+
+/** Dumps of the environment (`env`, `printenv`, `export -p`, bare `set`) and printing a secret-looking variable. */
+export const secretEnv: Rule = (call) => {
+  if (call.tool !== 'Bash') return null;
+  const deny = (what: string): Denial => ({
+    rule: 'secret-env',
+    reason: `secret-env: ${what} — environment variables hold tokens and must not reach the context. Check one variable by name with \`[ -n "$NAME" ] && echo set\`, or ${ASK_ME.charAt(0).toLowerCase()}${ASK_ME.slice(1)}`,
+  });
+  for (const seg of rawSegments(call)) {
+    const prog = programName(seg[0]);
+    const rest = seg.slice(1);
+    if (prog === 'env') {
+      let k = 0;
+      while (k < rest.length && (ENV_FLAGS_ONLY.test(rest[k]!) || /^[A-Za-z_][A-Za-z0-9_]*=/.test(rest[k]!))) k += rest[k] === '-u' || rest[k] === '--unset' ? 2 : 1;
+      if (k >= rest.length) return deny('`env` without a command prints the whole environment');
     }
+    if (prog === 'printenv' && (rest.length === 0 || rest.some((w) => SECRET_VAR.test(`$${w}`)))) return deny('`printenv` prints environment values');
+    if ((prog === 'export' || prog === 'declare' || prog === 'typeset') && (rest.length === 0 || rest.every((w) => /^-[pxr]+$/.test(w)))) return deny(`\`${seg.join(' ')}\` prints the environment`);
+    if (prog === 'set' && rest.length === 0) return deny('bare `set` prints every variable');
+    if ((prog === 'echo' || prog === 'printf' || prog === 'print') && rest.some((w) => SECRET_VAR.test(w))) return deny('this prints a variable whose name says it holds a secret');
   }
   return null;
 };
@@ -127,50 +181,169 @@ function getPath(o: unknown, key: string): unknown {
   return cur;
 }
 
-const managedDeny = (s: unknown): string[] => {
-  const deny = getPath(s, 'permissions.deny');
-  const ours = new Set(DENY_RULES.map((r) => r.rule));
-  return Array.isArray(deny) ? deny.filter((r): r is string => typeof r === 'string' && ours.has(r)).sort() : [];
-};
+/**
+ * Settings keys the agent may not change in any Claude Code settings file (user, project or local):
+ * the ones `setup` manages, and everything that would let a session widen its own powers —
+ * hooks (turning the guard off), permissions, plugins and marketplaces, helper commands Claude Code runs.
+ * `permissions.deny` and `permissions.ask` may grow (that only narrows a session) but not lose an entry.
+ */
+export const PROTECTED_SETTINGS = [
+  ...MANAGED_KEYS,
+  'permissions.allow',
+  'permissions.defaultMode',
+  'permissions.additionalDirectories',
+  'permissions.disableBypassPermissionsMode',
+  'hooks',
+  'disableAllHooks',
+  'allowManagedHooksOnly',
+  'enabledPlugins',
+  'extraKnownMarketplaces',
+  'enableAllProjectMcpServers',
+  'enabledMcpjsonServers',
+  'disabledMcpjsonServers',
+  'apiKeyHelper',
+  'awsCredentialExport',
+  'awsAuthRefresh',
+  'otelHeadersHelper',
+];
 
-/** Whether new settings text changes a managed key or drops one of our deny rules. Unparseable new text counts as a change. */
-export function touchesManaged(before: unknown, afterText: string): boolean {
-  let after: unknown;
-  try {
-    after = JSON.parse(afterText);
-  } catch {
-    return true;
-  }
-  for (const key of MANAGED_KEYS) if (JSON.stringify(getPath(before, key)) !== JSON.stringify(getPath(after, key))) return true;
-  const kept = new Set(managedDeny(after));
-  return managedDeny(before).some((r) => !kept.has(r));
+/** Values that decide what a config file grants: settings keys, or the MCP servers of `.claude.json` / `.mcp.json`. */
+function grants(kind: ConfigKind, v: unknown): unknown[] {
+  if (kind === 'settings') return PROTECTED_SETTINGS.map((k) => getPath(v, k));
+  if (kind === 'mcp') return [getPath(v, 'mcpServers')];
+  // ~/.claude.json: user-level servers and every project's own
+  const projects = getPath(v, 'projects');
+  const per = typeof projects === 'object' && projects !== null ? Object.entries(projects).map(([k, p]) => [k, getPath(p, 'mcpServers')]) : [];
+  return [getPath(v, 'mcpServers'), per.filter(([, m]) => m !== undefined)];
 }
 
-const MANAGED_WORDS = [...MANAGED_KEYS.map((k) => k.split('.').pop()!), ...DENY_RULES.map((r) => r.rule)];
+type ConfigKind = 'settings' | 'mcp' | 'claude-json';
+
+/** What kind of protected file `target` is: a whole-file lock (`locked`), a JSON file checked by key, or nothing. */
+function protectedFile(call: Call, target: string): { locked: string } | { kind: ConfigKind } | null {
+  const dir = claudeDir(call);
+  if (isInside(target, `${dir}/plugins/cache`)) return { locked: 'files under ~/.claude/plugins/cache are installed plugin copies and are replaced on update. Change the plugin source and reinstall instead.' };
+  if (isInside(target, `${dir}/hooks`)) return { locked: 'scripts in ~/.claude/hooks are installed by herdr and other installers; editing them changes what runs on every session.' };
+  if (target === norm(`${dataDir(call.env)}/config/harness.json`)) return { locked: 'the harness config decides what the guard denies; only the user changes it.' };
+  if (target === `${dir}/settings.json` || target === `${dir}/settings.local.json` || /\/\.claude\/settings(\.local)?\.json$/.test(target)) return { kind: 'settings' };
+  if (target === `${call.ctx.home}/.claude.json` || (call.env.CLAUDE_CONFIG_DIR && target === `${dir}/.claude.json`)) return { kind: 'claude-json' };
+  if (/\/\.mcp\.json$/.test(target)) return { kind: 'mcp' };
+  return null;
+}
+
+const KEY_WORDS: Record<ConfigKind, string[]> = {
+  settings: [...PROTECTED_SETTINGS.map((k) => k.split('.').pop()!), 'permissions', 'deny', 'ask'],
+  mcp: ['mcpServers'],
+  'claude-json': ['mcpServers'],
+};
+
+function readText(file: string): string | undefined {
+  try {
+    return readFileSync(file, 'utf8');
+  } catch {
+    return undefined;
+  }
+}
+
+const parse = (t: string | undefined): { ok: true; v: unknown } | { ok: false } => {
+  if (t === undefined || t.trim() === '') return { ok: true, v: {} };
+  try {
+    return { ok: true, v: JSON.parse(t.replace(/^\uFEFF/, '')) };
+  } catch {
+    return { ok: false };
+  }
+};
+
+/** The file text after an Edit / MultiEdit, or undefined when an edit does not apply. */
+export function applyEdits(text: string, edits: Array<Record<string, unknown>>): string | undefined {
+  let out = text;
+  for (const e of edits) {
+    const oldS = typeof e.old_string === 'string' ? e.old_string : undefined;
+    const newS = typeof e.new_string === 'string' ? e.new_string : '';
+    if (oldS === undefined) return undefined;
+    if (oldS === '') {
+      if (out !== '') return undefined;
+      out = newS;
+      continue;
+    }
+    if (!out.includes(oldS)) return undefined;
+    out = e.replace_all === true ? out.split(oldS).join(newS) : out.replace(oldS, () => newS);
+  }
+  return out;
+}
+
+/** Whether new text changes what the file grants. Text that does not parse counts as a change. */
+export function changesGrants(kind: ConfigKind, beforeText: string | undefined, afterText: string): boolean {
+  const before = parse(beforeText);
+  const after = parse(afterText);
+  if (!after.ok) return true;
+  if (!before.ok) return KEY_WORDS[kind].some((w) => afterText.includes(w)); // nothing valid to compare with
+  if (JSON.stringify(grants(kind, before.v)) !== JSON.stringify(grants(kind, after.v))) return true;
+  if (kind !== 'settings') return false;
+  const list = (v: unknown, k: string) => {
+    const l = getPath(v, k);
+    return Array.isArray(l) ? l.map((x) => JSON.stringify(x)) : [];
+  };
+  return ['permissions.deny', 'permissions.ask'].some((k) => {
+    const kept = new Set(list(after.v, k));
+    return list(before.v, k).some((x) => !kept.has(x));
+  });
+}
+
+const managedDenial = (target: string, why: string): Denial => ({
+  rule: 'managed-config',
+  reason: `managed-config: ${target} — ${why} Show the user the exact change and let them apply it (or use /permissions, /hooks, /plugin, /mcp, /af-core:setup).`,
+});
+
+const WHY_GRANTS = 'this change would alter hooks, permissions, plugins, MCP servers or settings AI Foundation manages, which a session must not do to itself.';
+
+/** Programs that write or remove every file named in their arguments. */
+const WRITERS = new Set(['tee', 'mv', 'rm', 'truncate', 'chmod', 'chown', 'touch', 'unlink', 'shred']);
+/** Programs that write only their last path argument (the destination); the others are read. */
+const COPIERS = new Set(['cp', 'ln', 'install', 'rsync', 'scp']);
+
+/** Paths a Bash command writes: redirection targets, every path of a writer, the destination of a copier, `dd of=`. */
+function writtenPaths(words: string[]): string[] {
+  const prog = programName(words[0]);
+  const inPlace = (prog === 'sed' || prog === 'perl') && words.some((w) => /^-[A-Za-z]*i/.test(w) || w.startsWith('--in-place'));
+  const out = redirectTargets(words);
+  if (WRITERS.has(prog) || inPlace) out.push(...pathCandidates(words));
+  else if (COPIERS.has(prog)) out.push(...pathCandidates(words).slice(-1));
+  else if (prog === 'dd') out.push(...words.filter((w) => w.startsWith('of=')).map((w) => w.slice(3)));
+  return out;
+}
 
 export const managedConfig: Rule = (call) => {
+  if (call.tool === 'Bash') {
+    for (const words of bashCommands(call)) {
+      for (const t of writtenPaths(words)) {
+        const target = resolvePath(t, call.ctx);
+        const prot = protectedFile(call, target);
+        if (prot) return managedDenial(t, 'locked' in prot ? prot.locked : `shell writes to this file bypass the check on what it grants; ${WHY_GRANTS}`);
+      }
+    }
+    return null;
+  }
   if (!['Edit', 'Write', 'MultiEdit'].includes(call.tool)) return null;
   const p = targetPath(call);
   if (!p) return null;
   const target = resolvePath(p, call.ctx);
-  const dir = claudeDir(call);
-  if (isInside(target, `${dir}/plugins/cache`)) {
-    return { rule: 'managed-config', reason: 'managed-config: files under ~/.claude/plugins/cache are installed plugin copies and are replaced on update. Change the plugin source and reinstall instead.' };
-  }
-  if (target !== `${dir}/settings.json`) return null;
-  const deny = { rule: 'managed-config', reason: 'managed-config: this edit changes settings that AI Foundation setup manages (auto-compact window, transcript retention, deny rules). Run `/af-core:setup` or ask the user.' };
-  if (call.tool === 'Write') {
-    let before: unknown = {};
-    try {
-      before = JSON.parse(readFileSync(target, 'utf8'));
-    } catch {
-      before = {};
+  const prot = protectedFile(call, target);
+  if (!prot) return null;
+  if ('locked' in prot) return managedDenial(p, prot.locked);
+  const before = readText(target);
+  let after: string | undefined;
+  if (call.tool === 'Write') after = typeof call.input.content === 'string' ? call.input.content : '';
+  else {
+    const edits = call.tool === 'MultiEdit' && Array.isArray(call.input.edits) ? (call.input.edits as Array<Record<string, unknown>>) : [call.input];
+    after = before === undefined ? undefined : applyEdits(before, edits);
+    if (after === undefined) {
+      // cannot replay the edit: judge by the words it touches
+      const text = edits.map((e) => `${String(e.old_string ?? '')}\n${String(e.new_string ?? '')}`).join('\n');
+      return KEY_WORDS[prot.kind].some((w) => text.includes(w)) ? managedDenial(p, WHY_GRANTS) : null;
     }
-    return touchesManaged(before, typeof call.input.content === 'string' ? call.input.content : '') ? deny : null;
   }
-  const edits = call.tool === 'MultiEdit' && Array.isArray(call.input.edits) ? (call.input.edits as Array<Record<string, unknown>>) : [call.input];
-  const text = edits.map((e) => `${String(e.old_string ?? '')}\n${String(e.new_string ?? '')}`).join('\n');
-  return MANAGED_WORDS.some((w) => text.includes(w)) ? deny : null;
+  return changesGrants(prot.kind, before, after) ? managedDenial(p, WHY_GRANTS) : null;
 };
 
 // ---------- worktree-scope ----------
@@ -191,7 +364,7 @@ export const worktreeScope: Rule = (call) => {
   if (!p) return null;
   const target = resolvePath(p, call.ctx);
   if (isInside(target, wt)) return null;
-  if (scratchDirs(call.ctx, call.env, dataDir(call.env)).some((d) => isInside(target, d))) return null;
+  if (scratchDirs(call.ctx, call.env).some((d) => isInside(target, d)) || isHandoffPath(target, dataDir(call.env))) return null;
   return { rule: 'worktree-scope', reason: `worktree-scope: this session works in the worktree ${wt}; ${p} is outside it. Change files only inside your worktree; report anything else to the lead.` };
 };
 
@@ -199,14 +372,15 @@ export const worktreeScope: Rule = (call) => {
 
 export const sleepPoll: Rule = (call) => {
   if (call.tool !== 'Bash' || call.input.run_in_background === true || typeof call.input.command !== 'string') return null;
-  const segs = splitSegments(stripHeredocs(call.input.command));
+  for (const script of allScripts(call.input.command)) {
   let inLoop = false;
-  for (const s of segs) {
-    if (s[0] === 'while' || s[0] === 'until') inLoop = true;
+  for (const s of splitSegments(stripHeredocs(script))) {
+    if (s[0] === 'while' || s[0] === 'until' || s[0] === 'for') inLoop = true;
     else if (s[0] === 'done') inLoop = false;
     if (inLoop && programName(commandWords(s)[0]) === 'sleep') {
-      return { rule: 'sleep-poll', reason: 'sleep-poll: a foreground polling loop with sleep blocks the session. Run it with run_in_background, or wait with a command built for it (`hc wait`, `gh run watch`).' };
+      return { rule: 'sleep-poll', reason: 'sleep-poll: a foreground loop that sleeps until something happens blocks the session. Start the long command with run_in_background (you are woken when it exits), wait on a condition with the Monitor tool, or use a command built for waiting (`hc wait <t>`, `gh run watch`).' };
     }
+  }
   }
   return null;
 };
@@ -214,7 +388,8 @@ export const sleepPoll: Rule = (call) => {
 // ---------- hc-run / hc-send ----------
 
 const CLAUDE_ROLES = new Set(['worker', 'reviewer', 'scout', 'researcher', 'debugger', 'verifier']);
-const HC_VALUE_FLAGS = new Set(['--name', '--cwd', '--label', '--on', '--env', '-n', '-l']);
+/** `hc run` options that take a value (hc 0.1.23 `hc run --help`). */
+const HC_VALUE_FLAGS = new Set(['--name', '--cwd', '--on', '--label', '--parent', '--timeout']);
 
 export interface HcRun {
   flags: Set<string>;
@@ -228,6 +403,10 @@ export function parseHcRun(words: string[]): HcRun {
   let program: string | undefined;
   for (let i = 2; i < words.length; i++) {
     const w = words[i]!;
+    if (w === '--') {
+      program = programAfterEnv(words.slice(i + 1));
+      break;
+    }
     if (w.startsWith('-')) {
       const eq = w.indexOf('=');
       const name = eq > 0 ? w.slice(0, eq) : w;
@@ -241,10 +420,18 @@ export function parseHcRun(words: string[]): HcRun {
       }
       continue;
     }
-    program = w;
+    program = programAfterEnv(words.slice(i));
     break;
   }
   return { flags, labels, ...(program ? { program } : {}) };
+}
+
+/** The program of `env A=1 claude …` or `A=1 claude …`: env, its options and assignments skipped. */
+function programAfterEnv(argv: string[]): string | undefined {
+  let k = 0;
+  if (programName(argv[0]) === 'env') k++;
+  while (k < argv.length && (/^[A-Za-z_][A-Za-z0-9_]*=/.test(argv[k]!) || (k > 0 && argv[k]!.startsWith('-')))) k++;
+  return argv[k];
 }
 
 const isClaudeProgram = (p: string | undefined) => !!p && (programName(p) === 'claude' || CLAUDE_ROLES.has(p));
@@ -254,20 +441,22 @@ export const hcRun: Rule = (call) => {
   for (const words of bashCommands(call)) {
     if (programName(words[0]) !== 'hc' || words[1] !== 'run') continue;
     const r = parseHcRun(words);
-    if (!isClaudeProgram(r.program)) continue;
     const deny = (why: string): Denial => ({ rule: 'hc-run', reason: `hc-run: ${why} Start workers as: hc run --bg --rm --outlive-parent --name <name> --cwd <worktree> --label herdr.space=wt-<repo>-<type>-<name> --label herdr.tab=tb-<name> worker "<task>".` });
-    if (!r.flags.has('--rm')) return deny('a Claude terminal needs --rm, or dead panes pile up.');
-    if (r.flags.has('--no-parent')) return deny('--no-parent loses the report path to the lead.');
-    if (r.flags.has('--on')) return deny('workers run on this machine only (--on is not used).');
+    if (isClaudeProgram(r.program)) {
+      if (!r.flags.has('--rm')) return deny('a Claude terminal started without --rm stays behind as a dead pane after its Claude exits.');
+      if (r.flags.has('--no-parent')) return deny('a Claude worker with --no-parent has no lead: its reports and exit notes reach nobody and hc wait --children cannot see it. Use --outlive-parent instead.');
+      if (r.flags.has('--on')) return deny('a Claude worker on another machine shows only in that machine\'s herdr app; start workers on this machine, or tell the user first.');
+    }
+    // Labels decide where a terminal shows in the herdr app — for every program, not only Claude.
     const space = r.labels['herdr.space'];
-    if (space === undefined) continue; // invisible in the app but harmless; herdr.tab alone is checked below
-    if (r.labels['herdr.tab'] === undefined) return deny('herdr.space without herdr.tab leaves the terminal invisible in the herdr app.');
-    if (/[$`]/.test(space)) return deny('the herdr.space label must be a literal id, not a shell expansion — resolve it first.');
+    if (space === undefined) continue;
+    if (r.labels['herdr.tab'] === undefined) return deny('herdr.space without herdr.tab leaves the terminal without a tab in the herdr app.');
+    if (/[$`]/.test(space)) return deny('the herdr.space label must be a literal id, not a shell expansion — read it first with `hc get $HC_TERMINAL_ID`.');
     if (/^wt-[A-Za-z0-9._-]+$/.test(space)) continue;
     // A helper tab in the lead's own space: the label must be the lead's real space id.
     const t = call.terminal();
     if (!t) return { degrade: 'hc-run: could not read this terminal from herdr to check the herdr.space label' };
-    if (t.labels['herdr.space'] !== space) return deny(`herdr.space=${space} is neither a worktree space (wt-…) nor this terminal's own space.`);
+    if (t.labels['herdr.space'] !== space) return deny(`herdr.space=${space} is neither a worktree space (wt-…) nor this terminal's own space, so the app would lump it into an unnamed space.`);
   }
   return null;
 };
@@ -276,7 +465,13 @@ export const hcSend: Rule = (call) => {
   if (call.tool !== 'Bash') return null;
   for (const words of bashCommands(call)) {
     if (programName(words[0]) !== 'hc' || words[1] !== 'send') continue;
-    const msg = words.slice(2).filter((w) => !w.startsWith('-'))[1];
+    const positional: string[] = [];
+    for (let k = 2; k < words.length; k++) {
+      const w = words[k]!;
+      if (w === '--if' || w === '--timeout') k++; // options with a value (hc 0.1.23)
+      else if (!w.startsWith('-')) positional.push(w);
+    }
+    const msg = positional[1];
     if (msg !== undefined && /^\/[A-Za-z][\w:-]*(\s|$)/.test(msg)) {
       return { rule: 'hc-send', reason: 'hc-send: a slash command sent with hc send arrives as chat text, not as a command. To close a worker use the lead\'s close step (`node <af-core>/scripts/worker.ts close <branch>`), not /exit.' };
     }
@@ -298,4 +493,4 @@ export const agentInHerdr: Rule = (call) => {
 };
 
 /** In order; the first denial wins. */
-export const RULES: Rule[] = [secretsFile, secretsBash, secretCommand, managedConfig, worktreeScope, sleepPoll, hcRun, hcSend, agentInHerdr];
+export const RULES: Rule[] = [secretsFile, secretsBash, secretCommand, secretEnv, managedConfig, worktreeScope, sleepPoll, hcRun, hcSend, agentInHerdr];

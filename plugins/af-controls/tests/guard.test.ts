@@ -5,9 +5,9 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { missingTwins, readCases, runCase } from '../../../scripts/lib/hook-cases.ts';
-import { touchesManaged } from '../lib/guard/rules.ts';
+import { applyEdits, changesGrants, matchesPrefix } from '../lib/guard/rules.ts';
 import { norm, resolvePath, secretKind } from '../lib/guard/paths.ts';
-import { commandWords, pathCandidates, splitSegments, stripHeredocs } from '../lib/guard/shell.ts';
+import { allCommands, commandWords, pathCandidates, redirectTargets, splitSegments, stripHeredocs } from '../lib/guard/shell.ts';
 
 const HOOK = path.join(import.meta.dirname, '..', 'hooks', 'guard.ts');
 const CASES = readCases(path.join(import.meta.dirname, 'cases.jsonl'));
@@ -58,13 +58,54 @@ describe('paths', () => {
   });
 });
 
-test('touchesManaged', () => {
-  const before = { env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '300000', OTHER: 'x' }, permissions: { deny: ['Bash(npm publish*)', 'Read(x)'] } };
-  assert.equal(touchesManaged(before, JSON.stringify({ ...before, env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '300000' } })), false);
-  assert.equal(touchesManaged(before, JSON.stringify({ ...before, permissions: { deny: ['Bash(npm publish*)'] } })), false);
-  assert.equal(touchesManaged(before, JSON.stringify({ ...before, permissions: { deny: ['Read(x)'] } })), true);
-  assert.equal(touchesManaged(before, JSON.stringify({ ...before, cleanupPeriodDays: 30 })), true);
-  assert.equal(touchesManaged(before, '{ broken'), true);
+test('changesGrants: settings', () => {
+  const before = { env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '300000', OTHER: 'x' }, permissions: { allow: ['Bash(ls)'], deny: ['Bash(npm publish*)', 'Read(x)'] }, model: 'a' };
+  const t = JSON.stringify(before);
+  const ch = (after: object | string) => changesGrants('settings', t, typeof after === 'string' ? after : JSON.stringify(after));
+  assert.equal(ch({ ...before, model: 'b' }), false, 'other keys are free');
+  assert.equal(ch({ ...before, env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '300000' } }), false, 'other env keys are free');
+  assert.equal(ch({ ...before, permissions: { ...before.permissions, deny: [...before.permissions.deny, 'Read(y)'] } }), false, 'a deny rule may be added');
+  assert.equal(ch({ ...before, permissions: { ...before.permissions, deny: ['Read(x)'] } }), true, 'a deny rule may not be removed');
+  assert.equal(ch({ ...before, permissions: { ...before.permissions, allow: ['Bash(ls)', 'Bash(*)'] } }), true, 'allow may not grow');
+  assert.equal(ch({ ...before, permissions: { ...before.permissions, defaultMode: 'bypassPermissions' } }), true);
+  assert.equal(ch({ ...before, disableAllHooks: true }), true);
+  assert.equal(ch({ ...before, hooks: { Stop: [] } }), true);
+  assert.equal(ch({ ...before, enabledPlugins: { 'af-controls@ai-foundation': false } }), true);
+  assert.equal(ch({ ...before, cleanupPeriodDays: 30 }), true);
+  assert.equal(ch('{ broken'), true);
+});
+
+test('changesGrants: MCP servers', () => {
+  assert.equal(changesGrants('mcp', '{"mcpServers":{}}', '{"mcpServers":{"x":{"command":"node"}}}'), true);
+  assert.equal(changesGrants('claude-json', '{"projects":{"/a":{"x":1}}}', '{"projects":{"/a":{"x":2}}}'), false);
+  assert.equal(changesGrants('claude-json', '{"projects":{"/a":{}}}', '{"projects":{"/a":{"mcpServers":{"x":{}}}}}'), true);
+});
+
+test('applyEdits', () => {
+  assert.equal(applyEdits('{"a":1,"a2":1}', [{ old_string: '1', new_string: '2' }]), '{"a":2,"a2":1}');
+  assert.equal(applyEdits('{"a":1,"a2":1}', [{ old_string: '1', new_string: '2', replace_all: true }]), '{"a":2,"a2":2}');
+  assert.equal(applyEdits('{}', [{ old_string: 'nope', new_string: 'x' }]), undefined);
+  assert.equal(applyEdits('', [{ old_string: '', new_string: '{}' }]), '{}');
+});
+
+test('matchesPrefix: flags anywhere, positional words as a run', () => {
+  assert.equal(matchesPrefix(['aws', '--profile', 'p', 'secretsmanager', 'get-secret-value', '--secret-id', 'x'], ['aws', 'secretsmanager', 'get-secret-value']), true);
+  assert.equal(matchesPrefix(['gpg', '--batch', '-d', 'f.gpg'], ['gpg', '-d']), true);
+  assert.equal(matchesPrefix(['gpg', '--list-keys'], ['gpg', '-d']), false);
+  assert.equal(matchesPrefix(['/usr/bin/pass', 'email/x'], ['pass']), true);
+  assert.equal(matchesPrefix(['op', 'item', 'list'], ['op', 'item', 'get']), false);
+});
+
+test('allCommands: sh -c and eval scripts are read too', () => {
+  assert.deepEqual(allCommands('bash -lc "cat .env && ls"'), [['bash', '-lc', 'cat .env && ls'], ['cat', '.env'], ['ls']]);
+  assert.deepEqual(allCommands("eval 'pass show x'"), [['eval', 'pass show x'], ['pass', 'show', 'x']]);
+  assert.deepEqual(allCommands('bash script.sh'), [['bash', 'script.sh']]);
+});
+
+test('redirectTargets', () => {
+  assert.deepEqual(redirectTargets(['echo', 'x', '>', 'a.json']), ['a.json']);
+  assert.deepEqual(redirectTargets(['echo', 'x', '>>b']), ['b']);
+  assert.deepEqual(redirectTargets(['cmd', '2>&1']), []);
 });
 
 test('event log: a denial is logged with its rule, without the path', () => {
