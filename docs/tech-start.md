@@ -111,6 +111,7 @@ Plugins are developed on a local copy of the repository, and Claude Code picks t
 - **Tools:** Node ≥ 22.18 (runs `.ts` directly), git, Claude Code ≥ 2.1.321.
 - **Local loading:** `claude --plugin-dir ./plugins` loads all repository plugins for one session; after hook or agent changes — `/reload-plugins`.
 - **Sandbox:** a separate test project without client data for manually checking hooks and skills.
+- **Daily environment (since 2026-12-09):** WSL2 — Claude Code, herdr, git and repos inside the WSL filesystem; `~/ai-foundation-data/` in the WSL home with its own backup. The plugins still support native Windows and Linux, and CI keeps both. Details — ADR 0008, T15 and T16.
 - **Working copies:** client projects run on the version from the git marketplace (`claude plugin marketplace add GUSILLUS/ai-foundation`), not on the local copy: a marketplace from a local folder loads the working files in place and ignores versions. The installation check procedure — `docs/install-check.md`.
 
 ## Validation command and CI

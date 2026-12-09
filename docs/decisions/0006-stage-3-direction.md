@@ -2,7 +2,7 @@
 
 - **Status:** Accepted as direction (2026-12-01); details are refined when Stage 3 starts
 - **Date:** 2026-12-01
-- **Related:** ADR 0003 (code review — amended here), ADR 0004 (start budget), ADR 0005 (superpowers stays until our brainstorm skill); principles 4, 5, 7, 9
+- **Related:** ADR 0003 (code review — amended here), ADR 0004 (start budget), ADR 0005 (superpowers stays until our brainstorm skill), ADR 0008 (amends §1, §2, the cost gate and open item 2); principles 4, 5, 7, 9
 
 ## Context
 
@@ -53,3 +53,13 @@ The `i-have-adhd` behavior becomes part of `af-core`'s global rules: condensed, 
 2. The brief and report templates.
 3. Acceptance thresholds per pass — from the first two weeks of data.
 4. Where review history lives in `~/ai-foundation-data/` (ADR 0003, open item 2).
+
+## Amendments
+
+**2026-12-09 — ADR 0008** (takeaways from a multi-session harness):
+
+1. §1 lead and workers: a ledger per repo with a takeover protocol (T6); brief and report contracts — closes open item 2 (T7); lead rules injected only into the lead (T8); commit after "review passed", merge only when I say, safe cleanup (T9).
+2. §2 review: the Requirements pass reports in fixed classes `OK`, `Missed scope`, `Silent expansion`, `Schema drift`, `Uncovered`, `Intentional`; from round 2 a reviewer sees only the new diff (T10).
+3. Cost gate: plus start tokens per worker and a lean worker profile (T13).
+4. Open item 1 — closed 2026-12-09: workers run in herdr (an Apache-2.0 multiplexer for agents), with daily work in WSL2 (ADR 0008, T15, T16); built-in agents with worktree isolation only as the emergency fallback.
+5. Order: ADR 0008 Consequences holds one combined order for this ADR, ADR 0007 and ADR 0008 — step 0, then the three steps above.

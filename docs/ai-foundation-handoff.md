@@ -27,7 +27,7 @@ Goals: not explaining context again; optimizing responses (quality, format, cost
 
 ## Accepted decisions
 
-- Main environment — Claude Code ≥ 2.1.321; Windows and Linux from day one.
+- Main environment — Claude Code ≥ 2.1.321; plugins support Windows and Linux from day one. Daily work — in WSL2 with herdr as the worker runtime (decided 2026-12-09, ADR 0008 T15, T16).
 - Hooks and scripts — TypeScript on Node 22.18+ without a build step (erasable syntax only); tests — `node --test`.
 - One public marketplace repository `GUSILLUS/ai-foundation` (MIT); plugins `af-core`, `af-controls`, `af-handoff`, `af-metrics`. Delivery — `claude plugin marketplace add GUSILLUS/ai-foundation` + `claude plugin install af-<…>@ai-foundation`.
 - Shared code — a canonical source in `shared/` and copies in plugins (`npm run sync`, `--check`); no symlinks.
@@ -47,7 +47,7 @@ Goals: not explaining context again; optimizing responses (quality, format, cost
 
 ## Current state
 
-**Stage 1 "scaffold" completed 20.11.2026, release 0.1.0. Stage 2 "context once" completed 01.12.2026 (`af-core` 0.6.0, `af-handoff` 0.3.0, `af-controls` 0.2.0, `af-metrics` 0.5.0); the code graph A/B continues. The repository is fully in English (30.11.2026). Stage 3 direction — ADR 0006.**
+**Stage 1 "scaffold" completed 20.11.2026, release 0.1.0. Stage 2 "context once" completed 01.12.2026 (`af-core` 0.6.0, `af-handoff` 0.3.0, `af-controls` 0.2.0, `af-metrics` 0.5.0); the code graph A/B continues. The repository is fully in English (30.11.2026). Stage 3 direction — ADR 0006, amended by ADR 0008; harness gaps — ADR 0007.**
 
 - `npm run validate` — 12 checks: manifests, versions (a changed plugin needs a new version), skills (limits, names, links, code blocks), the SessionStart context budget, hooks, `claude plugin validate --strict`, types, shared code, secrets, client and project names (local list only), fixtures, tests. CI green on Windows and Linux.
 - `af-core` 0.6.0 — the `setup` skill (auto-compact window 300k, transcript retention ≥ 365 days); SessionStart: eight global rules (the eighth — language: reply in the user's language, code and commits in English) and the project card by the registry `~/ai-foundation-data/projects.json` (git remote, worktree, fallback — path); the `project-knowledge` skill (registration, card, knowledge records with sources, stale check, candidates and auto memory — all with approval); hints at knowledge records (prompt by names and `aliases`, files under `paths`); a reminder about new candidates on Stop.
@@ -65,14 +65,16 @@ Baseline (10.09–20.11.2026, ADR 0002): 54 sessions, 560 prompts, 19.9 active h
 
 - Update the plugins on all machines (`claude plugin marketplace update ai-foundation` + `claude plugin update af-<…>@ai-foundation`); run the `af-core` `setup` skill on each machine.
 - Code graph A/B on one project (Codebase-Memory; protocol in `~/ai-foundation-data/experiments/`): 4–5 tasks per arm, then `analyze-history.ts --compare-mcp codebase-memory-mcp --project <label>`; record keep/drop in ADR 0004.
-- Stage 3 (ADR 0006): plan first — lead and worker sessions in worktrees, automatic review, condensed response style after a SkillSpector scan.
+- Combined order — ADR 0008 Consequences. Step 0, before or next to style: friction log + daily digest (T1), drift sensor (T2 / G11), hook latency check (T5), LSP back (G2), guard + case corpus (G7, T3, T4), move to WSL2 and herdr setup and check (T16, T15) — first.
+- Stage 3 (ADR 0006 + ADR 0008), plan first: style → review in one session (verifier classes) → lead and workers on herdr (ledger, briefs, reports, handoff with restart, lean plugin profile).
 - After stage 2: a new project without code (an interview instead of a scan, a "plan" card, appending a remote, a `personal` client).
 
 ## Open questions and backlog
 
 - A detailed init command spec (stack scan, requirement sources, a context template up to 10,000 characters, a freshness check).
 - The keychain access mechanism on Windows and Linux.
-- `env-guard` does not parse Bash commands (`cat .env`), including those rewritten by RTK.
+- `env-guard` does not parse Bash commands (`cat .env`), including those rewritten by RTK — design in ADR 0008, T3.
+- Ask the multi-session harness author whether borrowing its ideas without its startup banner is fine (ADR 0008, open 1) — before any release that uses them.
 - Tests and fixtures get into the installed plugin.
 - How to store OTel data locally.
 - Which Claude Code alternatives to review periodically via the scout.
@@ -80,4 +82,5 @@ Baseline (10.09–20.11.2026, ADR 0002): 54 sessions, 560 prompts, 19.9 active h
 ## Materials
 
 - A friend's plugin marketplace roadmap (the Saleizo project) and his trimmed `flibco-mobile` plugin — a source of ideas and a reference, not a plan to copy. The comparison is recorded in `docs/vision.md`.
+- The same friend's multi-session harness (`generic-harness`, Linux / macOS, shared privately) — ideas only, its license conditions reimplementation on its banner; takeaways in ADR 0008, comparison in `docs/vision.md`.
 - stop-slop (MIT), Agent Skills for Context Engineering (check the license before borrowing), NVIDIA SkillSpector (Apache-2.0).
