@@ -81,7 +81,8 @@ ai-foundation/
 │   ├── vision.md
 │   ├── tech-start.md
 │   ├── install-check.md        # checking installation from the marketplace + log
-│   ├── ai-foundation-handoff.md # a short project context handoff
+│   ├── setup-wsl-herdr.md      # machine setup (WSL2, herdr) + results
+│   ├── stage-3-plan.md         # Stage 3 order, deliverables, implementation contracts
 │   └── decisions/              # ADRs: one decision — one file
 ├── CLAUDE.md                   # persistent context for the agent
 ├── CHANGELOG.md
@@ -111,7 +112,7 @@ Plugins are developed on a local copy of the repository, and Claude Code picks t
 - **Tools:** Node ≥ 22.18 (runs `.ts` directly), git, Claude Code ≥ 2.1.321.
 - **Local loading:** `claude --plugin-dir ./plugins` loads all repository plugins for one session; after hook or agent changes — `/reload-plugins`.
 - **Sandbox:** a separate test project without client data for manually checking hooks and skills.
-- **Daily environment (since 2026-12-09):** WSL2 — Claude Code, herdr, git and repos inside the WSL filesystem; `~/ai-foundation-data/` in the WSL home with its own backup. The plugins still support native Windows and Linux, and CI keeps both. Details — ADR 0008, T15 and T16.
+- **Daily environment (since 2026-12-09):** WSL2 — Claude Code, herdr, git and repos inside the WSL filesystem; `~/ai-foundation-data/` in the WSL home with its own backup (restic to a `D:` folder, daily timer); secrets in the per-client folder. The plugins still support native Windows and Linux, and CI keeps both. Details — ADR 0008, T15 and T16; Stage 3 plan — `docs/stage-3-plan.md`.
 - **Working copies:** client projects run on the version from the git marketplace (`claude plugin marketplace add GUSILLUS/ai-foundation`), not on the local copy: a marketplace from a local folder loads the working files in place and ignores versions. The installation check procedure — `docs/install-check.md`.
 
 ## Validation command and CI
@@ -199,6 +200,10 @@ Verification and release:
 
 - [x] Cards and the first knowledge records for both projects (names — only in `~/ai-foundation-data/`, not in the repo); two weeks of work; comparison with the baseline (ADR 0004, item 9) — about 1.5 weeks of real work, baseline report 2026-12-01 in `~/ai-foundation-data/metrics/` (thin on this machine: 12 sessions); auto-compaction at the 300k window confirmed 2026-12-01
 - [x] `npm run validate` green on Windows and Linux; release of the changed plugins (tags 2026-12-01; CI after push)
+
+## Stage 3: lead and workers on herdr — readiness criteria
+
+In `docs/stage-3-plan.md` §1 (the "Done when" column); decisions — ADR 0006, ADR 0007, ADR 0008.
 
 ## Check against the Claude Code documentation
 

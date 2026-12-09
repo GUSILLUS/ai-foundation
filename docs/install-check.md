@@ -55,3 +55,4 @@ Without a GitHub SSH key, add `CLAUDE_CODE_PLUGIN_PREFER_HTTPS=1` so Claude Code
 | --- | --- | --- | --- | --- |
 | 2026-11-20 | Linux (Ubuntu, Node 22.23) | 2.1.321 | `b740d2b` | ✔ everything as expected; hook from the cache: deny on `.env`, silence on a normal file, degradation on broken JSON |
 | 2026-11-20 | Windows (PowerShell) | 2.1.321 | `b740d2b` | ✔ four plugins `0.1.0 enabled`, `Hooks (1) PreToolUse`; hook from the cache: deny on `.env`, silence on a normal file |
+| 2026-12-09 | WSL2 (Ubuntu 24.04, Node 22.24) | 2.1.340 | `5a66b67` | ✔ four plugins enabled (`af-core` 0.6.1, `af-controls` 0.2.0, `af-handoff` 0.3.0, `af-metrics` 0.5.0), hook lists as expected; hook from the cache: deny on `.env`, silence on a normal file |

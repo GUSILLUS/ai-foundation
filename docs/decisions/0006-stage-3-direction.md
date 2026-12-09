@@ -63,3 +63,4 @@ The `i-have-adhd` behavior becomes part of `af-core`'s global rules: condensed, 
 3. Cost gate: plus start tokens per worker and a lean worker profile (T13).
 4. Open item 1 — closed 2026-12-09: workers run in herdr (an Apache-2.0 multiplexer for agents), with daily work in WSL2 (ADR 0008, T15, T16); built-in agents with worktree isolation only as the emergency fallback.
 5. Order: ADR 0008 Consequences holds one combined order for this ADR, ADR 0007 and ADR 0008 — step 0, then the three steps above.
+6. Implementation plan with deliverables and contracts — `docs/stage-3-plan.md` (2026-12-09).

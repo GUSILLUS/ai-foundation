@@ -1,0 +1,245 @@
+# Stage 3 plan — implementation on herdr
+
+- **Status:** Plan (2026-12-09). The "plan first" step CLAUDE.md asks for before Stage 3 code. Each step starts with an explicit go.
+- **Decisions behind it:** ADR 0006 (Stage 3 direction), ADR 0007 (harness gaps), ADR 0008 (takeaways from a multi-session harness, herdr, WSL2). This file holds **how**; the ADRs hold **what and why**. Where they disagree, the ADR wins and this file is fixed.
+- **Where we are:** daily work runs in WSL2 since 2026-12-09 (ADR 0008, T16; results in `docs/setup-wsl-herdr.md`). herdr is the worker runtime from now on (T15); its setup is the first item below.
+
+The contracts below were taken from a friend's harness as ideas and rewritten in our own terms (ADR 0008, License). Nothing is copied; no code or rule text from the source goes into the repo.
+
+## 1. Order and deliverables
+
+| Step | Item | Where | Release | Done when |
+| --- | --- | --- | --- | --- |
+| 0.1 | herdr setup and checks (T15) | `docs/setup-wsl-herdr.md`, step 7 | — | checks 1–7 recorded in its results table |
+| 0.2 | Hook runtime extensions (§3) | `shared/hook-runtime.ts` → all plugins | patch bump of every plugin | tests for `block`, event log, `once`, herdr detection |
+| 0.3 | Friction log and daily digest (T1, §4) | `af-metrics` (first hooks of the plugin) | `af-metrics` 0.6.0 | events appear for a deny, a degrade, a failed tool, a permission denial; one digest per day |
+| 0.4 | Git tree drift sensor (T2 / G11, §5) | `af-controls` | `af-controls` 0.3.0 | a change made outside the session is reported once on the next prompt |
+| 0.5 | Hook latency check (T5, §6) | `scripts/checks/` + `validate` | repo | `npm run validate` prints medians per hook and warns above budget |
+| 0.6 | Guard and case corpus (G7, T3, T4, §7) | `af-controls`; built-in deny rules via `af-core` `setup` | `af-controls` 0.4.0, `af-core` 0.7.0 | every rule has a deny case and an allow twin in `cases.jsonl`; `env-guard` cases pass unchanged |
+| 0.7 | LSP measurement (G2) | — | — | two weeks of sessions with `typescript-lsp` (installed 2026-12-09); type errors that still reach review are counted |
+| 1 | Response style (ADR 0006 §3) | `af-core` global rules | `af-core` minor | draft shown next to the original, then measured |
+| 2 | Review in one session (ADR 0006 §2, §10) | `af-core` skill + `af-metrics` finding log | minors | passes chosen from the diff; findings logged with class and acceptance |
+| 3 | Lead and workers on herdr (§8, §9) | `af-core` (lead skill, worker script, `worker` template), `af-controls` (orchestration rules), `af-handoff` 0.4 (§11) | minors | one real task done end to end: brief → worker → review → commit → cleanup, with the ledger and a handoff in between |
+| Track | `ui-fidelity` (ADR 0007, G1) | separate | — | Figma side-panel experiment first |
+
+Every step: code + tests + `CHANGELOG.md` entry; a plugin whose files change gets a new version (the `versions` check enforces it).
+
+## 2. One config file
+
+Thresholds, paths and lists are config, not code: `~/ai-foundation-data/config/harness.json`, read by every hook through one helper; missing file or key → the shipped default. Nothing in it is secret.
+
+| Key | Default | Used by |
+| --- | --- | --- |
+| `worktreeDir` | `~/.herdr/worktrees` | guard (§7), lead (§8), cleanup (§9), drift (§5) |
+| `handoff.warnTokens` / `strongTokens` / `toolOutputTokens` | 150000 / 230000 / 350000 | §11 |
+| `handoff.restart` | `false` | §11 |
+| `guard.secretCommands` | the managers I use (open item 6 of ADR 0008) | §7 |
+| `latency.hotMs` / `otherMs` | 50 / 200 | §6 |
+| `events.maxBytes` | 1048576 | §4 |
+
+## 3. Hook runtime extensions (`shared/hook-runtime.ts`)
+
+Today the runtime knows `pass`, `deny`, `degrade`, `context`. Stage 3 needs:
+
+1. **`block`** — `{ kind: 'block'; reason: string }` for `Stop` (and `SubagentStop`): prints `{"decision":"block","reason":…}`; on any other event it degrades. The handoff gate (§11) depends on it.
+2. **Event log** — every `deny` and `degrade` appends one event (§4) through `logEvent()`; failure to log never changes the outcome.
+3. **`once(session, key)`** — a marker file in `CLAUDE_PLUGIN_DATA/state/<session>/<key>`; returns `true` the first time. Used for "warn once" notes. Markers older than 30 days are removed at session start.
+4. **`herdrTerminal()`** — the terminal id from `HC_TERMINAL_ID`, or `undefined`. All herdr-specific behaviour hangs on this; without herdr every hook behaves as before (principle 6).
+5. **`hc(args)`** — runs `hc` with `HC_TERMINAL_ID` and `HC_SCOPE` removed from the environment, so helper calls are not registered as children of the session; returns parsed JSON or `undefined` on any error.
+
+## 4. Friction log and digest (T1)
+
+**Owner:** `af-metrics` (one owner per shared store — vision, comparison table). Writers: the runtime (`deny`, `degrade`) and two new `af-metrics` hooks.
+
+**File:** `~/ai-foundation-data/metrics/events.jsonl`; at `events.maxBytes` it is renamed to `events.1.jsonl` (one old file kept).
+
+**Event** (one JSON line, no tool input, no output text, no paths):
+
+```json
+{"ts":"2026-12-10T09:15:02Z","session":"3f9a1c2e","project":"<client>/<project>","plugin":"af-controls","hook":"guard","kind":"deny","rule":"secrets-bash","tool":"Bash"}
+```
+
+`kind` — `deny`, `degraded`, `friction`; `rule` — the guard rule, the degrade reason class, or the friction class. `project` is the registry label (`unregistered` otherwise).
+
+**Hooks:**
+
+| Event | What it logs |
+| --- | --- |
+| `PostToolUseFailure` | `friction` with class `interrupt` (the input says so), `user` (the error text says the user rejected or denied), `hook-deny` (blocked by a hook — skipped if it was ours, already logged), `error` otherwise |
+| `PermissionDenied` | `friction` with class `permission` |
+| `SessionStart` | the digest: once per day per machine, only when non-zero, one line for the user: `last 24 h: 3 denials (secrets-bash 2, worktree-scope 1); 1 degraded; 5 tool failures (error 4, user 1)` |
+
+`analyze-history.ts` reads the log as a second source next to transcripts (denials by rule, failures by class, per week and project).
+
+## 5. Git tree drift sensor (T2 / G11)
+
+**Hooks** (`af-controls`): `Stop` and `UserPromptSubmit`.
+
+- `Stop`: in a git repo, store `{top, head, status}` (`git rev-parse --show-toplevel HEAD`, `git status --porcelain=v1`) in `CLAUDE_PLUGIN_DATA/drift/<session>.json`. If `cwd` is inside `worktreeDir` and the status is not empty: one line for the user, once per session — "uncommitted changes in worktree <path> (N paths)".
+- `UserPromptSubmit`: if a stored snapshot exists and differs, add context once per change: "The git tree changed outside this session since your last turn. Re-read files before editing them." plus `HEAD moved: <a> → <b>` when it did and up to 20 changed paths (new ones, and gone ones as `(reverted)`).
+- No repo, no snapshot, git error → pass.
+
+## 6. Hook latency check (T5)
+
+A `latency` check in `validate` (warning, never an error): runs every hook from every `hooks.json` five times on a fixture input from `tests/fixtures/`, takes the median, compares with `latency.hotMs` for `PreToolUse`, `PostToolUse`, `UserPromptSubmit` and `latency.otherMs` for the rest, and prints a table. CI runs it on Linux and Windows. If Node start-up alone breaks the hot budget, the plan is to merge hooks of one event into one entry point per plugin — measured first, not assumed.
+
+## 7. Guard (G7, T3) and the case corpus (T4)
+
+### One entry point
+
+`af-controls/hooks/guard.ts` on `PreToolUse` for `Read|Bash|Edit|Write|MultiEdit|NotebookEdit|Agent` replaces `env-guard`'s registration (one Node start per tool call instead of several). Rules are modules; a denial reason starts with the rule id: `[af-controls/guard] secrets-file: …`. `af-metrics` learns the new prefix and keeps reading the old `env-guard` one for history.
+
+### Rules
+
+| Rule | Tools | Denies | Allows |
+| --- | --- | --- | --- |
+| `secrets-file` | Read, Edit, Write, MultiEdit, NotebookEdit | `.env`, `.env.*`, `*.env`, `.envrc`; private SSH keys `~/.ssh/id_*`; `*.pem`, `*.key`, `*.p12`, `*.pfx`; age `keys.txt`; anything under `~/.config/ai-foundation/secrets/` | `.env.example`, `.sample`, `.template`, `.dist`, `.defaults`; `*.pub` |
+| `secrets-bash` | Bash | a command whose tokens resolve to a secret file (rules above), including RTK-rewritten commands | the same files' allowed forms |
+| `secret-command` | Bash | password-manager reads from `guard.secretCommands` (defaults cover `pass`/`gopass show`, `op read`/`op item get`, `bw get`/`unlock`/`export`); the reason says to ask me to run it with `!` | other subcommands (`pass ls`, `op whoami`) |
+| `managed-config` | Edit, Write, MultiEdit | edits of `~/.claude/settings.json` that touch keys `setup` manages (`env.CLAUDE_CODE_AUTO_COMPACT_WINDOW`, `cleanupPeriodDays`, the deny rules below); any edit under `~/.claude/plugins/cache/` (installed copies, lost on update) | other settings keys |
+| `worktree-scope` | Edit, Write, MultiEdit, NotebookEdit | in a herdr terminal whose `cwd` is inside `worktreeDir/<repo>/<name>`: paths outside that worktree | the worktree, `/tmp`, `$TMPDIR`, `~/.claude/projects`, `~/ai-foundation-data` |
+| `sleep-poll` | Bash | a foreground `while`/`until` loop containing `sleep` | the same with `run_in_background`; loops inside a heredoc |
+| `hc-run` | Bash | `hc run` of a Claude program or role template without `--rm`; with `--no-parent`; with `--on <machine>`; a `herdr.space` label that is not `wt-…`, a shell expansion, or an `sp` id; `herdr.space` without `herdr.tab` | correct calls; non-Claude programs |
+| `hc-send` | Bash | `hc send <t> /<word>` — it arrives as chat text, not a slash command; the reason gives the close command (§9) instead of `/exit` | plain text messages |
+| `agent-in-herdr` | Agent | the built-in Agent tool in a herdr **lead** session (§8), with the command to start a visible worker or a read-only helper tab | outside herdr; in workers (they may not start anything anyway) |
+
+### Shell parser (shared by `secrets-bash`, `secret-command`, `sleep-poll`, `hc-run`, `hc-send`)
+
+1. Drop heredoc bodies (`<<EOF … EOF`, `<<-`, quoted markers) — they are text, not commands.
+2. Split into segments on `;`, `|`, `&`, `&&`, `||` outside quotes; inside single quotes nothing is special, a backslash escapes outside them.
+3. Tokenize each segment; split `key=value` tokens; drop the filter argument of `jq` (but keep `-f <file>`) and the values of `--exclude`, `--exclude-dir`, `--ignore`, `--ignore-dir` — they are patterns, not paths.
+4. Resolve tokens against `cwd` and `~` before matching paths.
+
+### Built-in deny rules (G7, step 1)
+
+The `setup` skill proposes — and writes after my yes — `permissions.deny` entries for: `git push --force*`, `git reset --hard*`, `git clean -f*`, `git branch -D*`, `npm publish*`, `rm -rf` outside the working tree. The guard covers only what these patterns cannot express.
+
+### Case corpus (T4)
+
+`plugins/af-controls/tests/cases.jsonl`, one case per line:
+
+```json
+{"name":"read .env denied","event":"PreToolUse","stdin":{"tool_name":"Read","cwd":"/src","tool_input":{"file_path":"/src/.env"}},"expect":"deny","rule":"secrets-file"}
+{"name":"read .env.example allowed","event":"PreToolUse","stdin":{"tool_name":"Read","cwd":"/src","tool_input":{"file_path":"/src/.env.example"}},"expect":"allow"}
+{"name":"garbage stdin degrades","event":"PreToolUse","stdin":"not json{","expect":"degraded"}
+```
+
+`expect`: `allow`, `deny`, `degraded`, `context`, `block`, `event`; optional `rule`, `text`, `env` (e.g. `HC_TERMINAL_ID`), placeholders `@HOME@`, `@TMP@`. One runner (`scripts/lib/hook-cases.ts`) feeds each line to the hook in a child process with a temp `HOME`; each plugin's test calls it for its own corpus. Every deny has an allow twin; every hook has a garbage-stdin case. The existing `env-guard` fixtures become cases. `hc` calls are tested with a stub `hc` on `PATH` that records its arguments and prints canned JSON — no herdr needed in CI.
+
+## 8. Lead and workers on herdr (T6–T9, T15)
+
+### Who is the lead
+
+A session is the **lead** when all hold: `herdrTerminal()` is set; `hc get <id>` shows no `parent` and no label `harness.role=worker`; `cwd` is inside a git repo. The **main checkout** is the first `worktree` line of `git worktree list --porcelain`. A lead started inside a linked worktree may continue that worktree's own task in place; anything else is a new piece. A **worker** is a terminal with a parent or with `harness.role=worker`. Outside herdr nobody is a lead and nothing below applies.
+
+### Names (one convention everywhere)
+
+| What | Form | Example |
+| --- | --- | --- |
+| Branch | `<type>/<name>` | `fix/login-redirect` |
+| Worktree | `<worktreeDir>/<repo>/<type>-<name>` | `~/.herdr/worktrees/shop/fix-login-redirect` |
+| herdr space label | `herdr.space=wt-<repo>-<type>-<name>` | `wt-shop-fix-login-redirect` |
+| herdr tab label | `herdr.tab=tb-<name>` | `tb-login-redirect` |
+| Terminal name | `<name>` | `login-redirect` |
+
+Types: `feat`, `fix`, `refactor`, `chore`, `docs`, `test`, `investigate`. Without both labels a terminal runs but does not show in the herdr app.
+
+### Starting a worker
+
+```bash
+git -C <root> worktree add -b <type>/<name> <worktreeDir>/<repo>/<type>-<name>
+hc run --bg --rm --outlive-parent --name <name> --cwd <worktree>[/<same subfolder as the lead>] \
+  --label herdr.space=wt-<repo>-<type>-<name> --label herdr.tab=tb-<name> \
+  worker "Read the brief <brief path> and do exactly that task."
+```
+
+`--rm` removes the terminal when its Claude exits; `--outlive-parent` keeps workers alive across a lead handoff (§11). Never `--no-parent` or `--on <machine>` (the guard denies them). A read-only helper that edits nothing stays in the lead's own space as a new tab (`herdr.space` taken from `hc get $HC_TERMINAL_ID`) and needs no worktree. The lead tells me the worker name, branch, worktree and where it shows in herdr, then waits with `hc wait --children any` and keeps working meanwhile.
+
+### Lead rules (injected by `af-core` at `SessionStart`, lead only — T8)
+
+Short, our wording, counted against the start budget. Content:
+
+1. Every new request — including "why does X", "find out", "check" — becomes a piece: worktree, brief, worker. The lead never edits the main checkout. (How strict "small lookups" are — ADR 0008, open item 9.)
+2. A new request while workers run gets its own piece; it goes into a running worker only if it extends that worker's task.
+3. The lead reviews: `git -C <worktree> diff`, the verify command, the diff against the brief (T10 classes in step 2). Findings go back with `hc send <name>` as `path:line`, problem, failure scenario. At most three rounds, then I decide.
+4. When it passes: `hc send <name> "Review passed. Commit following this repo's commit conventions, then report the sha."` — the exact phrase **Review passed** is what cleanup (§9) looks for.
+5. After the commit: close the worker (§9), report branch and sha to me. Never merge or push without my word; on "merge", merge into the main checkout, run the verify command on the result, then remove the piece (§9).
+6. Keep the ledger after every event (below).
+
+At lead start `af-core` also: lists herdr worktrees of this repo with uncommitted changes; removes finished harness terminals (`state: finished`, top-level address, started with a parent or a template, or `cwd` inside `worktreeDir`) with `hc rm`; and, if a ledger exists, adds the takeover note.
+
+### Ledger and briefs (T6, T7)
+
+- Ledger: `~/ai-foundation-data/projects/<client>/<project>/lead/ledger.md` (unregistered repos: `~/ai-foundation-data/unregistered/<repo>/lead/`). One section per piece:
+
+  ```markdown
+  ## fix/login-redirect
+  - worker: login-redirect (terminal <id>)
+  - worktree: ~/.herdr/worktrees/shop/fix-login-redirect
+  - brief: lead/briefs/fix-login-redirect.md
+  - verify: npm test -- login
+  - state: findings round 1 — src/auth/redirect.ts:42 loses the query string on redirect
+  ```
+
+  States: `working` → `findings round N` → `review passed` → `committed <sha>` → `merged`. Updated after every event; the section is dropped after removal; the file is deleted when empty. A handoff points to the ledger, never copies it.
+- **Takeover:** a lead that finds a ledger first compares it with `git worktree list` and `hc ls --all --json` (a worker is the terminal whose `cwd` is inside a piece's worktree, whatever its parent says), tells each live worker `hc send <name> "The lead moved: report to <new id>."`, reads their screens with `hc read` (their automatic exit notes still go to the old lead), fixes the ledger, continues each piece from its state.
+- Brief: `lead/briefs/<type>-<name>.md` — my request word for word at the top; goal; files in scope; out of scope; acceptance criteria and the verify command; what the lead already knows (findings, log lines, paths, commands tried and results, decisions, constraints); "do not commit before the lead says Review passed; report with `hc send <lead id>`".
+- Report from a worker: what changed, files, how it was verified (command and real result), what was not done, open questions.
+
+### Role templates (`worker` in step 3, the rest with T12)
+
+Step 3 needs one template, `worker`; the other roles (scout, researcher, reviewer, verifier, debugger) come with T12. All are herdr templates in `~/.config/herdr-core/templates/<role>.md` (front matter `name`, `description`, `command`; the body is the standing prompt), generated by `setup` from our own texts in `af-core/templates/roles/`. Tiers and boundaries — ADR 0008, T12. Every role ends with how to report (`hc get $HC_TERMINAL_ID` → `parent`, then `hc send <parent>`) and "do not start agents or workers".
+
+## 9. Cleanup (T9)
+
+`af-core/scripts/worker.ts` (called by the lead skill as `node ${CLAUDE_PLUGIN_ROOT}/scripts/worker.ts …`; all `git` and `hc` calls through §3's `hc()` helper):
+
+| Command | Does | Refuses when |
+| --- | --- | --- |
+| `close <branch>` | finds the branch's linked worktree and the herdr terminals whose `cwd` is inside it; closes each with `hc keep <t> --off`, `hc kill <t>`, `hc rm <t>`; worktree and branch stay | a Claude in it is working; a human typed in it after the last message containing **Review passed** (user entries in its transcript that did not come from another session); it was started again after that message; the terminal was opened by hand (no parent, no template, no `--rm`) — those are left and reported |
+| `remove <branch>` | closes remaining terminals, `git worktree remove`, `git branch -d` | the branch is not an ancestor of the main checkout's `HEAD` (`git merge-base --is-ancestor`); the worktree has uncommitted changes |
+
+Refusals print the reason and exit non-zero; the lead then tells me instead of forcing.
+
+## 10. Review pieces used by step 2
+
+- Finding shape (G3): rule or pass, class, `path:line` or selector, expected vs actual, one suggested fix.
+- Requirements classes (T10): `OK`, `Missed scope`, `Silent expansion`, `Schema drift`, `Uncovered`, `Intentional`, each with a recommended action; the verify commands' real output attached.
+- Rounds: from round 2 only the new diff against earlier findings; after round 3 the decision is mine.
+- Finding log (G5): one line per finding with pass, class and whether it was acted on; the same file family as §4.
+
+## 11. Handoff with restart (T11, `af-handoff` 0.4)
+
+**Context size** — from the transcript: the last main-chain (`isSidechain` not true) assistant entry's `usage`: `input_tokens + cache_read_input_tokens + cache_creation_input_tokens`. Tool output size — sum of `tool_result` text lengths / 4.
+
+**Check** (`UserPromptSubmit`, `PostToolUse`): at `warnTokens` one note (keep working; a handoff is asked for when the turn ends); at `strongTokens` "stop now and write the handoff to <path>"; at `toolOutputTokens` one note to prefer narrower reads. Each once per session.
+
+**Stop gate** (`Stop`, needs §3 `block`): over `warnTokens` and no handoff file yet → `block` with the instructions and the exact path; if `stop_hook_active` is already true and it is still missing, let it stop and log `degraded`. Once written: register it (below) and, if `handoff.restart` is on, start the relay.
+
+**Files** — `~/ai-foundation-data/projects/<client>/<project>/handoff/handoffs/<title-slug>-<session8>.md`; manual and fork handoffs in the same folder; removed after 30 days.
+
+**Owner and claim** — the Claude process that wrote it is recorded in `handoff/owners/<pid>` (the nearest ancestor of the hook that is not a shell). A new session restores, in order: the file named in `AF_HANDOFF_FILE` (the relay sets it); after `/clear`, the file its own process registered; on a plain start, the newest unclaimed handoff of the project younger than 12 h whose owner process is gone. Claiming is a rename to `.md.done` — if the rename fails, another session got it first.
+
+**Relay** (detached, after the hook returns):
+
+| Where | Steps |
+| --- | --- |
+| herdr | read the old terminal with `hc get`; start `hc run --bg --keep --rm --json` with the same `cwd`, labels, name and parent (`--outlive-parent` unless it was set to die with the parent), running `env AF_HANDOFF_FILE=<path> claude <kept flags> "<continue prompt>"`; wait until it is `live`; then close the old one (`hc keep --off`, `hc kill`, `hc rm`). If the old terminal's parent is gone: attach to the live lead of the same repo if there is one (it becomes that lead's worker), otherwise start as a parentless worker with `harness.role=worker` that must not start workers |
+| tmux / kitty | type `/clear`, then the continue prompt, into the same pane |
+| anything else | one line asking me to start a fresh session in the same folder |
+
+**Kept flags** (allow-list): `--model`, `--settings`, `--setting-sources`, `--plugin-dir` (local plugin development), `--permission-mode` (except `bypassPermissions`), `--add-dir`, `--mcp-config`, `--agent`, `--effort`, `--append-system-prompt`, `--allowedTools`, `--disallowedTools`, `--fallback-model`, `--verbose`, `--strict-mcp-config`. Never `--dangerously-skip-permissions` or a bypass permission mode: a restart must not widen what the session may do.
+
+**Document rules** (added to `templates/handoff.md`): goal and my constraints; decisions and why; state — files touched, done, verified; open problems and exact next steps; commands, paths and ids needed; my open requests word for word; background work still running, with ids; for a lead — the ledger path and each piece in one line; "Suggested skills"; references to specs, ADRs, commits instead of copies; no secrets.
+
+**Fork** — `/af-handoff:handoff fork <focus>`: the document is written to a separate file and the relay starts a second session from it; this one keeps running.
+
+## 12. Known sharp edges
+
+- `hc send` from a Claude session arrives wrapped as a chat message: `/exit` or any slash command does nothing; close workers with §9.
+- A terminal without both `herdr.space` and `herdr.tab` labels runs but is invisible in the app.
+- Helper processes that call `hc` or `git` with `HC_TERMINAL_ID` set become children of the session; strip it (§3).
+- `herdr integration install claude` writes a state script that needs `python3`; it exits silently without it.
+- The worktree directory lives in one config key; the guard, the lead rules, the drift sensor and cleanup all read it.
+- Every enabled plugin, skill and MCP server is paid again in each worker; measure start tokens after adding anything (T13).
+- Hooks must print only the JSON shapes in §3 and always exit 0 on their own errors.

@@ -186,9 +186,9 @@ Metric: findings per task by class, rounds until zero failures, Figma calls vs c
 
 Böckeler counts language servers as a computational sensor, and Claude Code supports LSP plugins with diagnostics after edits (verify the current behaviour in the docs before relying on it). ADR 0005 removed `typescript-lsp` only because the server binary was not on PATH — the plugin never ran. Steps:
 
-1. Install the server binary and the official LSP plugin again; the `setup` skill checks the binary and reports when it is missing (the same failure must not stay silent).
+1. Install the server binary and the official LSP plugin again; the `setup` skill checks the binary and reports when it is missing (the same failure must not stay silent). **Plugin and binary done 2026-12-09** in WSL (`typescript-lsp` + `typescript-language-server` 6.1.0); the `setup` check is still to do.
 2. Measure for two weeks: diagnostics seen by the agent, type errors that still reach review.
-3. Only if LSP leaves a gap (e.g. ESLint rules, other languages): a `PostToolUse` hook that runs the card's lint command on changed files, short timeout, output per G3. Open question from the handoff still applies: does Claude Code accept `additionalContext` from `PostToolUse`.
+3. Only if LSP leaves a gap (e.g. ESLint rules, other languages): a `PostToolUse` hook that runs the card's lint command on changed files, short timeout, output per G3. `PostToolUse` accepts `additionalContext` — `af-core` tool hints already use it.
 
 Full tests stay in ADR 0006's review pass (levels 0–1).
 
@@ -277,3 +277,5 @@ Any sensor that depends on a limited external service (Figma now; later e.g. Jir
 1. G11 added (shared-tree drift sensor), priority 2.
 2. G5 and G6 start with a live friction log (`PostToolUseFailure`, `PermissionDenied`, our own denials) and a daily digest — before Stage 3, so the data exists when thresholds are set (T1).
 3. G7 gets concrete guard rules — Bash secret parsing shared with `env-guard`, private keys and certificates, password-manager reads, the worker worktree boundary, foreground sleep polling, managed settings (T3) — and a decision-case corpus for hook tests (T4).
+
+**2026-12-09:** G2 step 1 done (plugin and binary in WSL; the `setup` check remains). Implementation contracts for G7 and G11 — `docs/stage-3-plan.md` §5 and §7.

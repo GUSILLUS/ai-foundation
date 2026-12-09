@@ -4,7 +4,7 @@
 
 A set of [Claude Code](https://code.claude.com/docs) plugins for commercial development and self-learning: project context, controls and checks, handoff between sessions, usage metrics.
 
-The tool is personal but production-grade. Stage 1 "scaffold" is complete (release 0.1.0): one validation command, CI on Windows and Linux, a hook that protects `.env`, and a session history analyzer. Stage 2 "context once" — code is ready and being checked on real projects: a project card and knowledge base at session start, hints at knowledge records, session snapshots before compaction and `/clear`, and an audit of installed plugins.
+The tool is personal but production-grade. Stage 1 "scaffold" is complete (release 0.1.0): one validation command, CI on Windows and Linux, a hook that protects `.env`, and a session history analyzer. Stage 2 "context once" is complete (2026-12-01): a project card and knowledge base at session start, hints at knowledge records, session snapshots before compaction and `/clear`, and an audit of installed plugins. Stage 3 — lead and worker sessions in [herdr](https://herdr.dev) with automatic review — is planned in [`docs/stage-3-plan.md`](docs/stage-3-plan.md).
 
 ## Plugins
 
@@ -65,6 +65,9 @@ Client and project names never reach the repository. `npm run validate` (the `na
 - [`docs/vision.md`](docs/vision.md) — what and why
 - [`docs/tech-start.md`](docs/tech-start.md) — technical decisions and stage readiness criteria
 - [`docs/decisions/`](docs/decisions/) — decisions with the "why"
+- [`docs/stage-3-plan.md`](docs/stage-3-plan.md) — Stage 3 order and implementation contracts
+- [`docs/setup-wsl-herdr.md`](docs/setup-wsl-herdr.md) — machine setup (WSL2, herdr)
+- [`docs/install-check.md`](docs/install-check.md) — checking installation from the marketplace
 
 ## License
 

@@ -158,6 +158,10 @@ On two current commercial projects of one client — a card, the first knowledge
 1. Whether word and `aliases` matching is enough for the prompt hint or something smarter is needed — by the metric "there was a hint, the record was read".
 2. The result of the graph experiment.
 
+## Measurements
+
+- `/context` before the move to English (23.11.2026): our skills in the listing — `project-knowledge` ~190, `handoff` ~140, `plugin-audit` ~170 tokens; all skills together ~10k tokens, mostly third-party plugins.
+
 ## Sources
 
 - [Codebase-Memory: Tree-Sitter-Based Knowledge Graphs for LLM Code Exploration via MCP](https://arxiv.org/html/2603.27277v1)

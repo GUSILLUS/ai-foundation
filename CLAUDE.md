@@ -55,7 +55,7 @@ Stage 1 — scaffold — completed 2026-11-20 (release 0.1.0). Metrics baseline 
 
 Stage 2 — context once, then handoff; checklist — `docs/tech-start.md`, decisions — ADR 0004 (accepted). Completed 2026-12-01 (`af-core` 0.6.0, `af-handoff` 0.3.0, `af-controls` 0.2.0, `af-metrics` 0.5.0). Carried over: the code graph A/B on one project (`analyze-history.ts --compare-mcp`, decision once each arm has 4+ sessions).
 
-Stage 3 — direction in ADR 0006 (lead and worker sessions in worktrees, automatic review with passes chosen from the diff, response style), amended by ADR 0008 (ledger, briefs and reports, verifier classes; workers on herdr, daily work in WSL2 — decided 2026-12-09). One combined order for ADR 0006–0008 — ADR 0008 Consequences: step 0 (WSL2 + herdr setup, friction log, drift sensor, latency, LSP, guard) → style → review in one session → lead and workers; plan first. ADR 0007 and ADR 0008 items start only with an explicit go. Client and project names are never written in the repo — only in `~/ai-foundation-data/`. Anything beyond ADR 0006 — stop and ask.
+Stage 3 — direction in ADR 0006 (lead and worker sessions in worktrees, automatic review with passes chosen from the diff, response style), amended by ADR 0008. Daily work runs in WSL2 (done 2026-12-09); workers run in herdr, and its setup is the current step. The plan with order, deliverables and implementation contracts — `docs/stage-3-plan.md`: step 0 (herdr setup, hook runtime extensions, friction log, drift sensor, latency, guard, LSP measurement) → style → review in one session → lead and workers. ADR 0007 and ADR 0008 items start only with an explicit go. Client and project names are never written in the repo — only in `~/ai-foundation-data/`. Anything beyond ADR 0006–0008 and the plan — stop and ask.
 
 ## Where the details are
 
@@ -65,4 +65,5 @@ Read only when the task needs it:
 - `docs/tech-start.md` — decisions before the first line of code, environment, checks, stage readiness criteria, comparison with the docs
 - `docs/decisions/` — individual decisions with the "why"; a new decision — a new file (0001 — Claude Code facts, 0002 — metrics baseline, 0003 — code review, 0004 — project context and knowledge base, 0005 — third-party plugins after the first audit, 0006 — Stage 3 direction, 0007 — harness gaps: sensors, boundaries, steering loop, 0008 — takeaways from a multi-session harness: workers, guard, handoff, friction)
 - `docs/install-check.md` — checking installation from the marketplace
-- `docs/setup-wsl-herdr.md` — moving daily work to WSL2 and setting up herdr (ADR 0008, T15, T16), with a results table
+- `docs/setup-wsl-herdr.md` — machine setup: WSL2 and herdr (ADR 0008, T15, T16), with a results table
+- `docs/stage-3-plan.md` — Stage 3 order, deliverables and implementation contracts (hook runtime, friction log, drift, guard, lead and workers on herdr, cleanup, handoff)

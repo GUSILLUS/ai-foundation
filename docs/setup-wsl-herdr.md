@@ -4,16 +4,18 @@ A step-by-step checklist for moving daily work into WSL2 and setting up herdr as
 
 Order matters: the backup exists **before** client data moves, and herdr is checked on a throwaway repo before a real project.
 
+**Status 2026-12-09:** steps 0–5 done (results below); next — step 6 (browser checks) and step 7 (herdr). What gets built on herdr afterwards — `docs/stage-3-plan.md`.
+
 ## 0. Before starting
 
-- [ ] Windows 11 (or Windows 10 22H2+) with virtualization enabled; `wsl --version` in PowerShell shows WSL 2.
-- [ ] Note the current state on Windows: Claude Code version (`claude --version`), installed plugins (`claude plugin list`), Node version, where `~/ai-foundation-data/` and the secrets folder (`%APPDATA%\ai-foundation\secrets\`) live.
-- [ ] One last `npm run metrics:baseline` on Windows — transcripts in the Windows `~/.claude/` are not visible from WSL; the report in `~/ai-foundation-data/metrics/` moves with the data.
+- [x] Windows 11 (or Windows 10 22H2+) with virtualization enabled; `wsl --version` in PowerShell shows WSL 2.
+- [x] Note the current state on Windows: Claude Code version (`claude --version`), installed plugins (`claude plugin list`), Node version, where `~/ai-foundation-data/` and the secrets folder (`%APPDATA%\ai-foundation\secrets\`) live.
+- [x] One last `npm run metrics:baseline` on Windows — transcripts in the Windows `~/.claude/` are not visible from WSL; the report in `~/ai-foundation-data/metrics/` moves with the data.
 
 ## 1. WSL2 and the distribution
 
-- [ ] Install a distribution: `wsl --install -d Ubuntu-24.04` (admin PowerShell); create the Linux user.
-- [ ] `%UserProfile%\.wslconfig` — resources for several parallel sessions, for example:
+- [x] Install a distribution: `wsl --install -d Ubuntu-24.04` (admin PowerShell); create the Linux user.
+- [x] `%UserProfile%\.wslconfig` — resources for several parallel sessions, for example:
 
   ```ini
   [wsl2]
@@ -23,7 +25,7 @@ Order matters: the backup exists **before** client data moves, and herdr is chec
   ```
 
   `networkingMode=mirrored` lets Windows and WSL share `localhost` (dev servers, Playwright). Adjust memory to the machine.
-- [ ] `/etc/wsl.conf` inside WSL:
+- [x] `/etc/wsl.conf` inside WSL:
 
   ```ini
   [boot]
@@ -34,15 +36,15 @@ Order matters: the backup exists **before** client data moves, and herdr is chec
   ```
 
   `appendWindowsPath=false` keeps Windows `node`, `claude` and `git` off the Linux `PATH`, so the Linux tools are always the ones that run. Then `wsl --shutdown` in PowerShell and reopen.
-- [ ] Check: `cat /proc/version` mentions WSL2; `systemctl --user status` works; `which node claude git` shows nothing from `/mnt/c`.
+- [x] Check: `cat /proc/version` mentions WSL2; `systemctl --user status` works; `which node claude git` shows nothing from `/mnt/c`.
 - [ ] Windows Terminal: the Ubuntu profile starts in `~` (`//wsl$/Ubuntu-24.04/home/<user>`), not in `/mnt/c/...`.
 
 ## 2. Base tools
 
-- [ ] `sudo apt update && sudo apt install -y git build-essential curl unzip python3 jq`
-- [ ] Node ≥ 22.18 through a version manager (nvm or fnm); `node -v`.
-- [ ] git identity copied from Windows (`git config --global user.name` / `user.email`), `git config --global core.autocrlf input`.
-- [ ] Git credentials without tokens in files — the Windows Git Credential Manager from WSL:
+- [x] `sudo apt update && sudo apt install -y git build-essential curl unzip python3 jq`
+- [x] Node ≥ 22.18 through a version manager (nvm or fnm); `node -v`.
+- [x] git identity copied from Windows (`git config --global user.name` / `user.email`), `git config --global core.autocrlf input`.
+- [x] Git credentials without tokens in files — the Windows Git Credential Manager from WSL:
 
   ```bash
   git config --global credential.helper "/mnt/c/Program\ Files/Git/mingw64/bin/git-credential-manager.exe"
@@ -52,28 +54,28 @@ Order matters: the backup exists **before** client data moves, and herdr is chec
 
 ## 3. Data, secrets and backup
 
-- [ ] **Backup first.** Pick a tool that encrypts and deduplicates (for example `restic`), a repository on a path the Windows backup already covers (for example a folder on `D:` reached as `/mnt/d/...`) or an external disk; a systemd user timer runs it daily. Secrets are **not** in the backup.
-- [ ] Copy the data: `cp -a /mnt/c/Users/<me>/ai-foundation-data ~/` — then fix permissions, because files from `/mnt/c` arrive as `777`: `chmod -R u=rwX,go= ~/ai-foundation-data`.
-- [ ] First backup run and a test restore of one file into a temp folder.
-- [ ] Secrets: try the system keychain (`secret-tool` with `gnome-keyring` under systemd). If it does not work reliably in WSL, use the fallback folder: copy `%APPDATA%\ai-foundation\secrets\` to `~/.config/ai-foundation/secrets/`, then `chmod 700` on folders and `600` on files. Record which one was chosen.
-- [ ] `~/ai-foundation-data/private-names.txt` is present — the `names` check and the `pre-push` hook depend on it.
+- [x] **Backup first.** Pick a tool that encrypts and deduplicates (for example `restic`), a repository on a path the Windows backup already covers (for example a folder on `D:` reached as `/mnt/d/...`) or an external disk; a systemd user timer runs it daily. Secrets are **not** in the backup.
+- [x] Copy the data: `cp -a /mnt/c/Users/<me>/ai-foundation-data ~/` — then fix permissions, because files from `/mnt/c` arrive as `777`: `chmod -R u=rwX,go= ~/ai-foundation-data`.
+- [x] First backup run and a test restore of one file into a temp folder.
+- [x] Secrets: try the system keychain (`secret-tool` with `gnome-keyring` under systemd). If it does not work reliably in WSL, use the fallback folder: copy `%APPDATA%\ai-foundation\secrets\` to `~/.config/ai-foundation/secrets/`, then `chmod 700` on folders and `600` on files. Record which one was chosen.
+- [x] `~/ai-foundation-data/private-names.txt` is present — the `names` check and the `pre-push` hook depend on it.
 - [ ] The Windows copy stays read-only until step 7 is done; then it is archived, not kept in sync (one copy only — T16).
 
 ## 4. Repositories
 
-- [ ] Fresh clones into the WSL filesystem, for example `~/work/<client>/<project>` and `~/pet/<project>` — not copies from `/mnt/c` (permissions and line endings).
-- [ ] `projects.json`: entries matched by git remote work as is; entries registered by path are re-registered with the `project-knowledge` skill.
-- [ ] The ai-foundation repo: clone, `npm ci`, `npm run hooks:install`, `npm run validate` — all green, `names` not skipped.
-- [ ] **Decide the worktree location** (open item 7 in ADR 0008): herdr's `~/.herdr/worktrees/<repo>/<type>-<name>` (outside the repo, nothing to exclude) or the built-in `.claude/worktrees/` excluded via `.git/info/exclude` (vision, item 8). The guard (T3) and the lead rules (T8) use one location.
+- [x] Fresh clones into the WSL filesystem, for example `~/work/<client>/<project>` and `~/pet/<project>` — not copies from `/mnt/c` (permissions and line endings).
+- [x] `projects.json`: entries matched by git remote work as is; entries registered by path are re-registered with the `project-knowledge` skill.
+- [x] The ai-foundation repo: clone, `npm ci`, `npm run hooks:install`, `npm run validate` — all green, `names` not skipped.
+- [x] **Decide the worktree location** (open item 7 in ADR 0008): herdr's `~/.herdr/worktrees/<repo>/<type>-<name>` (outside the repo, nothing to exclude) or the built-in `.claude/worktrees/` excluded via `.git/info/exclude` (vision, item 8). The guard (T3) and the lead rules (T8) use one location.
 
 ## 5. Claude Code inside WSL
 
-- [ ] Install Claude Code inside WSL with the official installer from the Claude Code docs (read the script before running it); `claude --version` matches `config.claudeCodeVersion` in `package.json` or newer.
-- [ ] Sign in (`claude`, then the login flow).
-- [ ] Plugins: `claude plugin marketplace add GUSILLUS/ai-foundation`, then `claude plugin install af-core@ai-foundation` (and `af-controls`, `af-handoff`, `af-metrics`).
-- [ ] Run the `setup` skill (`/af-core:setup`) and apply after checking: auto-compact window, transcript retention.
-- [ ] Third-party plugins: only what the lean profile keeps (T13) — `figma` for UI work, the TypeScript LSP plugin with its server binary on `PATH` (G2), `superpowers` until our brainstorm skill. A fresh `plugin-audit` decides the rest later.
-- [ ] Check in a sandbox repo: the start context appears (global rules + card), `env-guard` denies reading a test `.env`, `docs/install-check.md` passes.
+- [x] Install Claude Code inside WSL with the official installer from the Claude Code docs (read the script before running it); `claude --version` matches `config.claudeCodeVersion` in `package.json` or newer.
+- [x] Sign in (`claude`, then the login flow).
+- [x] Plugins: `claude plugin marketplace add GUSILLUS/ai-foundation`, then `claude plugin install af-core@ai-foundation` (and `af-controls`, `af-handoff`, `af-metrics`).
+- [x] Run the `setup` skill (`/af-core:setup`) and apply after checking: auto-compact window, transcript retention.
+- [x] Third-party plugins: only what the lean profile keeps (T13) — `figma` for UI work, the TypeScript LSP plugin with its server binary on `PATH` (G2), `superpowers` until our brainstorm skill. A fresh `plugin-audit` decides the rest later.
+- [x] Check in a sandbox repo: the start context appears (global rules + card), `env-guard` denies reading a test `.env`, `docs/install-check.md` passes.
 
 ## 6. Browser checks
 
@@ -113,12 +115,15 @@ Cleanup after the checks: remove the throwaway worktrees and branches (`git work
 
 | Item | Result | Date |
 | --- | --- | --- |
-| WSL / distribution version | | |
-| Claude Code version in WSL | | |
+| WSL / distribution version | WSL 2.6.3, kernel 6.6.87.2-1, Ubuntu 24.04; `.wslconfig` 16 GB / 8 CPU / mirrored; fnm 1.39.0, Node 22.24.0 | 2026-12-09 |
+| Windows state before the move | Claude Code 2.1.340, Node 22.22.2; enabled plugins: `af-*`, `superpowers`, `figma`, `playwright`, `feature-dev`, `slack`; last Windows baseline: `metrics/baseline-2026-12-09` | 2026-12-09 |
+| Claude Code version in WSL | 2.1.340 (native installer, `~/.local/bin/claude`; pinned minimum 2.1.321) | 2026-12-09 |
 | herdr version (pinned) | | |
-| Secrets mechanism | keychain / folder | |
-| Backup tool and target | | |
-| Worktree location | | |
+| Secrets mechanism | folder (`~/.config/ai-foundation/secrets/`, `700`); keychain not tried — no keychain code yet and no Windows secrets to move | 2026-12-09 |
+| Backup tool and target | restic 0.16.4 → `D:\backups\ai-foundation` (`/mnt/d/...`), `af-backup.timer` daily, keep 7 daily / 4 weekly / 6 monthly; first run 1.87 GiB → 267 MiB stored, restore of one file tested | 2026-12-09 |
+| Worktree location | herdr's `~/.herdr/worktrees/<repo>/<type>-<name>` (ADR 0008, open item 7 closed) | 2026-12-09 |
+| Repositories | `~/pet/ai-foundation` cloned, `npm ci`, hooks installed; `validate` 12/12 green with `names` active (after step 5); plugins from the marketplace: `af-core` 0.6.1, `af-controls` 0.2.0, `af-handoff` 0.3.0, `af-metrics` 0.5.0; `projects.json` matched by remotes only, nothing to re-register | 2026-12-09 |
+| Claude Code in WSL, step 5 | `setup`: auto-compact 300000, `cleanupPeriodDays` 365; third-party: `superpowers`, `figma`, `playwright`, `typescript-lsp` (+ `typescript-language-server` 6.1.0), `feature-dev` and `slack` left out; install check ✔; live sessions: rules ✔, card ✔ in both registered projects (cloned to `~/work/<client>/<project>`), `env-guard` deny ✔ | 2026-12-09 |
 | Hook latency medians (ms) | | |
 | T15 checks 1–7 | | |
 | Friction from the half-day | | |

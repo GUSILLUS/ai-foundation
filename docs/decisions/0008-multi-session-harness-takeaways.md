@@ -1,6 +1,6 @@
 # 0008 — Takeaways from a multi-session harness: workers, guard, handoff, friction
 
-- **Status:** Accepted as direction (2026-12-09, revised the same day: session restart, one combined order). **Decided 2026-12-09:** herdr is the worker runtime (T15) and the daily environment moves to WSL2 (T16). Other items start only with an explicit go; details are refined then
+- **Status:** Accepted as direction (2026-12-09, revised the same day: session restart, one combined order). **Decided 2026-12-09:** herdr is the worker runtime (T15) and daily work runs in WSL2 (T16, done 2026-12-09). Implementation contracts — `docs/stage-3-plan.md`. Other items start only with an explicit go; details are refined then
 - **Date:** 2026-12-09
 - **Related:** ADR 0003 (code review), ADR 0004 (start budget), ADR 0005 (third-party plugins), ADR 0006 (Stage 3 direction — amended here), ADR 0007 (harness gaps — amended here: G5, G6, G7, new G11); principles 4, 5, 6, 7, 8, 9
 
@@ -40,8 +40,8 @@ What it is, in short:
 | T3 | Guard extensions: Bash parser, password managers, worktree boundary, sleep polling, managed config | `af-controls`; ADR 0007 G7, `env-guard` Bash backlog | 0 (G7's slot) |
 | T4 | Decision-case corpus (`cases.jsonl`) for hook tests | `af-controls`, then all plugins | 0 (with T3) |
 | T5 | Hook latency budget | `validate` + `af-metrics` | 0 |
-| T15 | herdr as the worker runtime — **decided**; setup and check first | ADR 0006 open item 1 (closed); T6–T9, T11 | 0 (setup), 3 (lead and workers) |
-| T16 | WSL2 as the daily environment — **decided** | tech-start "Development environment"; data, secrets, backup | 0 (with T15) |
+| T15 | herdr as the worker runtime — **decided, current step**; setup and check first | ADR 0006 open item 1 (closed); T6–T9, T11 | 0 (setup), 3 (lead and workers) |
+| T16 | WSL2 as the daily environment — **done 2026-12-09** | tech-start "Development environment"; data, secrets, backup | done |
 | T10 | Verifier classes and review rounds | ADR 0006 §2, ADR 0003 | 2 |
 | T6 | Ledger and takeover | ADR 0006 §1 | 3 |
 | T7 | Brief and report contracts | ADR 0006 §1, open item 2 | 3 |
@@ -73,7 +73,7 @@ Computational, no tokens unless it fires, fail-open. Essential once parallel ses
 
 ### T3. Guard extensions (ADR 0007 G7)
 
-All in one `af-controls` guard sharing one shell parser with `env-guard`:
+All in one `af-controls` guard that absorbs `env-guard` (one `PreToolUse` entry point, rules as modules, one shell parser — `docs/stage-3-plan.md` §7):
 
 1. **Bash secrets.** Split a command into segments on `;`, `|`, `&` outside quotes; tokenize with quotes respected; drop `jq` filter arguments and values of `--exclude`-style flags (they are patterns, not paths); resolve each remaining token against `cwd` and `~`, and apply the same secret-file rules as the file tools. Includes RTK-rewritten commands (handoff backlog). PowerShell command forms are covered where Claude Code runs them. Heredoc bodies are text, not commands: the parser skips them for every rule below.
 2. **Secret files beyond `.env`:** private SSH keys (not `.pub`), `*.pem`, `*.key`, `*.p12`, `*.pfx`, age `keys.txt`, our per-client secrets folder.
@@ -101,7 +101,7 @@ Hooks on `PreToolUse` and `UserPromptSubmit` run on every call and prompt. Budge
 
 - a `validate` check times each hook on a sample input (several runs, median) and warns above budget; CI runs it on Windows and Linux;
 - `af-metrics` reports per-hook duration from real sessions where the transcript has it;
-- if Node start-up on Windows breaks the budget, merge hooks of one event per plugin into one entry point before writing anything faster.
+- if Node start-up (WSL daily, Windows in CI) breaks the budget, merge hooks of one event per plugin into one entry point before writing anything faster.
 
 ### T6. Ledger and takeover
 
@@ -156,10 +156,9 @@ Today handoff is reactive (`PreCompact`, `/clear`). Add:
    | --- | --- |
    | herdr (any OS) | A new terminal in the same place, with the same labels and parent, that loads the handoff; when it is live, the old one is closed |
    | tmux / kitty | `/clear` and a "continue from the handoff" prompt typed into the same pane |
-   | Windows Terminal without herdr | A new tab in the same folder that loads the handoff; I close the old tab |
    | Anything else | One line asking me to start a fresh session; it restores the handoff |
 
-   Kept flags are an allow-list (model, plugin dirs, settings files); `--dangerously-skip-permissions` and similar are never carried over. Off by default because a weak handoff plus an automatic restart loses context silently; turned on per machine after the handoff quality is checked on real sessions.
+   Kept flags are an allow-list (model, plugin dirs, settings files, permission mode except bypass); `--dangerously-skip-permissions` and any bypass mode are never carried over — a restart must not widen what the session may do. Off by default because a weak handoff plus an automatic restart loses context silently; turned on per machine after the handoff quality is checked on real sessions.
 
 7. **Notification (opt-in, low priority).** A desktop notification when the warn or strong level is reached, or when a restart happened — for sessions I am not watching. In herdr the sidebar state (working / blocked / done) covers most of it, so this comes last and only if friction (T1) shows missed handoffs.
 
@@ -190,6 +189,7 @@ Every plugin, skill and MCP server is paid again in every worker's context. ADR 
 - third-party plugins are enabled per need, not globally: `figma` for UI work (ADR 0005, G1), the TypeScript LSP plugin where its binary exists (ADR 0007 G2), `superpowers` until our brainstorm skill replaces it (ADR 0005);
 - a third-party item with a `remove` or `review` verdict from `plugin-audit` over a ≥ 14-day window is removed after my confirmation;
 - per-role settings (a worker's `--settings` file or herdr template) pick the profile; nothing is removed by rule alone.
+- applied in WSL on 2026-12-09: `superpowers`, `figma`, `playwright`, `typescript-lsp` enabled; `feature-dev` and `slack` left out.
 
 ### T14. Settings merge and agent-oriented install guide
 
@@ -201,6 +201,8 @@ Every plugin, skill and MCP server is paid again in every worker's context. ADR 
 Why herdr: workers become full sessions I can see and type into, with a working / blocked / done state per session; the lead gets a CLI to start, message, wait for and read workers — the orchestration Claude Code does not have built in; sessions survive closing the app; T11's restart works the same everywhere; the source proves the flow daily. Apache-2.0, free, one Rust binary. Principle 9 holds: there is no built-in equivalent, so a third-party runtime is allowed; it is pinned, checked and measured like any third-party tool.
 
 Runs in WSL2 (T16) with the Linux build, which is herdr's main platform; the Windows build (preview beta) is not needed for daily work.
+
+Current step since 2026-12-09 (WSL2 is ready). Contracts for everything built on herdr — `docs/stage-3-plan.md`, §8–§12.
 
 **Setup and check (step 0, a throwaway repo, then one real project):**
 
@@ -216,21 +218,21 @@ A failing check is fixed or worked around before Stage 3c builds on it; it does 
 
 Isolation: our hooks detect herdr by its terminal id variable and behave the same without it (principle 6); nothing herdr-specific reaches client repos.
 
-### T16. WSL2 as the daily environment (decided 2026-12-09)
+### T16. WSL2 as the daily environment (done 2026-12-09)
 
 Daily work — Claude Code, herdr, git, client repos — moves into WSL2 (Linux). The plugins keep supporting native Windows and Linux (CI on both stays): another machine or a client may still need native Windows, and safe degradation must not depend on the environment.
 
-What moves and what to settle during setup (checklist — `docs/setup-wsl-herdr.md`):
+Done 2026-12-09; steps and results — `docs/setup-wsl-herdr.md`. What was settled:
 
 | Area | Decision |
 | --- | --- |
 | Repos | Client and pet repos live in the WSL filesystem (`~/…`), not under `/mnt/c` — file access and watchers there are slow and unreliable |
 | `~/ai-foundation-data/` | Moves to the WSL home; one copy only, no sync between Windows and WSL homes |
-| Backup | The Windows backup does not see the WSL disk by default; a backup for `~/ai-foundation-data/` in WSL is set up before client data moves (secrets stay excluded) |
-| Secrets | Linux rules apply: Secret Service if available in WSL, otherwise the per-client folder `~/.config/ai-foundation/secrets/<client>/` with `0600` |
+| Backup | The Windows backup does not see the WSL disk, so `~/ai-foundation-data/` has its own: restic to a `D:` folder the Windows backup covers, a daily systemd timer, restore tested; secrets excluded |
+| Secrets | The per-client folder `~/.config/ai-foundation/secrets/<client>/` (`700` / `600`); the system keychain waits until keychain code exists |
 | Git credentials | One credential helper for WSL (e.g. the Windows Git Credential Manager used from WSL); no tokens in files |
-| Browser checks | Playwright runs inside WSL (headless; headed through WSLg when I need to watch); the Figma page in Playwright (ADR 0007, G1) uses a per-client browser profile in WSL |
-| Claude Code | Installed inside WSL; user settings, plugins and `setup` applied there; the Windows install stays for native work |
+| Browser checks | Playwright runs inside WSL (headless; headed through WSLg when I need to watch); the Figma page in Playwright (ADR 0007, G1) uses a per-client browser profile in WSL — setup step 6, still open |
+| Claude Code | Installed inside WSL with the native installer; `setup` applied, plugins from the marketplace, the lean profile (T13); the Windows install stays for native work |
 | herdr UI | The TUI in Windows Terminal; the desktop app through WSLg only if it adds something |
 
 ## Amendments
@@ -254,25 +256,26 @@ What moves and what to settle during setup (checklist — `docs/setup-wsl-herdr.
 
    | Step | What | Why here |
    | --- | --- | --- |
-   | 0. Before or next to style | T16 move to WSL2 + T15 herdr setup and check; T1 friction log, T2 / G11 drift sensor, T5 latency check; G2 LSP; G7 + T3 / T4 guard and case corpus | The environment first, so everything else is built and measured where it will run; the rest is small and starts the data Stage 3 needs |
+   | 0. Before or next to style | T16 (done 2026-12-09); T15 herdr setup and check — current; T1 friction log, T2 / G11 drift sensor, T5 latency check; G2 LSP; G7 + T3 / T4 guard and case corpus | The environment first, so everything else is built and measured where it will run; the rest is small and starts the data Stage 3 needs |
    | 1. Stage 3a | Response style (ADR 0006 §3) | Smallest Stage 3 piece |
    | 2. Stage 3b — review in one session | G3 output convention, T10 classes, G4 residue check, G5 finding log (fed by T1), G9 coherence | Review works before workers depend on it |
    | 3. Stage 3c — lead and workers | T6–T9, T8 lead rules on herdr, T11 handoff with restart, T13 cost gate and lean profile | Built on herdr |
    | Separate track | G1 `ui-fidelity` — Figma side-panel experiment first | Own item (ADR 0007) |
    | Later | G6, G8, G10, T12 roles, T14 install guide | Need the task unit or more data |
 
-   If step 0 delays style too long, T16 / T15, T1 and T2 go first and G7 / T3 run next to style.
+   If step 0 delays style too long, T15, T1 and T2 go first and G7 / T3 run next to style.
 2. Every item is code with tests and a `CHANGELOG.md` entry when it starts; this ADR is direction only.
 3. No source code or text is copied; credit stays in this ADR.
+4. Order, deliverables and implementation contracts for every step — `docs/stage-3-plan.md`.
 
 ## Open
 
 1. Ask the source's author whether borrowing the ideas without the banner is fine; until then nothing from this ADR is released.
-2. Does `PostToolUse` accept `additionalContext` in our pinned Claude Code version (needed for T11 warnings after tool calls)?
-3. Node hook start-up time on Windows (T5) — measure before deciding on merged entry points.
-4. T15 / T16: herdr integration script dependencies in WSL, labels and restart behaviour, stability over a working day; a backup for `~/ai-foundation-data/` inside WSL; whether Secret Service works in WSL or the folder fallback is used.
+2. Does `PostToolUse` accept `additionalContext` in our pinned Claude Code version (needed for T11 warnings after tool calls)? **Closed 2026-12-09:** yes — `af-core` tool hints already return it through the shared runtime (since 0.4.0).
+3. Node hook start-up time (T5) — measured in WSL (daily) and on Windows (CI) before deciding on merged entry points; the check — `docs/stage-3-plan.md` §6.
+4. T15: herdr integration script dependencies in WSL, labels and restart behaviour, stability over a working day. (T16 parts closed 2026-12-09: backup — restic with a daily timer; secrets — the folder.)
 5. Default token thresholds for T11 against the 300k auto-compact window.
 6. Which password managers to cover in T3.
-7. One worktree location for herdr workers: herdr's `~/.herdr/worktrees/` (outside the repo) or the built-in `.claude/worktrees/` excluded via `.git/info/exclude` (vision, item 8); decided during setup (`docs/setup-wsl-herdr.md`, step 4).
+7. One worktree location for herdr workers: herdr's `~/.herdr/worktrees/` (outside the repo) or the built-in `.claude/worktrees/` excluded via `.git/info/exclude` (vision, item 8); decided during setup (`docs/setup-wsl-herdr.md`, step 4). **Closed 2026-12-09:** herdr's `~/.herdr/worktrees/<repo>/<type>-<name>` — client repos stay untouched with nothing to exclude, herdr runs the workers, and the project registry matches by git remote, so `af-core` still finds the project. The guard (T3) and the lead rules (T8) use this location; `.claude/worktrees/` stays only for the built-in emergency fallback. Revisited only if the T15 checks fail.
 8. Ask the source's author for the `sdd` plugin his role templates call (`sdd:debug`, `sdd:verify`) — likely his spec-driven chain (spec → plan → implementation → verify); it was not in the shared folder. Relevant to the workflow chain (vision, item 6) and T10; read and compared like this source once received. Asked together with open item 1.
 9. Strict or pragmatic lead (T8) — decided in Stage 3c from T13 data.
