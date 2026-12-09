@@ -13,6 +13,7 @@ export interface TerminalInfo {
 export function parseTerminal(v: unknown): TerminalInfo | undefined {
   if (typeof v !== 'object' || v === null) return undefined;
   const o = v as Record<string, unknown>;
+  if ('error' in o) return undefined; // `hc` reports errors as `{"error":{…}}` (and a non-zero exit)
   const t = typeof o.terminal === 'object' && o.terminal !== null ? (o.terminal as Record<string, unknown>) : o;
   const labels: Record<string, string> = {};
   const raw = t.labels;

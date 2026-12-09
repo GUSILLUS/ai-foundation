@@ -119,12 +119,12 @@ Cleanup after the checks: remove the throwaway worktrees and branches (`git work
 | WSL / distribution version | WSL 2.6.3, kernel 6.6.87.2-1, Ubuntu 24.04; `.wslconfig` 16 GB / 8 CPU / mirrored; fnm 1.39.0, Node 22.24.0 | 2026-12-09 |
 | Windows state before the move | Claude Code 2.1.340, Node 22.22.2; enabled plugins: `af-*`, `superpowers`, `figma`, `playwright`, `feature-dev`, `slack`; last Windows baseline: `metrics/baseline-2026-12-09` | 2026-12-09 |
 | Claude Code version in WSL | 2.1.340 (native installer, `~/.local/bin/claude`; pinned minimum 2.1.321) | 2026-12-09 |
-| herdr version (pinned) | | |
+| herdr version (pinned) | TUI `herdr` 0.9.5; herdr-core `hc` 0.1.23 (`HC_VERSION=0.1.23` with `https://releases.herdr.dev/core/install.sh`, sha256 from the release manifest; `~/.local/bin/herdr-core`, `hc` link). The first `hc` run turned on systemd linger for the user, so the core outlives logins | 2026-12-09 |
 | Secrets mechanism | folder (`~/.config/ai-foundation/secrets/`, `700`); keychain not tried — no keychain code yet and no Windows secrets to move | 2026-12-09 |
 | Backup tool and target | restic 0.16.4 → `D:\backups\ai-foundation` (`/mnt/d/...`), `af-backup.timer` daily, keep 7 daily / 4 weekly / 6 monthly; first run 1.87 GiB → 267 MiB stored, restore of one file tested | 2026-12-09 |
 | Worktree location | herdr's `~/.herdr/worktrees/<repo>/<type>-<name>` (ADR 0008, open item 7 closed) | 2026-12-09 |
 | Repositories | `~/pet/ai-foundation` cloned, `npm ci`, hooks installed; `validate` 12/12 green with `names` active (after step 5); plugins from the marketplace: `af-core` 0.6.1, `af-controls` 0.2.0, `af-handoff` 0.3.0, `af-metrics` 0.5.0; `projects.json` matched by remotes only, nothing to re-register | 2026-12-09 |
 | Claude Code in WSL, step 5 | `setup`: auto-compact 300000, `cleanupPeriodDays` 365; third-party: `superpowers`, `figma`, `playwright`, `typescript-lsp` (+ `typescript-language-server` 6.1.0), `feature-dev` and `slack` left out; install check ✔; live sessions: rules ✔, card ✔ in both registered projects (cloned to `~/work/<client>/<project>`), `env-guard` deny ✔ | 2026-12-09 |
 | Hook latency medians (ms) | | |
-| T15 checks 1–7 | | |
+| T15 checks 1–7 | 4a: piped `hc get <id>` prints JSON (plain text only on a TTY; `--json` forces it) — top-level `parent` (string or `null`), `labels` object, `state`, `cwd`, `template`, `rm`, `die_with_parent`; errors are `{"error":{kind,message}}` with exit 3. Matches `lib/guard/herdr.ts`; the parser now also rejects error objects. Inside a terminal: `HC_TERMINAL_ID` (`t1`), `HC_SCOPE` | 2026-12-09 |
 | Friction from the half-day | | |

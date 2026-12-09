@@ -23,6 +23,7 @@ Format — [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), plugin vers
 
 ### Fixed
 
+- `af-controls` guard: an `hc` error object (`{"error":…}`) is no longer read as a terminal without a parent (a lead); the rule degrades instead. Checked against herdr-core 0.1.23.
 - `af-controls` guard corpus: the two `worktree-scope` deny cases passed only on Windows — on Linux the sandbox home sits under `/tmp`, which the guard allows as scratch space. They now use a `worktreeDir` outside the temp folder.
 - `af-core` 0.6.1: global rule 8 (language) — a bare slash command (`/af-core:setup`) has no words to take the language from, and the agent picked the language of the Ukrainian project card. Now: the language of the user's own words; with none — their previous message's language, otherwise English; never from the card, knowledge or tool output.
 
