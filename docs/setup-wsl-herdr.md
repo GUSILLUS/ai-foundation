@@ -84,6 +84,7 @@ Order matters: the backup exists **before** client data moves, and herdr is chec
 
 ## 7. herdr setup and check (T15)
 
+- [ ] Read herdr's agent guide (`https://herdr.dev/agent-guide.md`) before configuring anything — how agents are expected to drive herdr.
 - [ ] Read herdr's install instructions on herdr.dev and the install script; install a **pinned** version; record the version and its release URL. License (Apache-2.0) confirmed for that release.
 - [ ] `herdr --version`, `hc --version`; herdr config: `onboarding = false`, `session.resume_agents_on_restore = true`, the worktree directory from step 4.
 - [ ] `herdr integration install claude`, then `herdr integration status` shows Claude as `current`; `python3` is on `PATH` (the state script needs it).

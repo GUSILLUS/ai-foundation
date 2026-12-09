@@ -74,7 +74,7 @@ Baseline (10.09–20.11.2026, ADR 0002): 54 sessions, 560 prompts, 19.9 active h
 - A detailed init command spec (stack scan, requirement sources, a context template up to 10,000 characters, a freshness check).
 - The keychain access mechanism on Windows and Linux.
 - `env-guard` does not parse Bash commands (`cat .env`), including those rewritten by RTK — design in ADR 0008, T3.
-- Ask the multi-session harness author whether borrowing its ideas without its startup banner is fine (ADR 0008, open 1) — before any release that uses them.
+- Ask the multi-session harness author whether borrowing its ideas without its startup banner is fine (ADR 0008, open 1) — before any release that uses them; in the same message ask for his `sdd` plugin (`sdd:debug`, `sdd:verify`) that his role templates call (open 8).
 - Tests and fixtures get into the installed plugin.
 - How to store OTel data locally.
 - Which Claude Code alternatives to review periodically via the scout.

@@ -75,12 +75,12 @@ Computational, no tokens unless it fires, fail-open. Essential once parallel ses
 
 All in one `af-controls` guard sharing one shell parser with `env-guard`:
 
-1. **Bash secrets.** Split a command into segments on `;`, `|`, `&` outside quotes; tokenize with quotes respected; drop `jq` filter arguments and values of `--exclude`-style flags (they are patterns, not paths); resolve each remaining token against `cwd` and `~`, and apply the same secret-file rules as the file tools. Includes RTK-rewritten commands (handoff backlog). PowerShell command forms are covered where Claude Code runs them.
+1. **Bash secrets.** Split a command into segments on `;`, `|`, `&` outside quotes; tokenize with quotes respected; drop `jq` filter arguments and values of `--exclude`-style flags (they are patterns, not paths); resolve each remaining token against `cwd` and `~`, and apply the same secret-file rules as the file tools. Includes RTK-rewritten commands (handoff backlog). PowerShell command forms are covered where Claude Code runs them. Heredoc bodies are text, not commands: the parser skips them for every rule below.
 2. **Secret files beyond `.env`:** private SSH keys (not `.pub`), `*.pem`, `*.key`, `*.p12`, `*.pfx`, age `keys.txt`, our per-client secrets folder.
 3. **Password-manager reads** — the commands of the managers I actually use; the denial tells the agent to ask me to run it myself with `!`.
 4. **Worktree boundary.** In a worker worktree, `Edit` / `Write` outside it are denied, except temp folders and `~/ai-foundation-data/`.
 5. **Generated config.** Edits of settings keys our `setup` skill manages point to `setup` instead.
-6. **Foreground sleep polling** (`while … sleep` / `until … sleep`) is denied unless the command runs in the background.
+6. **Foreground sleep polling** (`while … sleep` / `until … sleep`) is denied unless the command runs in the background; a loop that only appears inside a heredoc (a script being written to a file) is not a match.
 7. **Malformed orchestration calls** — once workers run in herdr (T15), `hc run` without the flags our flow needs (auto-remove, outlive the parent, both workspace labels) and `hc send <t> /<command>` (arrives as chat text, not a command) are denied with the correct form.
 
 Exit 2 / deny only for these deliberate cases; internal errors degrade (principle 6); every denial goes to T1.
@@ -121,6 +121,15 @@ This is the "task" unit ADR 0007 and the vision miss: verification, state and me
 
 The lead rules are injected at session start only into a lead (top-level session in the main checkout or a task worktree, not a worker — in herdr: a terminal without a parent), and kept short — every session pays for them. Workers get the brief and our normal start context, not the lead rules. A lead running inside a task worktree may continue that worktree's own task in place; anything else is a new piece. Counted against the `af-core` start budget (ADR 0004).
 
+**Open choice — how strict the lead is** (decided in Stage 3c from T13 cost data):
+
+| Option | The lead answers itself | Trade-off |
+| --- | --- | --- |
+| Strict (the source's rule) | Only from what is already in its context: this conversation, its workers, the ledger. Anything that needs a file read, a search or a command — even "check X" — becomes a worker | The main checkout and the lead's context stay clean; every small question costs a worker start (T13) |
+| Pragmatic | Also small read-only lookups (a few reads or searches, no edits, no commands with side effects) | Cheaper for quick questions; the lead's context grows and the line between "small" and "a task" needs judgement |
+
+Either way the lead never edits the main checkout. The measure: start tokens and cost per small question as a worker vs in the lead, and how often a "small" lookup in the lead turned into a task.
+
 ### T9. Commit gate, merge rules, safe cleanup
 
 - A worker commits only after the lead's "review passed", in our commit style, and reports the sha.
@@ -151,6 +160,8 @@ Today handoff is reactive (`PreCompact`, `/clear`). Add:
    | Anything else | One line asking me to start a fresh session; it restores the handoff |
 
    Kept flags are an allow-list (model, plugin dirs, settings files); `--dangerously-skip-permissions` and similar are never carried over. Off by default because a weak handoff plus an automatic restart loses context silently; turned on per machine after the handoff quality is checked on real sessions.
+
+7. **Notification (opt-in, low priority).** A desktop notification when the warn or strong level is reached, or when a restart happened — for sessions I am not watching. In herdr the sidebar state (working / blocked / done) covers most of it, so this comes last and only if friction (T1) shows missed handoffs.
 
 The start budget stays ~4,100 characters (ADR 0004).
 
@@ -263,3 +274,5 @@ What moves and what to settle during setup (checklist — `docs/setup-wsl-herdr.
 5. Default token thresholds for T11 against the 300k auto-compact window.
 6. Which password managers to cover in T3.
 7. One worktree location for herdr workers: herdr's `~/.herdr/worktrees/` (outside the repo) or the built-in `.claude/worktrees/` excluded via `.git/info/exclude` (vision, item 8); decided during setup (`docs/setup-wsl-herdr.md`, step 4).
+8. Ask the source's author for the `sdd` plugin his role templates call (`sdd:debug`, `sdd:verify`) — likely his spec-driven chain (spec → plan → implementation → verify); it was not in the shared folder. Relevant to the workflow chain (vision, item 6) and T10; read and compared like this source once received. Asked together with open item 1.
+9. Strict or pragmatic lead (T8) — decided in Stage 3c from T13 data.
