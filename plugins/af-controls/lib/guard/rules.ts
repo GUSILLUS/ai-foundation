@@ -65,6 +65,8 @@ function bashCommands(call: Call): string[][] {
   return typeof cmd === 'string' ? splitSegments(stripHeredocs(cmd)).map(commandWords).filter((w) => w.length > 0) : [];
 }
 
+const a = (kind: string) => (/^[aeiou]/i.test(kind) ? `an ${kind}` : `a ${kind}`);
+
 const ASK_ME = 'Ask the user to run it themselves with `!` and tell you only what you need (never the value).';
 
 // ---------- secrets-file ----------
@@ -75,7 +77,7 @@ export const secretsFile: Rule = (call) => {
   if (!p) return null;
   const kind = secretKind(resolvePath(p, call.ctx), call.ctx);
   return kind
-    ? { rule: 'secrets-file', reason: `secrets-file: ${call.tool} of a ${kind} is denied — secrets must not reach the context. For the variable structure use .env.example; otherwise ask the user.` }
+    ? { rule: 'secrets-file', reason: `secrets-file: ${call.tool} of ${a(kind)} is denied — secrets must not reach the context. For the variable structure use .env.example; otherwise ask the user.` }
     : null;
 };
 
@@ -87,7 +89,7 @@ export const secretsBash: Rule = (call) => {
     for (const w of pathCandidates(words)) {
       if (/\s/.test(w)) continue; // a message or a pattern with spaces, not a path
       const kind = secretKind(resolvePath(w, call.ctx), call.ctx);
-      if (kind) return { rule: 'secrets-bash', reason: `secrets-bash: the command touches a ${kind} (${programName(words[0])}). ${ASK_ME}` };
+      if (kind) return { rule: 'secrets-bash', reason: `secrets-bash: the command touches ${a(kind)} (${programName(words[0])}). ${ASK_ME}` };
     }
   }
   return null;

@@ -229,7 +229,7 @@ A second source from the same friend: a daily multi-session Claude Code harness 
 - [x] An ADR on delivering client context into the session — ADR 0004 (accepted and implemented)
 - [ ] The keychain access mechanism on Windows and Linux (daily work in WSL uses the folder fallback until then)
 - [ ] How to store OTel data locally
-- [ ] `env-guard`: Bash commands like `cat .env`; RTK rewrites Bash commands with its own hook (`rtk cat .env`), so the check must see the rewritten form too — parser design in ADR 0008, T3
+- [x] `env-guard`: Bash commands like `cat .env`; RTK rewrites Bash commands with its own hook (`rtk cat .env`), so the check must see the rewritten form too — done in the `af-controls` 0.3.0 guard (`secrets-bash`, 2026-12-09)
 - [x] (ADR 0008, T16) Move daily work to WSL2 (done 2026-12-09): repos in the WSL filesystem, `~/ai-foundation-data/` in the WSL home with its own backup, secrets folder fallback, git credentials, Playwright, Claude Code and `setup` inside WSL — before Stage 3
 - [ ] (ADR 0008, T15) herdr setup and check in WSL2: worker start / send / wait / read, labels, restart, our hooks inside panes — before Stage 3
 - [ ] (ADR 0008, T1) Live friction log + daily digest — before Stage 3

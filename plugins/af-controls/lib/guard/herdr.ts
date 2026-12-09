@@ -29,8 +29,9 @@ export function parseTerminal(v: unknown): TerminalInfo | undefined {
   return { ...(parent ? { parent } : {}), labels };
 }
 
+/** `hc get <id>`; if that does not print JSON, `hc get <id> --json` (the exact CLI is checked in setup-wsl-herdr step 7). */
 export function terminalInfo(id: string, env: NodeJS.ProcessEnv = process.env): TerminalInfo | undefined {
-  return parseTerminal(hc(['get', id, '--json'], { env }));
+  return parseTerminal(hc(['get', id], { env }) ?? hc(['get', id, '--json'], { env }));
 }
 
 /** A worker: has a parent or carries `harness.role=worker` (stage-3-plan §8). */

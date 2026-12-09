@@ -11,7 +11,7 @@ The tool is personal but production-grade. Stage 1 "scaffold" is complete (relea
 | Plugin | Purpose |
 | --- | --- |
 | `af-core` | Global rules and the project card at session start, a knowledge base outside the repository (`project-knowledge` skill), hints at knowledge records |
-| `af-controls` | Safety barriers and a hook library; currently the `env-guard` hook against reading `.env` |
+| `af-controls` | Safety barriers: one `guard` hook (secrets in files and Bash, password managers, managed settings, worker worktree boundary, polling loops, herdr calls) and a git tree drift sensor |
 | `af-handoff` | Session snapshots before compaction and `/clear`, restore after compaction, manual handoff (`handoff` skill) |
 | `af-metrics` | Session history analyzer: baseline, tool result volume, knowledge base reads; audit of installed plugins, skills and MCP servers (`plugin-audit` skill) |
 

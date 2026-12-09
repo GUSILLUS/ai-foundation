@@ -12,10 +12,10 @@ The contracts below were taken from a friend's harness as ideas and rewritten in
 | --- | --- | --- | --- | --- |
 | 0.1 | herdr setup and checks (T15) | `docs/setup-wsl-herdr.md`, step 7 | — | checks 1–7 recorded in its results table |
 | 0.2 | Hook runtime extensions (§3) — **done 2026-12-09** | `shared/hook-runtime.ts`, `shared/harness-config.ts` → `af-controls`, `af-core`, `af-handoff` | `af-controls` 0.2.1, `af-core` 0.6.2, `af-handoff` 0.3.1 | tests for `block`, event log, `once`, herdr detection, config |
-| 0.3 | Friction log and daily digest (T1, §4) | `af-metrics` (first hooks of the plugin) | `af-metrics` 0.6.0 | events appear for a deny, a degrade, a failed tool, a permission denial; one digest per day |
-| 0.4 | Git tree drift sensor (T2 / G11, §5) | `af-controls` | `af-controls` 0.3.0 | a change made outside the session is reported once on the next prompt |
-| 0.5 | Hook latency check (T5, §6) | `scripts/checks/` + `validate` | repo | `npm run validate` prints medians per hook and warns above budget |
-| 0.6 | Guard and case corpus (G7, T3, T4, §7) | `af-controls`; built-in deny rules via `af-core` `setup` | `af-controls` 0.4.0, `af-core` 0.7.0 | every rule has a deny case and an allow twin in `cases.jsonl`; `env-guard` cases pass unchanged |
+| 0.3 | Friction log and daily digest (T1, §4) — **done 2026-12-09** | `af-metrics` (first hooks of the plugin) | `af-metrics` 0.6.0 | events appear for a deny, a degrade, a failed tool, a permission denial; one digest per day |
+| 0.4 | Git tree drift sensor (T2 / G11, §5) — **done 2026-12-09** | `af-controls` | `af-controls` 0.3.0 | a change made outside the session is reported once on the next prompt |
+| 0.5 | Hook latency check (T5, §6) — **done 2026-12-09** | `scripts/checks/` + `validate` | repo | `npm run validate` prints medians per hook and warns above budget |
+| 0.6 | Guard and case corpus (G7, T3, T4, §7) — **done 2026-12-09** | `af-controls`; built-in deny rules via `af-core` `setup` | `af-controls` 0.3.0 (released together with 0.4), `af-core` 0.7.0 | every rule has a deny case and an allow twin in `cases.jsonl`; `env-guard` cases pass unchanged |
 | 0.7 | LSP measurement (G2) | — | — | two weeks of sessions with `typescript-lsp` (installed 2026-12-09); type errors that still reach review are counted |
 | 1 | Response style (ADR 0006 §3) | `af-core` global rules | `af-core` minor | draft shown next to the original, then measured |
 | 2 | Review in one session (ADR 0006 §2, §10) | `af-core` skill + `af-metrics` finding log | minors | passes chosen from the diff; findings logged with class and acceptance |
@@ -69,7 +69,7 @@ Today the runtime knows `pass`, `deny`, `degrade`, `context`. Stage 3 needs:
 | `PermissionDenied` | `friction` with class `permission` |
 | `SessionStart` | the digest: once per day per machine, only when non-zero, one line for the user: `last 24 h: 3 denials (secrets-bash 2, worktree-scope 1); 1 degraded; 5 tool failures (error 4, user 1)` |
 
-`analyze-history.ts` reads the log as a second source next to transcripts (denials by rule, failures by class, per week and project).
+`analyze-history.ts --events` reads the log as a second source next to transcripts (denials by rule, failures by class, per week and project → `events-<date>.md`). Classification of `PostToolUseFailure` uses the `is_interrupt` flag and the error text only in memory; the text is never stored.
 
 ## 5. Git tree drift sensor (T2 / G11)
 
@@ -82,6 +82,8 @@ Today the runtime knows `pass`, `deny`, `degrade`, `context`. Stage 3 needs:
 ## 6. Hook latency check (T5)
 
 A `latency` check in `validate` (warning, never an error): runs every hook from every `hooks.json` five times on a fixture input from `tests/fixtures/`, takes the median, compares with `latency.hotMs` for `PreToolUse`, `PostToolUse`, `UserPromptSubmit` and `latency.otherMs` for the rest, and prints a table. CI runs it on Linux and Windows. If Node start-up alone breaks the hot budget, the plan is to merge hooks of one event into one entry point per plugin — measured first, not assumed.
+
+First measurement (2026-12-09, Linux file system): node start-up 14 ms, every hook within budget except `af-core` `prompt-hints` and `tool-hints` at 51 ms against 50 — no merge needed. The synthetic input is built per event in the check itself instead of fixture files. On a Windows drive mounted into Linux `git status` alone costs ~0.8 s, which pushes the drift hook far over budget: repos live on the Linux file system (`docs/setup-wsl-herdr.md`, step 4).
 
 ## 7. Guard (G7, T3) and the case corpus (T4)
 
@@ -99,7 +101,7 @@ A `latency` check in `validate` (warning, never an error): runs every hook from 
 | `managed-config` | Edit, Write, MultiEdit | edits of `~/.claude/settings.json` that touch keys `setup` manages (`env.CLAUDE_CODE_AUTO_COMPACT_WINDOW`, `cleanupPeriodDays`, the deny rules below); any edit under `~/.claude/plugins/cache/` (installed copies, lost on update) | other settings keys |
 | `worktree-scope` | Edit, Write, MultiEdit, NotebookEdit | in a herdr terminal whose `cwd` is inside `worktreeDir/<repo>/<name>`: paths outside that worktree | the worktree, `/tmp`, `$TMPDIR`, `~/.claude/projects`, `~/ai-foundation-data` |
 | `sleep-poll` | Bash | a foreground `while`/`until` loop containing `sleep` | the same with `run_in_background`; loops inside a heredoc |
-| `hc-run` | Bash | `hc run` of a Claude program or role template without `--rm`; with `--no-parent`; with `--on <machine>`; a `herdr.space` label that is not `wt-…`, a shell expansion, or an `sp` id; `herdr.space` without `herdr.tab` | correct calls; non-Claude programs |
+| `hc-run` | Bash | `hc run` of a Claude program or role template without `--rm`; with `--no-parent`; with `--on <machine>`; a `herdr.space` label from a shell expansion, or one that is neither `wt-…` nor this terminal's own space (read with `hc get`; herdr unreachable → degrade); `herdr.space` without `herdr.tab` | correct calls; non-Claude programs |
 | `hc-send` | Bash | `hc send <t> /<word>` — it arrives as chat text, not a slash command; the reason gives the close command (§9) instead of `/exit` | plain text messages |
 | `agent-in-herdr` | Agent | the built-in Agent tool in a herdr **lead** session (§8), with the command to start a visible worker or a read-only helper tab | outside herdr; in workers (they may not start anything anyway) |
 
@@ -107,12 +109,12 @@ A `latency` check in `validate` (warning, never an error): runs every hook from 
 
 1. Drop heredoc bodies (`<<EOF … EOF`, `<<-`, quoted markers) — they are text, not commands.
 2. Split into segments on `;`, `|`, `&`, `&&`, `||` outside quotes; inside single quotes nothing is special, a backslash escapes outside them.
-3. Tokenize each segment; split `key=value` tokens; drop the filter argument of `jq` (but keep `-f <file>`) and the values of `--exclude`, `--exclude-dir`, `--ignore`, `--ignore-dir` — they are patterns, not paths.
+3. Tokenize each segment; drop leading keywords, assignments and wrappers (`sudo`, `env`, `timeout`, `xargs`, … with their own options); split `key=value` tokens; drop the filter argument of `jq` (but keep `-f <file>`) and the values of `--exclude`, `--exclude-dir`, `--ignore`, `--ignore-dir`, `--include`, `--glob`, `-g`, `-name`, `-iname`, `-path` — they are patterns, not paths. Words with spaces (commit messages) are not paths. `$(…)` and backticks open their own segments.
 4. Resolve tokens against `cwd` and `~` before matching paths.
 
 ### Built-in deny rules (G7, step 1)
 
-The `setup` skill proposes — and writes after my yes — `permissions.deny` entries for: `git push --force*`, `git reset --hard*`, `git clean -f*`, `git branch -D*`, `npm publish*`, `rm -rf` outside the working tree. The guard covers only what these patterns cannot express.
+The `setup` skill proposes — and writes after my yes — `permissions.deny` entries for force push, `git reset --hard`, `git clean -f/-d/-x`, `git branch -D`, `npm publish` and `rm -rf` / `rm -fr` by absolute path, in `~` or above the working folder (exact list — `shared/managed-settings.ts`; a `*` in the middle covers flags written later). "Outside the working tree" is not expressible as a pattern; an absolute path is the closest — a relative `rm -rf` inside the tree still runs. The guard covers only what these patterns cannot express and keeps the agent from editing them (`managed-config`).
 
 ### Case corpus (T4)
 
@@ -124,7 +126,7 @@ The `setup` skill proposes — and writes after my yes — `permissions.deny` en
 {"name":"garbage stdin degrades","event":"PreToolUse","stdin":"not json{","expect":"degraded"}
 ```
 
-`expect`: `allow`, `deny`, `degraded`, `context`, `block`, `event`; optional `rule`, `text`, `env` (e.g. `HC_TERMINAL_ID`), placeholders `@HOME@`, `@TMP@`. One runner (`scripts/lib/hook-cases.ts`) feeds each line to the hook in a child process with a temp `HOME`; each plugin's test calls it for its own corpus. Every deny has an allow twin; every hook has a garbage-stdin case. The existing `env-guard` fixtures become cases. `hc` calls are tested with a stub `hc` on `PATH` that records its arguments and prints canned JSON — no herdr needed in CI.
+`expect`: `allow`, `deny`, `degraded`, `context`, `block`; optional `rule` (on an allow case it names the twin), `text`, `env` (e.g. `HC_TERMINAL_ID`), `hc` (canned JSON per subcommand for the stub), `files` (written into the sandbox first), placeholders `@HOME@`, `@TMP@`. One runner (`scripts/lib/hook-cases.ts`) feeds each line to the hook in a child process with a temp `HOME`; each plugin's test calls it for its own corpus. Every deny has an allow twin; every hook has a garbage-stdin case. The existing `env-guard` fixtures become cases. `hc` calls are tested with a stub `hc` on `PATH` that records its arguments and prints canned JSON — no herdr needed in CI.
 
 ## 8. Lead and workers on herdr (T6–T9, T15)
 

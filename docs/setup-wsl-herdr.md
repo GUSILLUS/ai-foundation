@@ -75,7 +75,7 @@ Order matters: the backup exists **before** client data moves, and herdr is chec
 - [x] Plugins: `claude plugin marketplace add GUSILLUS/ai-foundation`, then `claude plugin install af-core@ai-foundation` (and `af-controls`, `af-handoff`, `af-metrics`).
 - [x] Run the `setup` skill (`/af-core:setup`) and apply after checking: auto-compact window, transcript retention.
 - [x] Third-party plugins: only what the lean profile keeps (T13) — `figma` for UI work, the TypeScript LSP plugin with its server binary on `PATH` (G2), `superpowers` until our brainstorm skill. A fresh `plugin-audit` decides the rest later.
-- [x] Check in a sandbox repo: the start context appears (global rules + card), `env-guard` denies reading a test `.env`, `docs/install-check.md` passes.
+- [x] Check in a sandbox repo: the start context appears (global rules + card), `env-guard` denies reading a test `.env` (since `af-controls` 0.3.0 — the `guard` hook), `docs/install-check.md` passes.
 
 ## 6. Browser checks
 
@@ -97,8 +97,9 @@ T15 checks (throwaway repo first):
 1. [ ] **Worker round trip.** From the lead pane: create a worktree, `hc run --bg --rm --outlive-parent --name t1 --cwd <worktree> --label herdr.space=<space> --label herdr.tab=<tab> claude "say hi, then report with hc send <lead terminal>"`; `hc wait --children any` returns; the report arrives; `hc read --lines 50 t1` shows the worker's screen; the worker is visible in its own space and tab.
 2. [ ] **Message.** `hc send t1 "<text>"` arrives as a chat message in the worker.
 3. [ ] **Restart path (T11).** A new terminal with the same labels starts with a file loaded, then the old one is closed with `hc keep --off`, `hc kill`, `hc rm`; nothing is left in `hc ls --all`.
-4. [ ] **Our hooks in panes.** `af-core` start context, `env-guard` denial, `af-handoff` snapshot on `/compact` — the same as outside herdr.
-5. [ ] **Latency.** Time each of our hooks with a sample input inside WSL (input for T5); note the medians.
+4. [ ] **Our hooks in panes.** `af-core` start context, a `guard` denial (`cat .env` in a test repo), `af-handoff` snapshot on `/compact` — the same as outside herdr. The drift note: change a file from another pane between two prompts; the next prompt gets "The git tree changed outside this session…".
+4a. [ ] **herdr shape for the guard.** Record what `hc get $HC_TERMINAL_ID` prints (JSON by default or only with `--json`; where `parent` and the labels are). The guard's `hc-run` (own-space helper) and `agent-in-herdr` rules read it; if the shape differs from `lib/guard/herdr.ts`, they degrade instead of deciding — fix the parser and add a case. Then in a lead pane ask Claude to use the Agent tool: denied with the `hc run` instructions; in a worker: allowed.
+5. [ ] **Latency.** In the WSL clone: `npm run validate -- --only latency`; note the node start-up and the slowest hook (budget 50 ms hot / 200 ms other).
 6. [ ] **Restore.** Close and reopen herdr; sessions and their state come back.
 7. [ ] **Real work.** Half a day on one real project in herdr; note every friction point.
 

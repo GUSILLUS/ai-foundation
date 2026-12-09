@@ -38,7 +38,7 @@ Shows what of the installed things actually works and what only takes up context
 ## Reading the verdicts
 
 - **remove** — zero uses in a window ≥ 14 days (skills, agents, commands, MCP calls).
-- **review** — disabled; empty plugin; MCP errors ≥ 5 and ≥ 20% of calls; rare (≤ 2) and expensive (≥ 2,000 characters at start); a conflict with our rules (a SessionStart or UserPromptSubmit hook next to af-core, PreToolUse on Read/Edit/Write next to env-guard, a subagent mention, duplicate skill names).
+- **review** — disabled; empty plugin; MCP errors ≥ 5 and ≥ 20% of calls; rare (≤ 2) and expensive (≥ 2,000 characters at start); a conflict with our rules (a SessionStart or UserPromptSubmit hook next to af-core, PreToolUse on Read/Edit/Write next to the af-controls guard, a subagent mention, duplicate skill names).
 - **keep** — used without remarks, or a hooks-only plugin without conflicts (the transcript does not show their work — say so).
 
 A hooks-only plugin can be useful without any "usage" in the transcript: do not advise removing it based on zero.

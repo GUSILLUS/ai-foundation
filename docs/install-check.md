@@ -13,10 +13,11 @@ foreach ($p in 'af-core', 'af-controls', 'af-handoff', 'af-metrics') { claude pl
 claude plugin list
 claude plugin details af-controls@ai-foundation
 
-# The hook from the installed copy (cache), input — a synthetic fixture from the repository
-$hook = (Get-ChildItem "$env:CLAUDE_CONFIG_DIR\plugins\cache\ai-foundation\af-controls\*\hooks\env-guard.ts" | Select-Object -Last 1).FullName
-Get-Content "D:\Pet Projects\ai-foundations\plugins\af-controls\tests\fixtures\read-env.json" | node $hook
-Get-Content "D:\Pet Projects\ai-foundations\plugins\af-controls\tests\fixtures\read-normal.json" | node $hook
+# The guard from the installed copy (cache), synthetic input
+$hook = (Get-ChildItem "$env:CLAUDE_CONFIG_DIR\plugins\cache\ai-foundation\af-controls\*\hooks\guard.ts" | Select-Object -Last 1).FullName
+'{"session_id":"s","cwd":"C:/fixtures/p","hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"C:/fixtures/p/.env"}}' | node $hook
+'{"session_id":"s","cwd":"C:/fixtures/p","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"cat .env"}}' | node $hook
+'{"session_id":"s","cwd":"C:/fixtures/p","hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"C:/fixtures/p/src/index.ts"}}' | node $hook
 
 # Clean up
 Remove-Item -Recurse -Force $env:CLAUDE_CONFIG_DIR
@@ -32,9 +33,11 @@ for p in af-core af-controls af-handoff af-metrics; do claude plugin install "$p
 claude plugin list
 claude plugin details af-controls@ai-foundation
 
-hook="$(ls -d "$CLAUDE_CONFIG_DIR"/plugins/cache/ai-foundation/af-controls/*/hooks/env-guard.ts | tail -1)"
-node "$hook" < plugins/af-controls/tests/fixtures/read-env.json
-node "$hook" < plugins/af-controls/tests/fixtures/read-normal.json
+hook="$(ls -d "$CLAUDE_CONFIG_DIR"/plugins/cache/ai-foundation/af-controls/*/hooks/guard.ts | tail -1)"
+hookin() { printf '{"session_id":"s","cwd":"/fixtures/p","hook_event_name":"PreToolUse","tool_name":"%s","tool_input":%s}' "$1" "$2"; }
+hookin Read '{"file_path":"/fixtures/p/.env"}' | AF_DATA_DIR="$(mktemp -d)" node "$hook"
+hookin Bash '{"command":"cat .env"}' | AF_DATA_DIR="$(mktemp -d)" node "$hook"
+hookin Read '{"file_path":"/fixtures/p/src/index.ts"}' | AF_DATA_DIR="$(mktemp -d)" node "$hook"
 
 rm -rf "$(dirname "$CLAUDE_CONFIG_DIR")"; unset CLAUDE_CONFIG_DIR
 ```
@@ -46,8 +49,8 @@ Without a GitHub SSH key, add `CLAUDE_CODE_PLUGIN_PREFER_HTTPS=1` so Claude Code
 - `marketplace add` — `Successfully added marketplace: ai-foundation`.
 - Each `install` — `Successfully installed plugin: <plugin>@ai-foundation (scope: user)`.
 - `plugin list` — four plugins with versions from their `plugin.json`, `Status: ✔ enabled`.
-- `plugin details af-controls@ai-foundation` — `Hooks (1) PreToolUse`; `af-core` — `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `Stop`; `af-handoff` — `PreCompact`, `SessionEnd`, `SessionStart`.
-- The hook on `read-env.json` — JSON with `"permissionDecision":"deny"`; on `read-normal.json` — empty output. Both with exit code 0.
+- `plugin details af-controls@ai-foundation` — `PreToolUse`, `Stop`, `UserPromptSubmit` (since 0.3.0; before — `Hooks (1) PreToolUse`); `af-core` — `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `Stop`; `af-handoff` — `PreCompact`, `SessionEnd`, `SessionStart`; `af-metrics` — `PostToolUseFailure`, `PermissionDenied`, `SessionStart` (since 0.6.0).
+- The guard on the `.env` read and on `cat .env` — JSON with `"permissionDecision":"deny"` and a reason starting `[af-controls/guard] secrets-file:` / `secrets-bash:`; on the normal file — empty output. All with exit code 0. (Before `af-controls` 0.3.0 the hook was `hooks/env-guard.ts` with fixture files.) On Windows the denials still log to the real `~/ai-foundation-data/metrics/events.jsonl` — set `$env:AF_DATA_DIR` to a temp folder first to keep the log clean.
 
 ## Check log
 
