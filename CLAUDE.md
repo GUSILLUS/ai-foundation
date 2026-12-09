@@ -41,7 +41,7 @@ AI Foundation is a set of Claude Code plugins for my commercial development and 
 
 ## Commands
 
-- `npm run validate` — all checks: `claude plugin validate --strict` for the marketplace and every plugin, our checks, `tsc --noEmit`, sync `--check`, tests, fixtures, secrets. Run before every commit.
+- `npm run validate` — all checks: `claude plugin validate --strict` for the marketplace and every plugin, our checks, `tsc --noEmit`, sync `--check`, tests, fixtures, secrets, hook latency (a warning only). Run before every commit.
 - `npm test` — all tests (hooks and scripts) without the other checks. `npm run validate -- --only <id>` / `--skip <id>` — selected checks.
 - `npm run sync` — update shared code copies from `shared/`.
 - Client and project names are checked against the local list `~/ai-foundation-data/private-names.txt` (one name per line); nothing about it is in the repo. `npm run hooks:install` — enable the `pre-push` hook (once per machine). CI has no list and skips the check.

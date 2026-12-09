@@ -16,6 +16,7 @@ import { budgetCheck } from './checks/budget.ts';
 import { claudeCheck } from './checks/claude.ts';
 import { fixturesCheck } from './checks/fixtures.ts';
 import { hooksCheck } from './checks/hooks.ts';
+import { latencyCheck } from './checks/latency.ts';
 import { manifestsCheck } from './checks/manifests.ts';
 import { namesCheck } from './checks/names.ts';
 import { secretsCheck } from './checks/secrets.ts';
@@ -39,6 +40,7 @@ export const CHECKS: Check[] = [
   namesCheck,
   fixturesCheck,
   testsCheck,
+  latencyCheck,
 ];
 
 const { values } = parseArgs({
