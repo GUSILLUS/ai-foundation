@@ -232,10 +232,10 @@ A second source from the same friend: a daily multi-session Claude Code harness 
 - [x] `env-guard`: Bash commands like `cat .env`; RTK rewrites Bash commands with its own hook (`rtk cat .env`), so the check must see the rewritten form too — done in the `af-controls` 0.3.0 guard (`secrets-bash`, 2026-12-09)
 - [x] (ADR 0008, T16) Move daily work to WSL2 (done 2026-12-09): repos in the WSL filesystem, `~/ai-foundation-data/` in the WSL home with its own backup, secrets folder fallback, git credentials, Playwright, Claude Code and `setup` inside WSL — before Stage 3
 - [ ] (ADR 0008, T15) herdr setup and check in WSL2: worker start / send / wait / read, labels, restart, our hooks inside panes — before Stage 3
-- [ ] (ADR 0008, T1) Live friction log + daily digest — before Stage 3
-- [ ] (ADR 0008, T2 / ADR 0007, G11) Git tree drift warning between turns
-- [ ] (ADR 0008, T4) Decision-case corpus (`cases.jsonl`) and one runner for hook tests
-- [ ] (ADR 0008, T5) Hook latency check in `validate` (Windows and Linux)
+- [x] (ADR 0008, T1) Live friction log + daily digest — `af-metrics` 0.6.0 (2026-12-09)
+- [x] (ADR 0008, T2 / ADR 0007, G11) Git tree drift warning between turns — `af-controls` 0.3.0 (2026-12-09)
+- [x] (ADR 0008, T4) Decision-case corpus (`cases.jsonl`) and one runner for hook tests — `scripts/lib/hook-cases.ts` (2026-12-09)
+- [x] (ADR 0008, T5) Hook latency check in `validate` (Windows and Linux) — `latency` check, a warning (2026-12-09)
 - [ ] (ADR 0008, T11) `af-handoff` 0.4: handoff at a token budget, `Stop` gate, atomic claim, fork, content rules, opt-in restart per terminal
 - [ ] (ADR 0008, T13) Lean plugin profile for lead and workers from `plugin-audit` data
 - [ ] (ADR 0008, T14) `setup` idempotence and hook path check; `install-check.md` as an agent-followable guide
