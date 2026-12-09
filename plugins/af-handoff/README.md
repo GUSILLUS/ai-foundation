@@ -11,7 +11,7 @@ claude plugin marketplace add GUSILLUS/ai-foundation
 claude plugin install af-handoff@ai-foundation
 ```
 
-## What it does (0.3.0)
+## What it does (0.3.1)
 
 **Automatic snapshots** — from the transcript, no model and no file contents:
 

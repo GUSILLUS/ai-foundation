@@ -19,4 +19,6 @@ claude plugin install af-controls@ai-foundation
 
 If the hook cannot run its check (broken input, internal error), it does not block the action and shows a "check skipped" warning.
 
-Version 0.2.0. Every change comes with a test and an entry in the root `CHANGELOG.md`.
+Every denial and every skipped check is also written as one line to `~/ai-foundation-data/metrics/events.jsonl` (rule, plugin, hook, tool, project label — never the file path or tool input); see `docs/stage-3-plan.md` §4.
+
+Version 0.2.1. Every change comes with a test and an entry in the root `CHANGELOG.md`.

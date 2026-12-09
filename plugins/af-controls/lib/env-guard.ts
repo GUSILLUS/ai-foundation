@@ -28,15 +28,15 @@ export function isEnvFile(filePath: string): boolean {
 }
 
 export function decide(input: HookInput): HookOutcome {
-  if (typeof input.tool_name !== 'string') return { kind: 'degrade', reason: 'no tool_name in input' };
+  if (typeof input.tool_name !== 'string') return { kind: 'degrade', reason: 'no tool_name in input', rule: 'invalid-input' };
   if (!GUARDED_TOOLS.has(input.tool_name)) return { kind: 'pass' };
   const toolInput = input.tool_input;
   if (typeof toolInput !== 'object' || toolInput === null) {
-    return { kind: 'degrade', reason: `no tool_input in ${input.tool_name} input` };
+    return { kind: 'degrade', reason: `no tool_input in ${input.tool_name} input`, rule: 'invalid-input' };
   }
   const target = (toolInput as Record<string, unknown>)[input.tool_name === 'NotebookEdit' ? 'notebook_path' : 'file_path'];
   if (typeof target !== 'string' || target === '') {
-    return { kind: 'degrade', reason: `no file path in ${input.tool_name} input` };
+    return { kind: 'degrade', reason: `no file path in ${input.tool_name} input`, rule: 'invalid-input' };
   }
-  return isEnvFile(target) ? { kind: 'deny', reason: DENY_REASON } : { kind: 'pass' };
+  return isEnvFile(target) ? { kind: 'deny', reason: DENY_REASON, rule: 'secrets-file' } : { kind: 'pass' };
 }

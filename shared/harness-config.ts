@@ -1,0 +1,83 @@
+/**
+ * AI Foundation harness config (docs/stage-3-plan.md §2): thresholds, paths and lists live in one file,
+ * `<data>/config/harness.json`, not in code. A missing file, an invalid file or a missing key falls back
+ * to the shipped default — config never breaks a hook (principle 6). Nothing in it is secret.
+ *
+ * Canonical source — shared/harness-config.ts; copies in plugins/<plugin>/lib/shared/ (npm run sync).
+ */
+import { existsSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import path from 'node:path';
+import { dataDir } from './project-registry.ts';
+
+export interface HarnessConfig {
+  /** Root of herdr worker worktrees: `<worktreeDir>/<repo>/<type>-<name>` (ADR 0008, open item 7). */
+  worktreeDir: string;
+  handoff: { warnTokens: number; strongTokens: number; toolOutputTokens: number; restart: boolean };
+  /** Password-manager read commands the guard denies, as word prefixes: `["op", "read"]`. */
+  guard: { secretCommands: string[][] };
+  latency: { hotMs: number; otherMs: number };
+  events: { maxBytes: number };
+}
+
+export const DEFAULT_CONFIG: HarnessConfig = {
+  worktreeDir: '~/.herdr/worktrees',
+  handoff: { warnTokens: 150_000, strongTokens: 230_000, toolOutputTokens: 350_000, restart: false },
+  guard: {
+    secretCommands: [
+      ['pass', 'show'],
+      ['gopass', 'show'],
+      ['op', 'read'],
+      ['op', 'item', 'get'],
+      ['bw', 'get'],
+      ['bw', 'unlock'],
+      ['bw', 'export'],
+    ],
+  },
+  latency: { hotMs: 50, otherMs: 200 },
+  events: { maxBytes: 1_048_576 },
+};
+
+export function configPath(env: NodeJS.ProcessEnv = process.env): string {
+  return path.join(dataDir(env), 'config', 'harness.json');
+}
+
+/** `~` or `~/…` → the home folder; other paths unchanged. */
+export function expandHome(p: string, home: string = homedir()): string {
+  if (p === '~') return home;
+  if (p.startsWith('~/') || p.startsWith('~\\')) return path.join(home, p.slice(2));
+  return p;
+}
+
+type Plain = Record<string, unknown>;
+const isPlain = (v: unknown): v is Plain => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** Takes a value from the file only when it has the default's type; anything else keeps the default. */
+function merge<T>(def: T, raw: unknown): T {
+  if (isPlain(def)) {
+    if (!isPlain(raw)) return def;
+    const out: Plain = {};
+    for (const [k, v] of Object.entries(def as Plain)) out[k] = merge(v, raw[k]);
+    return out as T;
+  }
+  if (Array.isArray(def)) {
+    if (!Array.isArray(raw)) return def;
+    const ok = raw.every((x) => Array.isArray(x) && x.length > 0 && x.every((w) => typeof w === 'string' && w !== ''));
+    return (ok ? raw : def) as T;
+  }
+  if (typeof def === 'number') return (typeof raw === 'number' && Number.isFinite(raw) && raw > 0 ? raw : def) as T;
+  return (typeof raw === typeof def ? raw : def) as T;
+}
+
+/** The effective config: shipped defaults overlaid with valid values from the file. */
+export function loadHarnessConfig(env: NodeJS.ProcessEnv = process.env): HarnessConfig {
+  const file = configPath(env);
+  if (!existsSync(file)) return DEFAULT_CONFIG;
+  let raw: unknown;
+  try {
+    raw = JSON.parse(readFileSync(file, 'utf8').replace(/^﻿/, ''));
+  } catch {
+    return DEFAULT_CONFIG;
+  }
+  return merge(DEFAULT_CONFIG, raw);
+}

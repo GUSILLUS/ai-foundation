@@ -131,7 +131,7 @@ describe('hooks as processes', () => {
   });
 
   test('broken input — degradation, exit 0', () => {
-    const r = spawnSync(process.execPath, [path.join(import.meta.dirname, '..', 'hooks', 'tool-hints.ts')], { input: '{', encoding: 'utf8' });
+    const r = spawnSync(process.execPath, [path.join(import.meta.dirname, '..', 'hooks', 'tool-hints.ts')], { input: '{', encoding: 'utf8', env: { ...process.env, ...env } });
     assert.equal(r.status, 0);
     assert.match(JSON.parse(r.stdout).systemMessage, /^\[af-core\/tool-hints\]/);
   });

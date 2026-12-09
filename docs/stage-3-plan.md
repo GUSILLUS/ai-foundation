@@ -11,7 +11,7 @@ The contracts below were taken from a friend's harness as ideas and rewritten in
 | Step | Item | Where | Release | Done when |
 | --- | --- | --- | --- | --- |
 | 0.1 | herdr setup and checks (T15) | `docs/setup-wsl-herdr.md`, step 7 | — | checks 1–7 recorded in its results table |
-| 0.2 | Hook runtime extensions (§3) | `shared/hook-runtime.ts` → all plugins | patch bump of every plugin | tests for `block`, event log, `once`, herdr detection |
+| 0.2 | Hook runtime extensions (§3) — **done 2026-12-09** | `shared/hook-runtime.ts`, `shared/harness-config.ts` → `af-controls`, `af-core`, `af-handoff` | `af-controls` 0.2.1, `af-core` 0.6.2, `af-handoff` 0.3.1 | tests for `block`, event log, `once`, herdr detection, config |
 | 0.3 | Friction log and daily digest (T1, §4) | `af-metrics` (first hooks of the plugin) | `af-metrics` 0.6.0 | events appear for a deny, a degrade, a failed tool, a permission denial; one digest per day |
 | 0.4 | Git tree drift sensor (T2 / G11, §5) | `af-controls` | `af-controls` 0.3.0 | a change made outside the session is reported once on the next prompt |
 | 0.5 | Hook latency check (T5, §6) | `scripts/checks/` + `validate` | repo | `npm run validate` prints medians per hook and warns above budget |

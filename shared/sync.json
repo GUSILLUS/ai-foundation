@@ -12,6 +12,15 @@
     {
       "source": "project-registry.ts",
       "plugins": [
+        "af-controls",
+        "af-core",
+        "af-handoff"
+      ]
+    },
+    {
+      "source": "harness-config.ts",
+      "plugins": [
+        "af-controls",
         "af-core",
         "af-handoff"
       ]

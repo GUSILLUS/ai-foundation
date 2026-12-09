@@ -11,7 +11,7 @@ claude plugin marketplace add GUSILLUS/ai-foundation
 claude plugin install af-core@ai-foundation
 ```
 
-## What it does (0.6.1)
+## What it does (0.6.2)
 
 **SessionStart hook** (`hooks/session-start.ts`) on every start, `/clear`, resume and compaction gives the agent:
 
