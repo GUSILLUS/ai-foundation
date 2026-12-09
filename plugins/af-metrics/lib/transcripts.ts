@@ -21,9 +21,7 @@ export function resolveConfigDir(flag?: string): ConfigDir {
 }
 
 /** AI Foundation data folder on this machine — outside any git (CLAUDE.md, "Structure"). */
-export function dataDir(): string {
-  return path.join(os.homedir(), 'ai-foundation-data');
-}
+export { dataDir } from './shared/project-registry.ts';
 
 /** All *.jsonl under <config>/projects, recursively (subagent transcripts may lie deeper). */
 export function findTranscriptFiles(configDir: string): string[] {

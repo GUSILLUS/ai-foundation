@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 /**
- * Claude Code session history analyzer (af-metrics, ADR 0002). Reads transcripts only.
+ * Claude Code session history analyzer (af-metrics, ADR 0002). Reads transcripts and, with --events, the hook event log.
  *
  *   (no flags)           metrics baseline → baseline-<date>.json and .md
+ *   --events             denials, degradations and tool failures from the hook event log, per week and project
  *   --inventory          data description in aggregates (the report can be shared for schema analysis)
  *   --since <YYYY-MM-DD> only sessions that started on or after this date
  *   --anonymize          project names → project-1, project-2, …
@@ -15,6 +16,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { buildComparison, collectAvailability, formatComparison, isValidServer } from '../lib/compare.ts';
+import { formatEventSummary, readEvents, summarizeEvents } from '../lib/friction.ts';
 import { buildInventory, formatInventory } from '../lib/inventory.ts';
 import { collectSessions } from '../lib/metrics.ts';
 import { buildReport, formatReport } from '../lib/report.ts';
@@ -22,6 +24,7 @@ import { dataDir, findTranscriptFiles, resolveConfigDir } from '../lib/transcrip
 
 const { values } = parseArgs({
   options: {
+    events: { type: 'boolean' },
     inventory: { type: 'boolean' },
     since: { type: 'string' },
     anonymize: { type: 'boolean' },
@@ -51,6 +54,19 @@ if (values.project !== undefined && compareServer === undefined) {
   process.exit(2);
 }
 
+const today = new Date().toISOString().slice(0, 10);
+
+if (values.events) {
+  const outDir = path.resolve(values.out ?? path.join(dataDir(), 'metrics'));
+  mkdirSync(outDir, { recursive: true });
+  const rows = summarizeEvents(readEvents(), since);
+  const outFile = path.join(outDir, `events-${today}.md`);
+  writeFileSync(outFile, formatEventSummary(rows));
+  console.log(formatEventSummary(rows));
+  console.log(`Report: ${outFile}`);
+  process.exit(0);
+}
+
 const config = resolveConfigDir(values['config-dir']);
 const projectsDir = path.join(config.dir, 'projects');
 if (!existsSync(projectsDir)) {
@@ -61,7 +77,6 @@ if (!existsSync(projectsDir)) {
 const files = findTranscriptFiles(config.dir);
 const outDir = path.resolve(values.out ?? path.join(dataDir(), 'metrics'));
 mkdirSync(outDir, { recursive: true });
-const today = new Date().toISOString().slice(0, 10);
 
 if (values.inventory) {
   const inv = await buildInventory(files, projectsDir, config.source);

@@ -156,7 +156,8 @@ function eventFor(name: string, kind: HookEvent['kind'], rule: string, input?: H
   return ev;
 }
 
-const shortSession = (id: string) => id.replace(/[^A-Za-z0-9]/g, '').slice(0, 8);
+/** Session id as stored in the event log: up to 8 alphanumeric characters. */
+export const shortSession = (id: string) => id.replace(/[^A-Za-z0-9]/g, '').slice(0, 8);
 
 /** Hook entry point: reads stdin, calls the handler, prints the response, logs its event and exits. */
 export async function runHook(name: string, handler: HookHandler): Promise<never> {

@@ -21,7 +21,7 @@ npm run metrics:baseline -- --since 2026-11-01 --anonymize
 npm run metrics:inventory             # data description for schema analysis
 npm run metrics:baseline -- --compare-mcp <server> --project <label> --since 2026-12-01   # MCP A/B
 # or from the installed copy:
-node <plugin folder>/scripts/analyze-history.ts [--inventory | --compare-mcp <server> [--project <label>]] [--since YYYY-MM-DD] [--anonymize] [--config-dir <Claude Code folder>] [--out <report folder>]
+node <plugin folder>/scripts/analyze-history.ts [--events | --inventory | --compare-mcp <server> [--project <label>]] [--since YYYY-MM-DD] [--anonymize] [--config-dir <Claude Code folder>] [--out <report folder>]
 ```
 
 Reports are written to `~/ai-foundation-data/metrics/`.
@@ -30,6 +30,20 @@ Reports are written to `~/ai-foundation-data/metrics/`.
 - **Inventory** describes the transcript structure: record types, keys without values, enums, versions. It has no project names — it can be shared for schema analysis after a Claude Code update.
 - **Context and knowledge** (ADR 0004, item 9): tool result volume in characters, the count and volume of Read/Grep/Glob before the first edit in a session, which knowledge records the agent read (`project: branch/record` or `client: …` — without client or project names).
 - **MCP A/B** (`--compare-mcp`, ADR 0004 §7): sessions with the MCP server available vs without, per arm — median tokens, cost, tool calls, Read/Grep/Glob before the first edit, edit rounds, and how often the server was called. Arms come from the transcript (`deferred_tools_delta` / `mcp_instructions_delta` attachments list the server's tools as added or removed); sessions where it was switched off mid-way are excluded. Verdict `keep` / `drop` / `not enough data` (under 4 sessions per arm). Writes `compare-<server>-<date>.md` and `.json`; contains the project label if `--project` is given.
+
+## Friction log (hooks)
+
+Three hooks feed and read the shared event log `~/ai-foundation-data/metrics/events.jsonl` (Stage 3 plan §4). The other plugins' hooks write their denials and degradations there through the shared runtime; `af-metrics` owns the file.
+
+- `PostToolUseFailure` → a `friction` event with class `interrupt`, `user` (the user rejected the call), `hook-deny` (another hook blocked it; our own denials are already logged and skipped) or `error`.
+- `PermissionDenied` → a `friction` event with class `permission`.
+- `SessionStart` → once per day per machine, only when there is something to report, one line for the user: `last 24 h: 3 denials (secrets-bash 2, worktree-scope 1); 1 degraded; 5 tool failures (error 4, user 1)`.
+
+An event holds time, a short session id, the project label from the registry (`unregistered` otherwise), plugin, hook, kind, rule and tool name. No paths, tool input or error text. A per-week summary:
+
+```bash
+npm run metrics:baseline -- --events [--since YYYY-MM-DD]   # events-<date>.md
+```
 
 ## Plugin, skill and MCP audit
 
@@ -47,4 +61,4 @@ Report `plugin-audit-<date>.md` and `.json` in `~/ai-foundation-data/metrics/`. 
 - The "at start" estimate is based on descriptions in the skill, agent and command listing and on MCP instructions from transcripts. MCP tool schemas and hook context are not split by plugin — `/context` gives exact numbers, and the skill asks for its output.
 - Conflicts are heuristics: a SessionStart or UserPromptSubmit hook next to `af-core`, PreToolUse on Read/Edit/Write next to `env-guard`, a subagent mention in instructions, duplicate skill names across sources.
 
-Version 0.5.0. Every change comes with a test and an entry in the root `CHANGELOG.md`.
+Version 0.6.0. Every change comes with a test and an entry in the root `CHANGELOG.md`.
