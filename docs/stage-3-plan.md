@@ -4,7 +4,7 @@
 - **Decisions behind it:** ADR 0006 (Stage 3 direction), ADR 0007 (harness gaps), ADR 0008 (takeaways from a multi-session harness, herdr, WSL2). This file holds **how**; the ADRs hold **what and why**. Where they disagree, the ADR wins and this file is fixed.
 - **Where we are:** daily work runs in WSL2 since 2026-12-09 (ADR 0008, T16; results in `docs/setup-wsl-herdr.md`). herdr is the worker runtime from now on (T15); its setup is the first item below.
 
-The contracts below were taken from a friend's harness as ideas and rewritten in our own terms (ADR 0008, License). Nothing is copied; no code or rule text from the source goes into the repo.
+The contracts below come from a friend's harness (generic-harness; ADR 0008, License). The author approved using everything in it, code included: its helpers (Haskell) are ported to our TypeScript hooks and scripts where they fit. Reference copy: `~/ai-foundation-data/unregistered/generic-harness/`.
 
 ## 1. Order and deliverables
 
@@ -16,7 +16,7 @@ The contracts below were taken from a friend's harness as ideas and rewritten in
 | 0.4 | Git tree drift sensor (T2 / G11, §5) — **done 2026-12-09** | `af-controls` | `af-controls` 0.3.0 | a change made outside the session is reported once on the next prompt |
 | 0.5 | Hook latency check (T5, §6) — **done 2026-12-09** | `scripts/checks/` + `validate` | repo | `npm run validate` prints medians per hook and warns above budget |
 | 0.6 | Guard and case corpus (G7, T3, T4, §7) — **done 2026-12-09** | `af-controls`; built-in deny rules via `af-core` `setup` | `af-controls` 0.3.0 (released together with 0.4), `af-core` 0.7.0 | every rule has a deny case and an allow twin in `cases.jsonl`; `env-guard` cases pass unchanged |
-| 0.7 | LSP measurement (G2) | — | — | two weeks of sessions with `typescript-lsp` (installed 2026-12-09); type errors that still reach review are counted |
+| 0.7 | LSP measurement (G2) — **paused 2026-12-09**, not on the critical path | — | — | two weeks of sessions with `typescript-lsp` (installed 2026-12-09); type errors that still reach review are counted |
 | 1 | Response style (ADR 0006 §3) | `af-core` global rules | `af-core` minor | draft shown next to the original, then measured |
 | 2 | Review in one session (ADR 0006 §2, §10) | `af-core` skill + `af-metrics` finding log | minors | passes chosen from the diff; findings logged with class and acceptance |
 | 3 | Lead and workers on herdr (§8, §9) | `af-core` (lead skill, worker script, `worker` template), `af-controls` (orchestration rules), `af-handoff` 0.4 (§11) | minors | one real task done end to end: brief → worker → review → commit → cleanup, with the ledger and a handoff in between |
@@ -34,6 +34,7 @@ Thresholds, paths and lists are config, not code: `~/ai-foundation-data/config/h
 | `handoff.warnTokens` / `strongTokens` / `toolOutputTokens` | 150000 / 230000 / 350000 | §11 |
 | `handoff.restart` | `false` | §11 |
 | `guard.secretCommands` | the managers I use (open item 6 of ADR 0008) | §7 |
+| `guard.agentInHerdr` | `false` — on once lead and workers exist (step 3) | §7 |
 | `latency.hotMs` / `otherMs` | 50 / 200 | §6 |
 | `events.maxBytes` | 1048576 | §4 |
 
@@ -103,7 +104,7 @@ First measurement (2026-12-09, Linux file system): node start-up 14 ms, every ho
 | `sleep-poll` | Bash | a foreground `while`/`until` loop containing `sleep` | the same with `run_in_background`; loops inside a heredoc |
 | `hc-run` | Bash | `hc run` of a Claude program or role template without `--rm`; with `--no-parent`; with `--on <machine>`; a `herdr.space` label from a shell expansion, or one that is neither `wt-…` nor this terminal's own space (read with `hc get`; herdr unreachable → degrade); `herdr.space` without `herdr.tab` | correct calls; non-Claude programs |
 | `hc-send` | Bash | `hc send <t> /<word>` — it arrives as chat text, not a slash command; the reason gives the close command (§9) instead of `/exit` | plain text messages |
-| `agent-in-herdr` | Agent | the built-in Agent tool in a herdr **lead** session (§8), with the command to start a visible worker or a read-only helper tab | outside herdr; in workers (they may not start anything anyway) |
+| `agent-in-herdr` | Agent | only with `guard.agentInHerdr` on: the built-in Agent tool in a herdr **lead** session (§8), with the command to start a visible worker or a read-only helper tab | outside herdr; in workers (they may not start anything anyway) |
 
 ### Shell parser (shared by `secrets-bash`, `secret-command`, `sleep-poll`, `hc-run`, `hc-send`)
 

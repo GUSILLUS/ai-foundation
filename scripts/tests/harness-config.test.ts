@@ -49,3 +49,9 @@ test('expandHome', () => {
   assert.equal(expandHome('~/x/y', '/h'), path.join('/h', 'x/y'));
   assert.equal(expandHome('/abs', '/h'), '/abs');
 });
+
+test('guard.agentInHerdr — off by default, a boolean from the file turns it on, other types keep the default', () => {
+  assert.equal(DEFAULT_CONFIG.guard.agentInHerdr, false);
+  assert.equal(loadHarnessConfig(withFile(JSON.stringify({ guard: { agentInHerdr: true } }))).guard.agentInHerdr, true);
+  assert.equal(loadHarnessConfig(withFile(JSON.stringify({ guard: { agentInHerdr: 'yes' } }))).guard.agentInHerdr, false);
+});

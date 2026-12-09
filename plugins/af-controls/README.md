@@ -30,7 +30,7 @@ claude plugin install af-controls@ai-foundation
 | `sleep-poll` | a foreground `while`/`until` loop with `sleep` | the same with `run_in_background`; loops in a heredoc |
 | `hc-run` | `hc run` of `claude` or a role template without `--rm`, with `--no-parent` or `--on`, with `herdr.space` but no `herdr.tab`, a space from a shell expansion, or a space that is neither `wt-…` nor this terminal's own | correct calls; non-Claude programs |
 | `hc-send` | `hc send <t> /<word>` — it arrives as chat text | plain text |
-| `agent-in-herdr` | the built-in Agent tool in a herdr lead session | outside herdr; in workers |
+| `agent-in-herdr` | the built-in Agent tool in a herdr lead session — only with `guard.agentInHerdr: true` in `harness.json` (off by default until lead and workers exist) | outside herdr; in workers |
 
 The shell reader drops heredoc bodies, splits on `;`, `|`, `&`, `&&`, `||`, newlines, subshells and command substitutions outside quotes, and drops keywords, assignments and wrappers before the program name. It is not a security boundary: `sh -c '…'` or an obfuscated command slips past; review and the built-in deny rules cover the rest. Decisions are pinned by `tests/cases.jsonl` (every deny has an allow twin; herdr calls use a stub `hc`).
 

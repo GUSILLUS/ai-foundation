@@ -5,6 +5,8 @@
  *   {"name":"…","stdin":{…}|"raw text","expect":"allow|deny|degraded|context|block","rule":"…","text":"…",
  *    "env":{"HC_TERMINAL_ID":"t1"},"hc":{"get":{…}},"files":{"@HOME@/.claude/settings.json":"…"}}
  * Placeholders `@HOME@` and `@TMP@` in stdin, env and files are replaced by a temporary home and temp folder.
+ * Both live under the OS temp folder, which the guard treats as scratch space on Linux: a case that expects a
+ * denial for a path must use an absolute path outside it (e.g. `/work/…` with `worktreeDir` set through `files`).
  * `hc` — canned JSON per `hc` subcommand, served by a stub `hc` on PATH (POSIX only; such cases are
  * skipped on Windows). Each case runs the hook as a child process with a fresh sandbox.
  */

@@ -14,8 +14,12 @@ export interface HarnessConfig {
   /** Root of herdr worker worktrees: `<worktreeDir>/<repo>/<type>-<name>` (ADR 0008, open item 7). */
   worktreeDir: string;
   handoff: { warnTokens: number; strongTokens: number; toolOutputTokens: number; restart: boolean };
-  /** Password-manager read commands the guard denies, as word prefixes: `["op", "read"]`. */
-  guard: { secretCommands: string[][] };
+  guard: {
+    /** Password-manager read commands the guard denies, as word prefixes: `["op", "read"]`. */
+    secretCommands: string[][];
+    /** Deny the built-in Agent tool in a herdr lead session (`agent-in-herdr`). Off until lead and workers exist (plan step 3). */
+    agentInHerdr: boolean;
+  };
   latency: { hotMs: number; otherMs: number };
   events: { maxBytes: number };
 }
@@ -33,6 +37,7 @@ export const DEFAULT_CONFIG: HarnessConfig = {
       ['bw', 'unlock'],
       ['bw', 'export'],
     ],
+    agentInHerdr: false,
   },
   latency: { hotMs: 50, otherMs: 200 },
   events: { maxBytes: 1_048_576 },

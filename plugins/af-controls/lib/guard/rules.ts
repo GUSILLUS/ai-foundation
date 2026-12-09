@@ -287,7 +287,7 @@ export const hcSend: Rule = (call) => {
 // ---------- agent-in-herdr ----------
 
 export const agentInHerdr: Rule = (call) => {
-  if (call.tool !== 'Agent' || !herdrTerminal(call.env)) return null;
+  if (call.tool !== 'Agent' || !call.config.guard.agentInHerdr || !herdrTerminal(call.env)) return null;
   const t = call.terminal();
   if (!t) return { degrade: 'agent-in-herdr: could not read this terminal from herdr' };
   if (isWorker(t)) return null;

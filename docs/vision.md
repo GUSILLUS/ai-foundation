@@ -190,7 +190,7 @@ Technical details from the roadmap (hook events, limits, symlink behavior) are c
 
 ### A multi-session harness (2026-12-09)
 
-A second source from the same friend: a daily multi-session Claude Code harness for Linux and macOS (herdr — an Apache-2.0 terminal multiplexer for agents that now also has a Windows beta; compiled hook helpers, role templates). Its license conditions reimplementation on showing the author's banner, so we take ideas and contracts only, in our own code and words, and ask the author before release. Details, reasons and the combined order — ADR 0008.
+A second source from the same friend: a daily multi-session Claude Code harness for Linux and macOS (herdr — an Apache-2.0 terminal multiplexer for agents that now also has a Windows beta; compiled hook helpers, role templates). Its license conditions reimplementation on showing the author's banner; the author approved our use of everything in it without the banner (2026-12-09): ideas, code, rule texts and templates, ported to our stack. Details, reasons and the combined order — ADR 0008.
 
 | Item | Decision | Why |
 | --- | --- | --- |

@@ -20,7 +20,7 @@ What it is, in short:
 | Pane resume, cleanup | Resume sessions per terminal pane after reboot; remove worker terminals, worktree and branch only when safe |
 | Lean settings | Only two third-party plugins enabled; every plugin, skill and MCP server is paid again in each worker's context |
 
-**License.** The source permits use and reimplementation only on condition that its author's startup banner is shown on every new session. We therefore take **ideas and contracts only**: our own code, our own wording, no copied code, rule texts or templates, and credit in this ADR. Before any of this ships in a release, the author is asked whether borrowing the ideas without the banner is fine (open item 1). herdr itself is a separate Apache-2.0 project and is not covered by that condition.
+**License.** The source permits use and reimplementation only on condition that its author's startup banner is shown on every new session. Originally we therefore took ideas and contracts only. **2026-12-09:** the author approved using everything from his harness — ideas, code, rule texts and templates — without the banner (open item 1 closed). We port what fits to our stack (TypeScript hooks, our plugins) and credit the source in this ADR. herdr itself is a separate Apache-2.0 project and is not covered by that condition.
 
 ## What we do not take
 
@@ -265,17 +265,17 @@ Done 2026-12-09; steps and results — `docs/setup-wsl-herdr.md`. What was settl
 
    If step 0 delays style too long, T15, T1 and T2 go first and G7 / T3 run next to style.
 2. Every item is code with tests and a `CHANGELOG.md` entry when it starts; this ADR is direction only.
-3. No source code or text is copied; credit stays in this ADR.
+3. Code, rule texts and templates from the source may be ported (author's approval, 2026-12-09); credit stays in this ADR.
 4. Order, deliverables and implementation contracts for every step — `docs/stage-3-plan.md`.
 
 ## Open
 
-1. Ask the source's author whether borrowing the ideas without the banner is fine; until then nothing from this ADR is released.
+1. Ask the source's author whether borrowing the ideas without the banner is fine; until then nothing from this ADR is released. **Closed 2026-12-09:** the author approved using everything from his harness; no banner condition.
 2. Does `PostToolUse` accept `additionalContext` in our pinned Claude Code version (needed for T11 warnings after tool calls)? **Closed 2026-12-09:** yes — `af-core` tool hints already return it through the shared runtime (since 0.4.0).
 3. Node hook start-up time (T5) — measured in WSL (daily) and on Windows (CI) before deciding on merged entry points; the check — `docs/stage-3-plan.md` §6.
 4. T15: herdr integration script dependencies in WSL, labels and restart behaviour, stability over a working day. (T16 parts closed 2026-12-09: backup — restic with a daily timer; secrets — the folder.)
 5. Default token thresholds for T11 against the 300k auto-compact window.
 6. Which password managers to cover in T3.
 7. One worktree location for herdr workers: herdr's `~/.herdr/worktrees/` (outside the repo) or the built-in `.claude/worktrees/` excluded via `.git/info/exclude` (vision, item 8); decided during setup (`docs/setup-wsl-herdr.md`, step 4). **Closed 2026-12-09:** herdr's `~/.herdr/worktrees/<repo>/<type>-<name>` — client repos stay untouched with nothing to exclude, herdr runs the workers, and the project registry matches by git remote, so `af-core` still finds the project. The guard (T3) and the lead rules (T8) use this location; `.claude/worktrees/` stays only for the built-in emergency fallback. Revisited only if the T15 checks fail.
-8. Ask the source's author for the `sdd` plugin his role templates call (`sdd:debug`, `sdd:verify`) — likely his spec-driven chain (spec → plan → implementation → verify); it was not in the shared folder. Relevant to the workflow chain (vision, item 6) and T10; read and compared like this source once received. Asked together with open item 1.
+8. Ask the source's author for the `sdd` plugin his role templates call (`sdd:debug`, `sdd:verify`) — likely his spec-driven chain (spec → plan → implementation → verify); it was not in the shared folder. Relevant to the workflow chain (vision, item 6) and T10; read and compared like this source once received. Asked together with open item 1. **Closed 2026-12-09** together with item 1.
 9. Strict or pragmatic lead (T8) — decided in Stage 3c from T13 data.
