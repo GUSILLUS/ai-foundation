@@ -27,6 +27,13 @@
         "af-handoff",
         "af-metrics"
       ]
+    },
+    {
+      "source": "managed-settings.ts",
+      "plugins": [
+        "af-controls",
+        "af-core"
+      ]
     }
   ]
 }

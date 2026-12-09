@@ -16,8 +16,15 @@ const EXPLORE_TOOLS = new Set(['Read', 'Grep', 'Glob']);
 const KNOWLEDGE_PATH = /ai-foundation-data[\\/]projects[\\/][^\\/]+[\\/]([^\\/]+)[\\/]knowledge[\\/](.+)\.md$/;
 const AGENT_TOOLS = new Set(['Agent', 'Task']);
 const SAFE = /^[\w.:+@<>-]{1,80}$/;
-/** Our hook's name in a denial reason: `[af-plugin/hook]`. */
-const HOOK_MARKER = /\[(af-[a-z0-9-]{1,40}\/[a-z0-9-]{1,40})\]/;
+/** Our hook's name in a denial reason: `[af-plugin/hook]`, and the guard's rule after it: `[af-controls/guard] secrets-bash: …`. */
+const HOOK_MARKER = /\[(af-[a-z0-9-]{1,40}\/[a-z0-9-]{1,40})\](?: ([a-z][a-z0-9-]{1,40}):)?/;
+
+/** `af-controls/guard secrets-bash` from a guard denial, `af-controls/env-guard` from an older one, or null. */
+export function hookName(text: string): string | null {
+  const m = HOOK_MARKER.exec(text);
+  if (!m) return null;
+  return m[2] ? `${m[1]} ${m[2]}` : (m[1] as string);
+}
 
 /** Tool result text: a string or an array of `{type: 'text', text}` blocks. */
 function resultText(block: Record<string, unknown>): string {
@@ -247,8 +254,9 @@ function onUser(s: SessionState, r: Record<string, unknown>, sessionLabelled: bo
         .map((v) => (typeof v === 'string' && SAFE.test(v) ? v : null))
         .filter(Boolean);
       if (getPath(r, 'permissionDecision.source') === 'hook') {
-        // Our hooks write their name into the denial reason: `[af-controls/env-guard] …` (shared/hook-runtime.ts).
-        const name = results.map(resultText).join('\n').match(HOOK_MARKER)?.[1];
+        // Our hooks write their name into the denial reason (shared/hook-runtime.ts): `[af-controls/guard] <rule>: …`;
+        // older transcripts have `[af-controls/env-guard] …` without a rule.
+        const name = hookName(results.map(resultText).join('\n'));
         if (name) parts.push(name);
       }
       bump(s.stats.rejections, parts.join(' / ') || 'unknown');

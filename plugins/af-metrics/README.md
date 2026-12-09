@@ -59,6 +59,6 @@ Report `plugin-audit-<date>.md` and `.json` in `~/ai-foundation-data/metrics/`. 
 
 - Sources: `installed_plugins.json` and `settings.json` in the Claude Code folder, installed plugin folders, `skills/`, `agents/`, `commands/` in the Claude Code folder, `~/.claude.json` (MCP server names and scope only — no `env`, headers or project paths).
 - The "at start" estimate is based on descriptions in the skill, agent and command listing and on MCP instructions from transcripts. MCP tool schemas and hook context are not split by plugin — `/context` gives exact numbers, and the skill asks for its output.
-- Conflicts are heuristics: a SessionStart or UserPromptSubmit hook next to `af-core`, PreToolUse on Read/Edit/Write next to `env-guard`, a subagent mention in instructions, duplicate skill names across sources.
+- Conflicts are heuristics: a SessionStart or UserPromptSubmit hook next to `af-core`, PreToolUse on Read/Edit/Write next to the `af-controls` guard, a subagent mention in instructions, duplicate skill names across sources.
 
 Version 0.6.0. Every change comes with a test and an entry in the root `CHANGELOG.md`.

@@ -71,7 +71,8 @@ export interface AuditOptions {
 
 const DAY = 86_400_000;
 const CONTEXT_EVENTS = new Set(['SessionStart', 'UserPromptSubmit']);
-const OUR_GUARDED_TOOLS = ['Read', 'Edit', 'Write'];
+/** File tools the af-controls guard covers for secrets; Bash hooks (e.g. command rewriters) are common and not flagged. */
+const OUR_GUARDED_TOOLS = ['Read', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit'];
 
 export function buildAudit(inst: Installed, usage: Usage, opts: AuditOptions): AuditReport {
   const from = opts.since ?? usage.firstSession;
@@ -186,7 +187,7 @@ function sourceUnit(src: Source, usage: Usage): Unit {
   if (!u.own) {
     for (const ev of u.hookEvents) if (CONTEXT_EVENTS.has(ev)) u.conflicts.push(`${ev} hook may add context next to af-core (start budget)`);
     const guard = src.hooks.filter((h) => h.event === 'PreToolUse' && (h.matcher === '*' || OUR_GUARDED_TOOLS.some((t) => new RegExp(`(^|[|(])${t}([|)]|$)`).test(h.matcher))));
-    if (guard.length) u.conflicts.push('PreToolUse on Read/Edit/Write — overlaps with env-guard');
+    if (guard.length) u.conflicts.push('PreToolUse on Read/Edit/Write — overlaps with the af-controls guard');
     const sub = [...src.skills, ...src.agents, ...src.commands].filter((c) => c.mentionsSubagents).length;
     if (sub) u.conflicts.push(`${sub} instruction(s) mention subagents — we do not use subagents (heuristic)`);
   }

@@ -11,7 +11,7 @@ claude plugin marketplace add GUSILLUS/ai-foundation
 claude plugin install af-core@ai-foundation
 ```
 
-## What it does (0.6.2)
+## What it does (0.7.0)
 
 **SessionStart hook** (`hooks/session-start.ts`) on every start, `/clear`, resume and compaction gives the agent:
 
@@ -49,6 +49,6 @@ At most three records at a time; what was already hinted or read in the session 
 
 Everything is shown before writing and written only after approval. The deterministic part — `scripts/knowledge.ts` (`where`, `register`, `index`, `stale`). Eval cases — `evals/`, run deliberately: `claude plugin eval plugins/af-core --runs 1 --max-cost-usd 2`.
 
-**`setup` skill** (`/af-core:setup`) — machine setup: checks the Claude Code user settings AI Foundation relies on and, after confirmation, writes them to `~/.claude/settings.json` (backup — `settings.json.bak`): `env.CLAUDE_CODE_AUTO_COMPACT_WINDOW` = `300000` (auto-compact at a 300k window; af-handoff keeps the snapshot across compaction) and `cleanupPeriodDays` ≥ `365` (transcripts for af-metrics). Only these keys are read and written; other values, including `env`, are never printed. Script — `scripts/setup.ts` (check by default, `--apply`). Run it once per machine after installing.
+**`setup` skill** (`/af-core:setup`) — machine setup: checks the Claude Code user settings AI Foundation relies on and, after confirmation, writes them to `~/.claude/settings.json` (backup — `settings.json.bak`): `env.CLAUDE_CODE_AUTO_COMPACT_WINDOW` = `300000` (auto-compact at a 300k window; af-handoff keeps the snapshot across compaction) and `cleanupPeriodDays` ≥ `365` (transcripts for af-metrics), plus AI Foundation's `permissions.deny` rules for destructive commands (force push, `git reset --hard`, `git clean -f`, `git branch -D`, `npm publish`, `rm -rf` by absolute path, in `~` or above the working folder; the list is `shared/managed-settings.ts`, shared with the `af-controls` guard, which keeps the agent from editing these keys). The user's own deny rules are kept. Only these keys are read and written; other values, including `env`, are never printed. Script — `scripts/setup.ts` (check by default, `--apply`). Run it once per machine after installing.
 
 Card template — `templates/context.md`. Decisions — ADR 0004. Every change comes with a test and an entry in the root `CHANGELOG.md`.

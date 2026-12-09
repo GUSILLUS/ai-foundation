@@ -1,9 +1,12 @@
 import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { DENY_RULES, type DenyRule } from './shared/managed-settings.ts';
 
 /**
  * Machine setup: the Claude Code user settings AI Foundation relies on.
  * Only the keys below are read and written; every other value in settings.json
  * (including `env`, which may hold tokens) is kept as is and never printed.
+ * Besides the scalar keys, setup adds AI Foundation's `permissions.deny` rules (shared/managed-settings.ts);
+ * the user's own deny rules are kept.
  */
 
 export interface Recommended {
@@ -47,9 +50,25 @@ export interface SetupState {
   /** settings.json exists but is not a JSON object — nothing is written. */
   invalid: boolean;
   checks: Check[];
+  deny: DenyState;
 }
 
-export function checkSettings(file: string, recommended = RECOMMENDED): SetupState {
+export interface DenyState {
+  /** `differs` — `permissions.deny` exists but is not an array: setup will not touch it. */
+  status: Status;
+  present: number;
+  missing: DenyRule[];
+}
+
+function denyState(settings: Record<string, unknown>, rules: DenyRule[]): DenyState {
+  const raw = getPath(settings, 'permissions.deny');
+  if (raw !== undefined && !Array.isArray(raw)) return { status: 'differs', present: 0, missing: rules };
+  const have = new Set(Array.isArray(raw) ? raw.filter((r): r is string => typeof r === 'string') : []);
+  const missing = rules.filter((r) => !have.has(r.rule));
+  return { status: missing.length ? 'missing' : 'ok', present: rules.length - missing.length, missing };
+}
+
+export function checkSettings(file: string, recommended = RECOMMENDED, denyRules = DENY_RULES): SetupState {
   const exists = existsSync(file);
   let settings: Record<string, unknown> = {};
   let invalid = false;
@@ -71,20 +90,26 @@ export function checkSettings(file: string, recommended = RECOMMENDED): SetupSta
     else status = String(raw) === String(r.value) ? 'ok' : 'differs';
     return { key: r.key, status, current, wanted: r.value, why: r.why };
   });
-  return { file, exists, invalid, checks };
+  return { file, exists, invalid, checks, deny: denyState(settings, denyRules) };
 }
 
 /** Writes the recommended values for keys not `ok`. A backup `settings.json.bak` is made first. Returns the changed keys. */
-export function applySettings(file: string, recommended = RECOMMENDED): string[] {
-  const state = checkSettings(file, recommended);
+export function applySettings(file: string, recommended = RECOMMENDED, denyRules = DENY_RULES): string[] {
+  const state = checkSettings(file, recommended, denyRules);
   if (state.invalid) throw new Error('settings.json is not a JSON object — fix it by hand; nothing was written');
+  if (state.deny.status === 'differs') throw new Error('permissions.deny in settings.json is not an array — fix it by hand; nothing was written');
   const todo = state.checks.filter((c) => c.status !== 'ok');
-  if (!todo.length) return [];
+  const addDeny = state.deny.missing.map((r) => r.rule);
+  if (!todo.length && !addDeny.length) return [];
   const settings: Record<string, unknown> = state.exists ? (JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>) : {};
   for (const c of todo) setPath(settings, c.key, c.wanted);
+  if (addDeny.length) {
+    const cur = getPath(settings, 'permissions.deny');
+    setPath(settings, 'permissions.deny', [...(Array.isArray(cur) ? cur : []), ...addDeny]);
+  }
   if (state.exists) copyFileSync(file, `${file}.bak`);
   writeFileSync(file, JSON.stringify(settings, null, 2) + '\n');
-  return todo.map((c) => c.key);
+  return [...todo.map((c) => c.key), ...(addDeny.length ? [`permissions.deny (+${addDeny.length})`] : [])];
 }
 
 export function formatState(s: SetupState): string {
@@ -92,7 +117,14 @@ export function formatState(s: SetupState): string {
   if (s.invalid) L.push('settings.json does not parse as a JSON object — setup will not write it.', '');
   L.push('| Setting | Status | Current | Recommended | Why |', '| --- | --- | --- | --- | --- |');
   for (const c of s.checks) L.push(`| \`${c.key}\` | ${c.status} | ${c.current ?? '—'} | ${c.wanted} | ${c.why} |`);
-  const todo = s.checks.filter((c) => c.status !== 'ok').length;
+  const total = s.deny.present + s.deny.missing.length;
+  L.push(`| \`permissions.deny\` | ${s.deny.status} | ${s.deny.status === 'differs' ? 'not an array' : `${s.deny.present} of ${total}`} | ${total} AI Foundation rules | block destructive commands before they run; your own rules are kept |`);
+  if (s.deny.status === 'missing') {
+    L.push('', 'Deny rules to add:');
+    for (const r of s.deny.missing) L.push(`- \`${r.rule}\` — ${r.why}`);
+  }
+  if (s.deny.status === 'differs') L.push('', '`permissions.deny` is not an array — fix it by hand; setup will not write the file.');
+  const todo = s.checks.filter((c) => c.status !== 'ok').length + (s.deny.status === 'missing' ? 1 : 0);
   L.push('', todo ? `${todo} setting(s) to apply. Changes take effect in the next session.` : 'All recommended settings are in place.');
   return L.join('\n') + '\n';
 }

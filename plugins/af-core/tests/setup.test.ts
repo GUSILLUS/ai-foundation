@@ -4,7 +4,8 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { applySettings, checkSettings, formatState } from '../lib/setup.ts';
+import { applySettings, checkSettings, formatState, RECOMMENDED } from '../lib/setup.ts';
+import { DENY_RULES, MANAGED_KEYS } from '../lib/shared/managed-settings.ts';
 
 const CLI = path.join(import.meta.dirname, '..', 'scripts', 'setup.ts');
 const SENTINEL = 'zz-sentinel-token-0000';
@@ -45,12 +46,37 @@ describe('check', () => {
 describe('apply', () => {
   test('writes only managed keys, keeps the rest, makes a backup', () => {
     const file = settingsFile({ env: { SECRET: SENTINEL }, cleanupPeriodDays: 30, theme: 'dark' });
-    const changed = applySettings(file);
+    const changed = applySettings(file, RECOMMENDED, []);
     assert.deepEqual(changed, ['env.CLAUDE_CODE_AUTO_COMPACT_WINDOW', 'cleanupPeriodDays']);
     const after = JSON.parse(readFileSync(file, 'utf8'));
     assert.deepEqual(after, { env: { SECRET: SENTINEL, CLAUDE_CODE_AUTO_COMPACT_WINDOW: '300000' }, cleanupPeriodDays: 365, theme: 'dark' });
     assert.equal(JSON.parse(readFileSync(`${file}.bak`, 'utf8')).cleanupPeriodDays, 30);
+    assert.deepEqual(applySettings(file, RECOMMENDED, []), []);
+  });
+
+  test('deny rules: missing ones are appended, the user\'s own are kept, nothing is duplicated', () => {
+    const file = settingsFile({ env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '300000' }, cleanupPeriodDays: 400, permissions: { deny: ['Read(./secrets/**)', DENY_RULES[0]!.rule], allow: ['Bash(npm test)'] } });
+    const before = checkSettings(file);
+    assert.equal(before.deny.status, 'missing');
+    assert.equal(before.deny.present, 1);
+    assert.match(formatState(before), new RegExp(`permissions.deny\` \\| missing \\| 1 of ${DENY_RULES.length}`));
+    assert.deepEqual(applySettings(file), [`permissions.deny (+${DENY_RULES.length - 1})`]);
+    const after = JSON.parse(readFileSync(file, 'utf8'));
+    assert.equal(after.permissions.deny[0], 'Read(./secrets/**)');
+    assert.equal(after.permissions.deny.length, DENY_RULES.length + 1);
+    assert.deepEqual(after.permissions.allow, ['Bash(npm test)']);
+    assert.equal(checkSettings(file).deny.status, 'ok');
     assert.deepEqual(applySettings(file), []);
+  });
+
+  test('deny that is not an array — setup refuses', () => {
+    const file = settingsFile({ permissions: { deny: 'Bash(rm *)' } });
+    assert.equal(checkSettings(file).deny.status, 'differs');
+    assert.throws(() => applySettings(file), /not an array/);
+  });
+
+  test('recommended keys are the managed keys the guard protects', () => {
+    assert.deepEqual(RECOMMENDED.map((r) => r.key), [...MANAGED_KEYS]);
   });
 
   test('no file — created without a backup', () => {
@@ -75,11 +101,11 @@ describe('CLI', () => {
     const dir = path.dirname(file);
     const check = run('--config-dir', dir);
     assert.equal(check.status, 0);
-    assert.match(check.stdout, /2 setting\(s\) to apply/);
+    assert.match(check.stdout, /3 setting\(s\) to apply/);
     assert.equal(JSON.parse(readFileSync(file, 'utf8')).cleanupPeriodDays, undefined);
     const apply = run('--config-dir', dir, '--apply');
     assert.equal(apply.status, 0);
-    assert.match(apply.stdout, /Applied: env\.CLAUDE_CODE_AUTO_COMPACT_WINDOW, cleanupPeriodDays/);
+    assert.match(apply.stdout, /Applied: env\.CLAUDE_CODE_AUTO_COMPACT_WINDOW, cleanupPeriodDays, permissions\.deny \(\+\d+\)/);
     assert.match(run('--config-dir', dir).stdout, /All recommended settings are in place/);
   });
 

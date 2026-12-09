@@ -138,6 +138,13 @@ describe('metrics CLI', () => {
   });
 });
 
+test('hookName: guard rule after the hook name; older reasons without one', async () => {
+  const { hookName } = await import('../lib/metrics.ts');
+  assert.equal(hookName('[af-controls/guard] secrets-bash: the command touches a key'), 'af-controls/guard secrets-bash');
+  assert.equal(hookName('[af-controls/env-guard] Reading and editing environment files'), 'af-controls/env-guard');
+  assert.equal(hookName('blocked by some hook'), null);
+});
+
 describe('hook denials', async () => {
   const config = path.join(import.meta.dirname, 'fixtures', 'claude-config-hooks');
   const [s] = await collectSessions(findTranscriptFiles(config), path.join(config, 'projects'));

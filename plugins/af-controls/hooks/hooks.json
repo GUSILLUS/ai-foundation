@@ -2,13 +2,13 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Read|Edit|Write|MultiEdit|NotebookEdit",
+        "matcher": "Read|Bash|Edit|Write|MultiEdit|NotebookEdit|Agent",
         "hooks": [
           {
             "type": "command",
             "command": "node",
             "args": [
-              "${CLAUDE_PLUGIN_ROOT}/hooks/env-guard.ts"
+              "${CLAUDE_PLUGIN_ROOT}/hooks/guard.ts"
             ],
             "timeout": 10
           }

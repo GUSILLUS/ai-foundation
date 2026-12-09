@@ -242,7 +242,7 @@ describe('verdicts', async () => {
     assert.ok(a.startupChars >= 2500, 'MCP instructions counted');
     assert.equal(a.verdict, 'review');
     assert.ok(a.conflicts.some((c) => c.startsWith('SessionStart hook')));
-    assert.ok(a.conflicts.some((c) => c.includes('env-guard')), 'PreToolUse on Read overlaps with env-guard');
+    assert.ok(a.conflicts.some((c) => c.includes('af-controls guard')), 'PreToolUse on Read overlaps with the guard');
     assert.ok(a.conflicts.some((c) => c.includes('subagents')));
     assert.ok(a.conflicts.some((c) => c.includes('skill "used-skill" also exists in: gamma')));
   });
