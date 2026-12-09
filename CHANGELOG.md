@@ -8,6 +8,7 @@ Format — [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), plugin vers
 
 - ADR 0007 — harness gaps against current harness-engineering frameworks: sensors on client code, hard boundaries, a closed steering loop (G1–G10); the vision gets a "Design fidelity" scope item (`ui-fidelity`), G7 in Controls and G2–G10 in the backlog. Direction only, no code.
 - ADR 0008 — takeaways from a friend's multi-session harness: live friction log and git tree drift sensor first; guard rules (Bash secret parsing, keys, password managers, worktree boundary), a decision-case corpus and a hook latency budget; ledger, briefs, reports, commit gate and verifier classes for Stage 3 lead and workers; proactive handoff with an opt-in restart per terminal for `af-handoff` 0.4; herdr as the worker runtime and WSL2 as the daily environment (decided); a lean plugin profile; roles with model tiers; one combined order for ADR 0006–0008. Amends ADR 0006 and ADR 0007 (new G11); vision, CLAUDE.md and the handoff updated. Direction only, no code.
+- `docs/setup-wsl-herdr.md` — a step-by-step checklist for moving daily work to WSL2 and setting up herdr (ADR 0008, T16, T15), with a results table.
 
 ### Fixed
 

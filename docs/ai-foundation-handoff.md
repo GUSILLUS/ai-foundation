@@ -65,7 +65,7 @@ Baseline (10.09–20.11.2026, ADR 0002): 54 sessions, 560 prompts, 19.9 active h
 
 - Update the plugins on all machines (`claude plugin marketplace update ai-foundation` + `claude plugin update af-<…>@ai-foundation`); run the `af-core` `setup` skill on each machine.
 - Code graph A/B on one project (Codebase-Memory; protocol in `~/ai-foundation-data/experiments/`): 4–5 tasks per arm, then `analyze-history.ts --compare-mcp codebase-memory-mcp --project <label>`; record keep/drop in ADR 0004.
-- Combined order — ADR 0008 Consequences. Step 0, before or next to style: friction log + daily digest (T1), drift sensor (T2 / G11), hook latency check (T5), LSP back (G2), guard + case corpus (G7, T3, T4), move to WSL2 and herdr setup and check (T16, T15) — first.
+- Combined order — ADR 0008 Consequences. Step 0, before or next to style: friction log + daily digest (T1), drift sensor (T2 / G11), hook latency check (T5), LSP back (G2), guard + case corpus (G7, T3, T4), move to WSL2 and herdr setup and check (T16, T15) — first; checklist `docs/setup-wsl-herdr.md`.
 - Stage 3 (ADR 0006 + ADR 0008), plan first: style → review in one session (verifier classes) → lead and workers on herdr (ledger, briefs, reports, handoff with restart, lean plugin profile).
 - After stage 2: a new project without code (an interview instead of a scan, a "plan" card, appending a remote, a `personal` client).
 

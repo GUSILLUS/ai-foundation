@@ -65,3 +65,4 @@ Read only when the task needs it:
 - `docs/tech-start.md` — decisions before the first line of code, environment, checks, stage readiness criteria, comparison with the docs
 - `docs/decisions/` — individual decisions with the "why"; a new decision — a new file (0001 — Claude Code facts, 0002 — metrics baseline, 0003 — code review, 0004 — project context and knowledge base, 0005 — third-party plugins after the first audit, 0006 — Stage 3 direction, 0007 — harness gaps: sensors, boundaries, steering loop, 0008 — takeaways from a multi-session harness: workers, guard, handoff, friction)
 - `docs/install-check.md` — checking installation from the marketplace
+- `docs/setup-wsl-herdr.md` — moving daily work to WSL2 and setting up herdr (ADR 0008, T15, T16), with a results table

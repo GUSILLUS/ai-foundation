@@ -209,7 +209,7 @@ Isolation: our hooks detect herdr by its terminal id variable and behave the sam
 
 Daily work — Claude Code, herdr, git, client repos — moves into WSL2 (Linux). The plugins keep supporting native Windows and Linux (CI on both stays): another machine or a client may still need native Windows, and safe degradation must not depend on the environment.
 
-What moves and what to settle during setup:
+What moves and what to settle during setup (checklist — `docs/setup-wsl-herdr.md`):
 
 | Area | Decision |
 | --- | --- |
@@ -262,3 +262,4 @@ What moves and what to settle during setup:
 4. T15 / T16: herdr integration script dependencies in WSL, labels and restart behaviour, stability over a working day; a backup for `~/ai-foundation-data/` inside WSL; whether Secret Service works in WSL or the folder fallback is used.
 5. Default token thresholds for T11 against the 300k auto-compact window.
 6. Which password managers to cover in T3.
+7. One worktree location for herdr workers: herdr's `~/.herdr/worktrees/` (outside the repo) or the built-in `.claude/worktrees/` excluded via `.git/info/exclude` (vision, item 8); decided during setup (`docs/setup-wsl-herdr.md`, step 4).
