@@ -1,6 +1,6 @@
 # AI Foundation — tech start
 
-Nov 8, 2026 · @Ivan Ivakhnenko · updated 23.11.2026: stage 1 complete, stage 2 — code ready, being checked on real projects
+Nov 8, 2026 · @Ivan Ivakhnenko · updated 09.12.2026: stages 1 and 2 complete; Stage 3 plan in `docs/stage-3-plan.md`
 
 ## Purpose
 
@@ -19,7 +19,7 @@ These decisions are the most expensive to redo after the start. All decisions ar
 | Tests | Node's built-in test runner (`node --test`) | No dependencies and runs .ts directly; enough for hook fixtures. If mocks or snapshots are needed — Vitest (Jest-compatible API, native TS); not Jest, since it needs a separate TS transform | Accepted |
 | Repository | One marketplace repository, plugins split by capability | One place for everything, installation on a new machine with one command | Accepted |
 | Shared code | A canonical file + copies in plugins + sync `--check` | A plugin works on its own; the check catches drift | Accepted |
-| Client data | `projects/` with contexts, specs and handoffs — in a separate folder ~/ai-foundation-data/ outside any git; protection from loss — the system backup (not `.gitignore` and not a separate repo); no secrets here — they are separate, see the "Secrets" row | The plugin repo may be public or in a portfolio, and client data must not get there | Accepted |
+| Client data | `projects/` with contexts, specs and handoffs — in a separate folder ~/ai-foundation-data/ outside any git; protection from loss — a backup (in WSL since 2026-12-09: restic to a `D:` folder with a daily timer; not `.gitignore` and not a separate repo); no secrets here — they are separate, see the "Secrets" row | The plugin repo may be public or in a portfolio, and client data must not get there | Accepted |
 | Names | Plugins with the `af-` prefix (`af-core`, `af-controls`…), skills and commands — kebab-case | No conflicts with third-party plugins, easy to search | Accepted |
 | Versioning | Semver only in each plugin's `plugin.json`, `CHANGELOG.md`, tags via `claude plugin tag`; dependencies — `dependencies` with a minimum version (`>=`, `^`, `~`) | Consistency across machines and a clear change history | Accepted |
 | Secrets | The system keychain, separately per client; fallback — a folder per client outside the data: `~/.config/ai-foundation/secrets/<client>/` (Linux), `%APPDATA%\ai-foundation\secrets\<client>\` (Windows), owner-only permissions, excluded from backup. Inside: `_shared.env` (shared by the client's projects) and `<project>.env`; lookup — project, then shared | Client isolation (principle 8); data in `~/ai-foundation-data/` goes into the system backup, so secrets do not belong there | Accepted |

@@ -29,6 +29,7 @@ Reports are written to `~/ai-foundation-data/metrics/`.
 - **Baseline** contains aggregates only: counters, tokens, cost, names of tools, skills, subagents and models. No prompt or reply texts, file paths or commands. Project names are real (the last part of the working folder); `--anonymize` replaces them with `project-1`, `project-2`, … — for a report to share.
 - **Inventory** describes the transcript structure: record types, keys without values, enums, versions. It has no project names — it can be shared for schema analysis after a Claude Code update.
 - **Context and knowledge** (ADR 0004, item 9): tool result volume in characters, the count and volume of Read/Grep/Glob before the first edit in a session, which knowledge records the agent read (`project: branch/record` or `client: …` — without client or project names).
+- **MCP A/B** (`--compare-mcp`, ADR 0004 §7): sessions with the MCP server available vs without, per arm — median tokens, cost, tool calls, Read/Grep/Glob before the first edit, edit rounds, and how often the server was called. Arms come from the transcript (`deferred_tools_delta` / `mcp_instructions_delta` attachments list the server's tools as added or removed); sessions where it was switched off mid-way are excluded. Verdict `keep` / `drop` / `not enough data` (under 4 sessions per arm). Writes `compare-<server>-<date>.md` and `.json`; contains the project label if `--project` is given.
 
 ## Plugin, skill and MCP audit
 
@@ -46,5 +47,4 @@ Report `plugin-audit-<date>.md` and `.json` in `~/ai-foundation-data/metrics/`. 
 - The "at start" estimate is based on descriptions in the skill, agent and command listing and on MCP instructions from transcripts. MCP tool schemas and hook context are not split by plugin — `/context` gives exact numbers, and the skill asks for its output.
 - Conflicts are heuristics: a SessionStart or UserPromptSubmit hook next to `af-core`, PreToolUse on Read/Edit/Write next to `env-guard`, a subagent mention in instructions, duplicate skill names across sources.
 
-Version 0.4.0. Every change comes with a test and an entry in the root `CHANGELOG.md`.
-- **MCP A/B** (`--compare-mcp`, ADR 0004 §7): sessions with the MCP server available vs without, per arm — median tokens, cost, tool calls, Read/Grep/Glob before the first edit, edit rounds, and how often the server was called. Arms come from the transcript (`deferred_tools_delta` / `mcp_instructions_delta` attachments list the server's tools as added or removed); sessions where it was switched off mid-way are excluded. Verdict `keep` / `drop` / `not enough data` (under 4 sessions per arm). Writes `compare-<server>-<date>.md` and `.json`; contains the project label if `--project` is given.
+Version 0.5.0. Every change comes with a test and an entry in the root `CHANGELOG.md`.
