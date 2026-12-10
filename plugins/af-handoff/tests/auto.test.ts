@@ -1,0 +1,190 @@
+import assert from 'node:assert/strict';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, test } from 'node:test';
+import { CLAIM_WINDOW_MS, GC_DAYS, check, claim, gc, handoffPath, ownerPid, places, readUsage, register, restoreHandoff, stop, titleSlug } from '../lib/auto.ts';
+import type { HookInput, HookOutcome } from '../lib/shared/hook-runtime.ts';
+
+// Synthetic data only.
+let tmp: string;
+let repo: string;
+let env: NodeJS.ProcessEnv;
+let transcript: string;
+const SESSION = 'abcdef12-3456';
+
+const asst = (tokens: number, sidechain = false) =>
+  JSON.stringify({ type: 'assistant', isSidechain: sidechain, message: { role: 'assistant', content: [{ type: 'text', text: 'ok' }], usage: { input_tokens: 10, cache_read_input_tokens: tokens - 10, cache_creation_input_tokens: 0 } } });
+const toolResult = (chars: number) => JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't', content: 'x'.repeat(chars) }] } });
+const title = (t: string) => JSON.stringify({ type: 'ai-title', aiTitle: t });
+
+function input(event: string, extra: Partial<HookInput> = {}): HookInput {
+  return { hook_event_name: event, session_id: SESSION, transcript_path: transcript, cwd: repo, ...extra } as HookInput;
+}
+const text = (o: HookOutcome | undefined) => (o && o.kind === 'context' ? `${o.text}|${o.notice ?? ''}` : o && o.kind === 'block' ? o.reason : '');
+
+beforeEach(() => {
+  tmp = mkdtempSync(path.join(tmpdir(), 'af-handoff-auto-'));
+  repo = path.join(tmp, 'repo');
+  mkdirSync(path.join(repo, '.git'), { recursive: true });
+  writeFileSync(path.join(repo, '.git', 'HEAD'), 'ref: refs/heads/main\n');
+  env = { AF_DATA_DIR: path.join(tmp, 'data'), CLAUDE_PLUGIN_DATA: path.join(tmp, 'plugin-data') };
+  transcript = path.join(tmp, 'session.jsonl');
+  writeFileSync(transcript, `${title('Fix the checkout flow')}\n${asst(20_000)}\n`);
+});
+afterEach(() => rmSync(tmp, { recursive: true, force: true }));
+
+describe('transcript usage', () => {
+  test('context from the last main-chain assistant entry, tool output / 4, read incrementally', () => {
+    let u = readUsage(transcript, undefined);
+    assert.equal(u.context, 20_000);
+    assert.equal(u.title, 'Fix the checkout flow');
+    appendFileSync(transcript, `${toolResult(4_000)}\n${asst(50_000)}\n${asst(90_000, true)}\n`);
+    u = readUsage(transcript, u);
+    assert.equal(u.context, 50_000, 'a sidechain (subagent) entry does not count');
+    assert.equal(u.tools, 1_000);
+    appendFileSync(transcript, toolResult(400)); // no newline yet: not consumed
+    const before = u.offset;
+    u = readUsage(transcript, u);
+    assert.equal(u.offset, before);
+    assert.equal(u.tools, 1_000);
+  });
+
+  test('a rewritten (shorter) transcript starts over', () => {
+    appendFileSync(transcript, `${asst(70_000)}\n`);
+    const u = readUsage(transcript, undefined);
+    writeFileSync(transcript, `${asst(5_000)}\n`);
+    assert.equal(readUsage(transcript, u).context, 5_000);
+  });
+
+  test('handoff path: title slug + session, an existing file keeps its name', () => {
+    const p = places(repo, env);
+    assert.equal(titleSlug('Fix: the Checkout — flow!'), 'fix-the-checkout-flow');
+    assert.equal(path.basename(handoffPath(p, SESSION, { offset: 0, context: 0, tools: 0, title: 'Fix it' })), 'fix-it-abcdef12.md');
+    mkdirSync(p.handoffs, { recursive: true });
+    writeFileSync(path.join(p.handoffs, 'older-name-abcdef12.md'), 'x');
+    assert.equal(path.basename(handoffPath(p, SESSION, { offset: 0, context: 0, tools: 0, title: 'New title' })), 'older-name-abcdef12.md');
+  });
+});
+
+describe('check', () => {
+  test('below the budget: nothing', () => {
+    assert.equal(check(input('UserPromptSubmit'), env).kind, 'pass');
+  });
+
+  test('warn once; strong on every prompt and once after tools; tool output once', () => {
+    appendFileSync(transcript, `${asst(160_000)}\n`);
+    assert.match(text(check(input('PostToolUse'), env)), /Context budget reached: 160k/);
+    assert.equal(check(input('PostToolUse'), env).kind, 'pass');
+    appendFileSync(transcript, `${asst(240_000)}\n`);
+    assert.match(text(check(input('PostToolUse'), env)), /CONTEXT LIMIT.*\n.*handoffs[\\/]fix-the-checkout-flow-abcdef12\.md/);
+    assert.equal(check(input('PostToolUse'), env).kind, 'pass');
+    assert.match(text(check(input('UserPromptSubmit'), env)), /CONTEXT LIMIT/);
+    assert.match(text(check(input('UserPromptSubmit'), env)), /CONTEXT LIMIT/);
+    appendFileSync(transcript, `${toolResult(1_500_000)}\n`);
+    assert.match(text(check(input('PostToolUse'), env)), /Tool output in this session is about 375k/);
+  });
+
+  test('no transcript: pass, never an error', () => {
+    assert.equal(check(input('PostToolUse', { transcript_path: path.join(tmp, 'missing.jsonl') }), env).kind, 'pass');
+  });
+});
+
+describe('stop gate', () => {
+  test('under the budget: stops freely', () => {
+    assert.equal(stop(input('Stop'), env).kind, 'pass');
+  });
+
+  test('over the budget without a handoff: block with the exact path; on the retry let it stop once with a degradation', () => {
+    appendFileSync(transcript, `${asst(155_000)}\n`);
+    const o = stop(input('Stop'), { ...env, CLAUDE_PLUGIN_ROOT: '/plugins/af-handoff' });
+    assert.equal(o.kind, 'block');
+    assert.match(text(o), /handoffs[\\/]fix-the-checkout-flow-abcdef12\.md/);
+    assert.match(text(o), /No secrets/);
+    assert.match(text(o), /template \(\/plugins\/af-handoff[\\/]templates[\\/]handoff\.md\)/);
+    assert.equal(stop(input('Stop', { stop_hook_active: true }), env).kind, 'degrade');
+    assert.equal(stop(input('Stop', { stop_hook_active: true }), env).kind, 'pass');
+  });
+
+  test('once written: the owner is registered and the user is told once to /clear', () => {
+    appendFileSync(transcript, `${asst(155_000)}\n`);
+    const p = places(repo, env);
+    const file = handoffPath(p, SESSION, readUsage(transcript, undefined));
+    mkdirSync(p.handoffs, { recursive: true });
+    writeFileSync(file, '# Handoff\n');
+    assert.match(text(stop(input('Stop'), env)), /\|handoff saved \(fix-the-checkout-flow-abcdef12\.md\)\. Run \/clear/);
+    assert.equal(stop(input('Stop'), env).kind, 'pass');
+    assert.equal(readFileSync(path.join(p.owners, String(ownerPid())), 'utf8'), file);
+  });
+});
+
+describe('restore', () => {
+  function handoff(name: string, ageMs = 0): string {
+    const p = places(repo, env);
+    mkdirSync(p.handoffs, { recursive: true });
+    const f = path.join(p.handoffs, name);
+    writeFileSync(f, `# ${name}\n\n## Next step\n\nDo it.\n`);
+    const t = (Date.now() - ageMs) / 1000;
+    utimesSync(f, t, t);
+    return f;
+  }
+
+  test('after /clear: the handoff this process registered, claimed once', () => {
+    const f = handoff('a-11111111.md');
+    register(places(repo, env), f);
+    const o = restoreHandoff(input('SessionStart', { source: 'clear' }), env);
+    assert.match(text(o), /Continuing from a handoff.*a-11111111\.md[\s\S]*Do it\.\|handoff loaded: a-11111111\.md/);
+    assert.ok(existsSync(`${f}.done`) && !existsSync(f));
+    assert.equal(restoreHandoff(input('SessionStart', { source: 'clear' }), env), undefined, 'the owner file is consumed');
+  });
+
+  test('a pinned file (AF_HANDOFF_FILE) wins', () => {
+    handoff('newer-22222222.md');
+    const pinned = handoff('pinned-33333333.md', 60_000);
+    assert.match(text(restoreHandoff(input('SessionStart', { source: 'startup' }), { ...env, AF_HANDOFF_FILE: pinned })), /pinned-33333333/);
+  });
+
+  test('a pinned file outside the project handoff folder is ignored and left untouched', () => {
+    const outside = path.join(repo, 'notes.md');
+    writeFileSync(outside, 'not a handoff');
+    assert.equal(restoreHandoff(input('SessionStart', { source: 'clear' }), { ...env, AF_HANDOFF_FILE: outside }), undefined);
+    assert.ok(existsSync(outside) && !existsSync(`${outside}.done`));
+  });
+
+  test('a plain start: the newest unclaimed fresh handoff whose owner is gone; not one a live process owns, not an old one', () => {
+    const owned = handoff('owned-44444444.md');
+    handoff('older-55555555.md', 3_600_000);
+    handoff('stale-66666666.md', CLAIM_WINDOW_MS + 60_000);
+    const p = places(repo, env);
+    register(p, owned, process.pid); // a live process
+    register(p, path.join(p.handoffs, 'x.md'), 2 ** 22 + 12_345); // a dead pid: its owner file is cleaned up
+    assert.match(text(restoreHandoff(input('SessionStart', { source: 'startup' }), env)), /older-55555555/);
+    assert.equal(restoreHandoff(input('SessionStart', { source: 'startup' }), env), undefined);
+    assert.ok(!existsSync(path.join(p.owners, String(2 ** 22 + 12_345))));
+  });
+
+  test('resume and compact do not claim', () => {
+    handoff('b-77777777.md');
+    assert.equal(restoreHandoff(input('SessionStart', { source: 'resume' }), env), undefined);
+    assert.equal(restoreHandoff(input('SessionStart', { source: 'compact' }), env), undefined);
+  });
+
+  test('a long handoff is cut at the start limit with a pointer to the rest', () => {
+    const f = handoff('long-88888888.md');
+    writeFileSync(f, 'y'.repeat(20_000));
+    const t = text(restoreHandoff(input('SessionStart', { source: 'startup' }), env));
+    assert.ok(t.length < 9_000);
+    assert.match(t, /cut; the rest is in .*long-88888888\.md\.done/);
+  });
+
+  test('claim is exclusive; gc removes files older than 30 days', () => {
+    const f = handoff('c-99999999.md');
+    assert.ok(claim(f));
+    assert.equal(claim(f), undefined);
+    const old = handoff('old-00000000.md');
+    const t = (Date.now() - (GC_DAYS + 1) * 86_400_000) / 1000;
+    utimesSync(old, t, t);
+    gc(places(repo, env));
+    assert.ok(!existsSync(old));
+  });
+});

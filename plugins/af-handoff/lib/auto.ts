@@ -1,0 +1,355 @@
+/**
+ * Automatic handoff (docs/stage-3-plan.md §11, T11; ported from the source harness's claude-handoff):
+ *
+ * - check (UserPromptSubmit, PostToolUse): context size from the transcript; at `warnTokens` one note,
+ *   at `strongTokens` "stop now and write the handoff"; at `toolOutputTokens` one note to read narrower.
+ * - stop (Stop): over `warnTokens` with no handoff written → block with the instructions and the exact path;
+ *   once written → the owning Claude process is registered, so the session after /clear restores it.
+ * - restore (SessionStart): AF_HANDOFF_FILE (a relay pins it) → after /clear the file this process registered →
+ *   on a plain start the newest unclaimed handoff of the project younger than 12 h whose owner process is gone.
+ *   Claiming is a rename to `.md.done`: if the rename fails, another session got it first.
+ *
+ * Files live in the project's handoff folder in ~/ai-foundation-data, never in a repository:
+ *   handoff/handoffs/<title-slug>-<session8>.md   the documents (and `.md.done` once claimed)
+ *   handoff/owners/<pid>                          path of the handoff a live Claude process wrote
+ *   handoff/state/<session8>.json                 transcript cursor: offset, context and tool-output tokens, title
+ * Transcript content never leaves this module: only token counts and the session title are kept.
+ */
+import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { loadHarnessConfig } from './shared/harness-config.ts';
+import type { HookInput, HookOutcome } from './shared/hook-runtime.ts';
+import { once } from './shared/hook-runtime.ts';
+import { handoffPlace } from './snapshot.ts';
+
+export const CLAIM_WINDOW_MS = 12 * 3_600_000;
+export const GC_DAYS = 30;
+/** Handoff text injected at start; the rest stays in the file (SessionStart output is capped at 10,000 per hook). */
+export const RESTORE_LIMIT = 8_000;
+/** A first read of a huge transcript starts this close to its end: context tokens come from the last entries anyway. */
+const MAX_FIRST_READ = 32 * 1024 * 1024;
+const SHELLS = new Set(['sh', 'bash', 'dash', 'zsh', 'fish']);
+
+const short = (id: string) => id.replace(/[^A-Za-z0-9]/g, '').slice(0, 8) || 'nosession';
+const str = (v: unknown) => (typeof v === 'string' ? v : undefined);
+
+// ---------- transcript usage, incremental ----------
+
+export interface Usage {
+  offset: number;
+  context: number;
+  tools: number;
+  title?: string;
+  customTitle?: string;
+}
+
+function textLength(content: unknown): number {
+  if (typeof content === 'string') return content.length;
+  if (Array.isArray(content)) return content.reduce((n: number, b) => n + (b && typeof b === 'object' && typeof (b as { text?: unknown }).text === 'string' ? ((b as { text: string }).text).length : 0), 0);
+  return 0;
+}
+
+/** Applies transcript lines to the running usage: the last main-chain assistant usage, tool output length / 4, titles. */
+export function applyLines(u: Usage, lines: string[]): void {
+  let toolChars = 0;
+  for (const line of lines) {
+    let e: Record<string, unknown>;
+    try {
+      e = JSON.parse(line) as Record<string, unknown>;
+    } catch {
+      continue;
+    }
+    if (e.type === 'custom-title' && str(e.customTitle)?.trim()) u.customTitle = String(e.customTitle);
+    if (e.type === 'ai-title' && str(e.aiTitle)?.trim()) u.title = String(e.aiTitle);
+    const msg = e.message as { usage?: Record<string, unknown>; content?: unknown } | undefined;
+    if (e.type === 'assistant' && e.isSidechain !== true && msg?.usage) {
+      const n = (k: string) => (typeof msg.usage?.[k] === 'number' ? (msg.usage[k] as number) : 0);
+      u.context = n('input_tokens') + n('cache_read_input_tokens') + n('cache_creation_input_tokens');
+    }
+    if (e.type === 'user' && Array.isArray(msg?.content)) {
+      for (const b of msg.content as Array<Record<string, unknown>>) if (b?.type === 'tool_result') toolChars += textLength(b.content);
+    }
+  }
+  u.tools += Math.floor(toolChars / 4);
+}
+
+/** Reads the transcript from the saved offset to its last full line and updates the usage. */
+export function readUsage(transcript: string, prev: Usage | undefined): Usage {
+  const u: Usage = prev ? { ...prev } : { offset: 0, context: 0, tools: 0 };
+  const fd = openSync(transcript, 'r');
+  try {
+    const size = fstatSync(fd).size;
+    if (size < u.offset) Object.assign(u, { offset: 0, context: 0, tools: 0 }); // rewritten: start over
+    if (u.offset === 0 && size > MAX_FIRST_READ) u.offset = size - MAX_FIRST_READ;
+    const len = size - u.offset;
+    if (len <= 0) return u;
+    const buf = Buffer.alloc(len);
+    readSync(fd, buf, 0, len, u.offset);
+    const end = buf.lastIndexOf(0x0a);
+    if (end < 0) return u; // no full line yet
+    applyLines(u, buf.subarray(0, end).toString('utf8').split('\n').filter(Boolean));
+    u.offset += end + 1;
+    return u;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+// ---------- places ----------
+
+export interface Places {
+  root: string;
+  handoffs: string;
+  owners: string;
+  state: string;
+}
+
+export function places(cwd: string, env: NodeJS.ProcessEnv = process.env): Places {
+  const root = handoffPlace(cwd, env).dir;
+  return { root, handoffs: path.join(root, 'handoffs'), owners: path.join(root, 'owners'), state: path.join(root, 'state') };
+}
+
+export function titleSlug(t: string): string {
+  return t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60).replace(/-+$/, '');
+}
+
+/** This session's handoff path: an existing `*-<session8>.md` keeps its name, otherwise `<title-slug>-<session8>.md`. */
+export function handoffPath(p: Places, session: string, u: Usage | undefined): string {
+  const suffix = `-${short(session)}.md`;
+  const existing = existsSync(p.handoffs) ? readdirSync(p.handoffs).find((n) => n.endsWith(suffix)) : undefined;
+  if (existing) return path.join(p.handoffs, existing);
+  return path.join(p.handoffs, `${titleSlug(u?.customTitle ?? u?.title ?? '') || 'session'}${suffix}`);
+}
+
+function stateFile(p: Places, session: string): string {
+  return path.join(p.state, `${short(session)}.json`);
+}
+
+function loadUsage(p: Places, session: string): Usage | undefined {
+  try {
+    const u = JSON.parse(readFileSync(stateFile(p, session), 'utf8')) as Usage;
+    return typeof u.offset === 'number' && typeof u.context === 'number' && typeof u.tools === 'number' ? u : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function saveUsage(p: Places, session: string, u: Usage): void {
+  mkdirSync(p.state, { recursive: true, mode: 0o700 });
+  const f = stateFile(p, session);
+  writeFileSync(`${f}.tmp${process.pid}`, JSON.stringify(u), { mode: 0o600 });
+  renameSync(`${f}.tmp${process.pid}`, f);
+}
+
+// ---------- the owning Claude process ----------
+
+/** Parent pid and command name from /proc (Linux, WSL); undefined elsewhere. */
+function procInfo(pid: number): { ppid: number; name: string } | undefined {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+    const close = stat.lastIndexOf(')');
+    const name = stat.slice(stat.indexOf('(') + 1, close);
+    const ppid = Number(stat.slice(close + 2).split(' ')[1]);
+    return Number.isInteger(ppid) ? { ppid, name } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The Claude process that runs this hook: the nearest ancestor that is not a shell (hooks run in exec form, so usually the parent). */
+export function ownerPid(start: number = process.ppid): number {
+  let pid = start;
+  for (let i = 0; i < 4; i++) {
+    const info = procInfo(pid);
+    if (!info || !SHELLS.has(info.name.replace(/^-/, ''))) return pid;
+    pid = info.ppid;
+  }
+  return pid;
+}
+
+export function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+export function register(p: Places, file: string, pid: number = ownerPid()): void {
+  mkdirSync(p.owners, { recursive: true, mode: 0o700 });
+  const f = path.join(p.owners, String(pid));
+  writeFileSync(`${f}.tmp${process.pid}`, file, { mode: 0o600 });
+  renameSync(`${f}.tmp${process.pid}`, f);
+}
+
+/** Handoffs registered by live processes; owner files of dead processes are removed on the way. */
+function liveOwned(p: Places): Set<string> {
+  const out = new Set<string>();
+  if (!existsSync(p.owners)) return out;
+  for (const n of readdirSync(p.owners)) {
+    if (!/^\d+$/.test(n)) continue;
+    const f = path.join(p.owners, n);
+    if (alive(Number(n))) {
+      try {
+        out.add(readFileSync(f, 'utf8').trim());
+      } catch {
+        // gone meanwhile
+      }
+    } else rmSync(f, { force: true });
+  }
+  return out;
+}
+
+/** Rename to `.md.done` and read it; undefined if another session claimed it first or it is gone. */
+export function claim(file: string): string | undefined {
+  try {
+    renameSync(file, `${file}.done`);
+    return readFileSync(`${file}.done`, 'utf8');
+  } catch {
+    return undefined;
+  }
+}
+
+// ---------- instructions ----------
+
+export function instructions(file: string, env: NodeJS.ProcessEnv = process.env): string {
+  const template = env.CLAUDE_PLUGIN_ROOT ? ` (${path.join(env.CLAUDE_PLUGIN_ROOT, 'templates', 'handoff.md')})` : '';
+  return [
+    `Write a handoff document to ${file} so a fresh session can continue this work. Use the sections of the af-handoff template${template}; be complete but terse, at most ~6,000 characters.`,
+    "Include: the goal and the user's constraints; decisions made and why; current state (files touched, what is done, what is verified); open problems and exact next steps; commands, paths and ids the next session needs; the user's open requests word for word.",
+    'List every background agent, task or worker still running, with its id and what it was asked, because their reports arrive in the next session. If you lead workers, update the ledger first and name its path.',
+    'Do not repeat what specs, plans, ADRs, commits or diffs already hold: reference them by path or sha. End with "Suggested skills". No secrets, no environment values. Never write it into a repository.',
+    'After writing it, end your turn with one short line saying the handoff is saved.',
+  ].join('\n');
+}
+
+// ---------- hooks ----------
+
+interface Ctx {
+  p: Places;
+  session: string;
+  usage: Usage;
+  file: string;
+  written: boolean;
+}
+
+function context(input: HookInput, env: NodeJS.ProcessEnv): Ctx | undefined {
+  const cwd = str(input.cwd);
+  const transcript = str(input.transcript_path);
+  const session = str(input.session_id);
+  if (!cwd || !transcript || !session || !existsSync(transcript)) return undefined;
+  const p = places(cwd, env);
+  const usage = readUsage(transcript, loadUsage(p, session));
+  saveUsage(p, session, usage);
+  const file = handoffPath(p, session, usage);
+  return { p, session, usage, file, written: existsSync(file) };
+}
+
+const k = (n: number) => `${Math.round(n / 1000)}k`;
+
+export function check(input: HookInput, env: NodeJS.ProcessEnv = process.env): HookOutcome {
+  const c = context(input, env);
+  if (!c) return { kind: 'pass' };
+  const cfg = loadHarnessConfig(env).handoff;
+  const usage = `${k(c.usage.context)} context tokens (handoff at ${k(cfg.warnTokens)})`;
+  const notes: string[] = [];
+  if (c.written) {
+    if (once(c.session, 'handoff-registered', env)) register(c.p, c.file);
+  } else if (c.usage.context >= cfg.strongTokens) {
+    // Repeats on every prompt and once after tools: the session is near auto-compaction.
+    if (input.hook_event_name === 'UserPromptSubmit' || once(c.session, 'handoff-strong', env)) {
+      notes.push(`CONTEXT LIMIT: this session is at ${usage}. Stop the current work now.\n${instructions(c.file, env)}`);
+    }
+  } else if (c.usage.context >= cfg.warnTokens && once(c.session, 'handoff-warn', env)) {
+    notes.push(`Context budget reached: ${usage}. Keep working on the current task; when you end your turn a handoff is requested, then the user runs /clear and the next session continues from it automatically.`);
+  }
+  if (c.usage.tools >= cfg.toolOutputTokens && once(c.session, 'handoff-tools', env)) {
+    notes.push(`Tool output in this session is about ${k(c.usage.tools)} tokens. Prefer narrower reads and searches; delegate large exploration to subagents.`);
+  }
+  return notes.length ? { kind: 'context', text: notes.join('\n\n') } : { kind: 'pass' };
+}
+
+export function stop(input: HookInput, env: NodeJS.ProcessEnv = process.env): HookOutcome {
+  const c = context(input, env);
+  if (!c) return { kind: 'pass' };
+  const cfg = loadHarnessConfig(env).handoff;
+  if (c.written) {
+    register(c.p, c.file);
+    if (c.usage.context >= cfg.warnTokens && once(c.session, 'handoff-saved', env)) {
+      return { kind: 'context', text: '', notice: `handoff saved (${path.basename(c.file)}). Run /clear: the next session continues from it automatically.` };
+    }
+    return { kind: 'pass' };
+  }
+  if (c.usage.context < cfg.warnTokens) return { kind: 'pass' };
+  if (input.stop_hook_active === true) {
+    return once(c.session, 'handoff-missed', env) ? { kind: 'degrade', reason: 'a handoff was requested but not written', rule: 'handoff-missed' } : { kind: 'pass' };
+  }
+  return { kind: 'block', reason: `Context budget reached: ${k(c.usage.context)} context tokens (handoff at ${k(cfg.warnTokens)}).\n${instructions(c.file, env)}` };
+}
+
+/** Removes handoffs, state and owner files older than GC_DAYS. Never throws. */
+export function gc(p: Places, now: number = Date.now()): void {
+  for (const dir of [p.handoffs, p.state, p.owners]) {
+    try {
+      for (const n of readdirSync(dir)) {
+        const f = path.join(dir, n);
+        if (now - statSync(f).mtimeMs > GC_DAYS * 86_400_000) rmSync(f, { force: true });
+      }
+    } catch {
+      // folder missing or unreadable
+    }
+  }
+}
+
+function announce(file: string, body: string): HookOutcome {
+  const text = body.length > RESTORE_LIMIT ? `${body.slice(0, RESTORE_LIMIT)}\n\n… (cut; the rest is in ${file}.done)` : body;
+  return {
+    kind: 'context',
+    text: `Continuing from a handoff written by the previous session (${file}). Start with its next steps.\n\n${text.trim()}`,
+    notice: `handoff loaded: ${path.basename(file)}`,
+  };
+}
+
+/** SessionStart: claims a handoff for this session, or returns undefined to fall back to the snapshot pointers. */
+export function restoreHandoff(input: HookInput, env: NodeJS.ProcessEnv = process.env, now: number = Date.now()): HookOutcome | undefined {
+  const cwd = str(input.cwd);
+  if (!cwd) return undefined;
+  const source = str(input.source) ?? 'startup';
+  if (source !== 'startup' && source !== 'clear') return undefined;
+  const p = places(cwd, env);
+  gc(p, now);
+  const mine = path.join(p.owners, String(ownerPid()));
+  let owned: string | undefined;
+  try {
+    owned = readFileSync(mine, 'utf8').trim();
+  } catch {
+    owned = undefined;
+  }
+  rmSync(mine, { force: true });
+
+  // A relay pins the file; only a handoff in this project's folder is accepted, never an arbitrary path.
+  const pinned = env.AF_HANDOFF_FILE && path.resolve(env.AF_HANDOFF_FILE);
+  if (pinned && path.dirname(pinned) === path.resolve(p.handoffs) && pinned.endsWith('.md')) {
+    const body = claim(pinned);
+    if (body !== undefined) return announce(pinned, body);
+  }
+  if (source === 'clear') {
+    const body = owned ? claim(owned) : undefined;
+    return owned && body !== undefined ? announce(owned, body) : undefined;
+  }
+  if (!existsSync(p.handoffs)) return undefined;
+  const busy = liveOwned(p);
+  const fresh = readdirSync(p.handoffs)
+    .filter((n) => n.endsWith('.md'))
+    .map((n) => path.join(p.handoffs, n))
+    .filter((f) => !busy.has(f))
+    .map((f) => ({ f, t: statSync(f).mtimeMs }))
+    .filter((x) => now - x.t < CLAIM_WINDOW_MS)
+    .sort((a, b) => b.t - a.t);
+  for (const { f } of fresh) {
+    const body = claim(f);
+    if (body !== undefined) return announce(f, body);
+  }
+  return undefined;
+}

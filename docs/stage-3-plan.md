@@ -262,7 +262,7 @@ What runs by itself today: rules, card and response style at every start; the gu
 
 | Gap | Today | generic-harness | Fix | Status |
 | --- | --- | --- | --- | --- |
-| Handoff | snapshot at `PreCompact`; a full handoff only by `/af-handoff:handoff` | context size checked on every prompt and tool call, `Stop` blocked until a handoff is written, the next session restores it | port `claude-handoff` (§11, T11, `af-handoff` 0.4) | next |
+| Handoff | snapshot at `PreCompact`; a full handoff only by `/af-handoff:handoff` | context size checked on every prompt and tool call, `Stop` blocked until a handoff is written, the next session restores it | port `claude-handoff` (§11, T11, `af-handoff` 0.4) | part 1 done 2026-12-10 (check, Stop gate, owner, claim, restore); `/clear` is still yours until part 2 (relay in herdr/tmux, fork) |
 | Review | runs when the agent tries `git commit` (gate) | the lead reviews every worker report (injected rule) | `Stop` trigger: a turn that ends with unreviewed level ≥ 2 changes runs the review once, without waiting for a commit | open |
 | Lead and workers | not built | lead rule at start, every request to a worker, `wt-done`, ledger | step 3 (§8, §9): port the lead rule, `wt-done`, templates; every request to a worker (ADR 0006, amended 2026-12-10) | open |
 | Unregistered project | no card, only a note at start | — | session start offers registration once per folder | open |

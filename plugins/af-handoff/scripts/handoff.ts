@@ -2,7 +2,8 @@
 /**
  * Deterministic part of the handoff skill. Always exit 0; problems as text.
  *
- *   where                    project handoff folder, latest snapshots, name for a new manual handoff
+ *   where [--session <id>]   project handoff folder, latest files, and this session's handoff path
+ *                            (the Stop hook registers it, so the session after /clear continues from it)
  *   snapshot --session <id>  snapshot of the current session from the transcript (prints, does not save)
  *
  * Common option: --cwd <folder> (default — current).
@@ -11,6 +12,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
+import { handoffPath, places } from '../lib/auto.ts';
 import { branchOf, extractFacts, handoffPlace, readTail, renderSnapshot } from '../lib/snapshot.ts';
 
 const { values, positionals } = parseArgs({ allowPositionals: true, options: { cwd: { type: 'string' }, session: { type: 'string' } } });
@@ -34,13 +36,14 @@ export function findTranscript(sessionId: string, env: NodeJS.ProcessEnv = proce
 try {
   const place = handoffPlace(cwd);
   if (cmd === 'where') {
-    const files = existsSync(place.dir) ? readdirSync(place.dir).filter((x) => x.endsWith('.md')).sort().slice(-5) : [];
+    const p = places(cwd);
+    const files = [place.dir, p.handoffs].flatMap((d) => (existsSync(d) ? readdirSync(d).filter((x) => x.endsWith('.md')) : [])).sort().slice(-5);
     console.log(
       [
         `Project: ${place.label}`,
         `Handoff folder: ${place.dir}`,
         `Latest: ${files.length ? files.join(', ') : 'none'}`,
-        `New manual handoff: ${path.join(place.dir, `${now.toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-')}-manual.md`)}`,
+        `Handoff for this session: ${values.session ? handoffPath(p, values.session, undefined) : path.join(p.handoffs, `${now.toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-')}-manual.md`)}`,
       ].join('\n'),
     );
   } else if (cmd === 'snapshot') {
