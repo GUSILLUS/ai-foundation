@@ -31,7 +31,9 @@ The project is identified only by the registry `~/ai-foundation-data/projects.js
 }
 ```
 
-`client` and `project` are slugs (a-z, 0-9, `-`, `_`). An unregistered folder gets only the rules: guessing a project by folder name is not allowed (client isolation). A failure (broken registry, ambiguous remote) — rules without a card and one line for the user; the session is not blocked. The data folder can be overridden with `AF_DATA_DIR`.
+`client` and `project` are slugs (a-z, 0-9, `-`, `_`). An unregistered folder gets only the rules (and, once per repository, in its main checkout, an instruction to offer registration): guessing a project by folder name is not allowed (client isolation). A failure (broken registry, ambiguous remote) — rules without a card and one line for the user; the session is not blocked. The data folder can be overridden with `AF_DATA_DIR`.
+
+**TypeScript language server** (`.lsp.json` → `scripts/ts-lsp.ts`) — for `.ts`, `.tsx`, `.js` and the like. The project's own TypeScript decides: 7 and later — its built-in server (`tsc --lsp --stdio`; TypeScript 7 has no `tsserver.js`); 5–6 or none — `typescript-language-server --stdio` from `PATH`. Replaces the third-party `typescript-lsp` plugin: disable it where af-core is enabled, so two servers do not run.
 
 **Hints at knowledge records** (`hooks/prompt-hints.ts`, `hooks/tool-hints.ts`) — no model and only on a match:
 
