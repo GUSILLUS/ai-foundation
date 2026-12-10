@@ -8,7 +8,8 @@
  *   --base <ref>      base for the plugin version check (default — the branch upstream)
  *   --commits <range> also check commit messages (git log arguments, e.g. "origin/main..HEAD")
  *
- * Exit code 1 if any check fails.
+ * Exit code 1 if any check fails. The full output, with each check's time, is kept in
+ * `~/ai-foundation-data/metrics/validate-last.txt` (a failed run also in `validate-last-failed.txt`).
  */
 import path from 'node:path';
 import { parseArgs } from 'node:util';
@@ -25,6 +26,7 @@ import { syncCheck } from './checks/sync.ts';
 import { testsCheck } from './checks/tests.ts';
 import { versionsCheck } from './checks/versions.ts';
 import { typecheckCheck } from './checks/typecheck.ts';
+import { writeValidateLog } from './lib/validate-log.ts';
 import type { Check, CheckResult } from './lib/types.ts';
 
 export const CHECKS: Check[] = [
@@ -66,28 +68,40 @@ for (const id of [...only, ...skip]) {
   }
 }
 
+/** Console output; the log also gets each check's time. */
+const log: string[] = [`${new Date().toISOString()} node scripts/validate.ts ${process.argv.slice(2).join(' ')}`.trimEnd()];
+const out = (line: string, logOnly = '') => {
+  console.log(line);
+  log.push(line + logOnly);
+};
+
 let failed = 0;
-console.log(`AI Foundation — validate (${root})\n`);
+out(`AI Foundation — validate (${root})\n`);
 for (const check of CHECKS) {
   if ((only.size > 0 && !only.has(check.id)) || skip.has(check.id)) continue;
   let r: CheckResult;
+  const started = performance.now();
   try {
     r = await check.run({ root, commits, ...(values.base ? { base: values.base } : {}) });
   } catch (e) {
     r = { errors: [`the check threw: ${(e as Error).stack ?? e}`], warnings: [], notes: [] };
   }
+  const took = ` — ${((performance.now() - started) / 1000).toFixed(1)} s`;
   const tag = `[${check.id}]`;
   if (r.skipped) {
-    console.log(`– ${check.title} ${tag}: skipped — ${r.skipped}`);
+    out(`– ${check.title} ${tag}: skipped — ${r.skipped}`, took);
     continue;
   }
   const ok = r.errors.length === 0;
   if (!ok) failed++;
   const extra = r.notes.length ? ` (${r.notes.join('; ')})` : '';
-  console.log(`${ok ? '✔' : '✘'} ${check.title} ${tag}${extra}`);
-  for (const e of r.errors) console.log(`    ✘ ${e}`);
-  for (const w of r.warnings) console.log(`    ⚠ ${w}`);
+  out(`${ok ? '✔' : '✘'} ${check.title} ${tag}${extra}`, took);
+  for (const e of r.errors) out(`    ✘ ${e}`);
+  for (const w of r.warnings) out(`    ⚠ ${w}`);
 }
 
-console.log(failed ? `\n✘ Checks with errors: ${failed}` : '\n✔ All checks passed');
+out(failed ? `\n✘ Checks with errors: ${failed}` : '\n✔ All checks passed');
+const saved = writeValidateLog(log.join('\n') + '\n', failed > 0);
+if ('error' in saved) console.error(`(validate log not written: ${saved.error})`);
+else console.log(`Full output: ${saved.lastFailed ?? saved.last}`);
 process.exit(failed ? 1 : 0);

@@ -2,7 +2,10 @@ import { afterEach, beforeEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { claudeBin } from '../checks/claude.ts';
 import { run } from '../lib/proc.ts';
-import { makeFakeRepo, runValidate, type FakeRepo } from './helpers/fake-repo.ts';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { writeValidateLog } from '../lib/validate-log.ts';
+import { dataDirFor, makeFakeRepo, runValidate, type FakeRepo } from './helpers/fake-repo.ts';
 
 /** Our checks that need neither Claude Code, node_modules nor nested tests. */
 const OWN = ['--only', 'manifests,skills,budget,hooks,secrets,fixtures'];
@@ -273,5 +276,44 @@ describe('claude plugin validate', () => {
     const r = runValidate(repo.root, ['--only', 'claude']);
     assert.equal(r.code, 1, r.out);
     assert.match(r.out, /homepage/);
+  });
+});
+
+describe('validate log', () => {
+  const logs = () => {
+    const dir = path.join(dataDirFor(repo.root), 'metrics');
+    return { last: path.join(dir, 'validate-last.txt'), failed: path.join(dir, 'validate-last-failed.txt') };
+  };
+
+  test('a passing run keeps its full output with each check time; no failed log', () => {
+    const r = runValidate(repo.root, OWN);
+    assert.equal(r.code, 0, r.out);
+    const text = readFileSync(logs().last, 'utf8');
+    assert.match(text, /validate\.ts --root .* --only manifests,skills/);
+    assert.match(text, /\[manifests\].* — \d+\.\d s/);
+    assert.match(text, /All checks passed/);
+    assert.ok(!existsSync(logs().failed));
+    assert.ok(r.out.includes(`Full output: ${logs().last}`), r.out);
+  });
+
+  test('a failed run is kept in the failed log; a passing rerun does not erase it', () => {
+    repo.write('plugins/af-core/.claude-plugin/plugin.json', '{ "name": "af-core", ');
+    assert.equal(runValidate(repo.root, OWN).code, 1);
+    assert.match(readFileSync(logs().failed, 'utf8'), /✘ .*invalid JSON/);
+    repo.write('plugins/af-core/.claude-plugin/plugin.json', { name: 'af-core', version: '0.1.0', license: 'MIT', description: 'x' });
+    assert.equal(runValidate(repo.root, OWN).code, 0);
+    assert.match(readFileSync(logs().last, 'utf8'), /All checks passed/);
+    assert.match(readFileSync(logs().failed, 'utf8'), /invalid JSON/);
+  });
+
+  test('a log that cannot be written is reported, not thrown', () => {
+    const blocker = `${dataDirFor(repo.root)}-file`;
+    writeFileSync(blocker, 'not a folder');
+    try {
+      const r = writeValidateLog('x', true, { AF_DATA_DIR: blocker });
+      assert.ok('error' in r);
+    } finally {
+      rmSync(blocker, { force: true });
+    }
   });
 });

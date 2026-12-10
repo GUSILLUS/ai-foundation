@@ -40,7 +40,11 @@ export function makeFakeRepo(): FakeRepo {
     });
     write(`plugins/${name}/README.md`, `# ${name}\n`);
   }
-  return { root, write, cleanup: () => rmSync(root, { recursive: true, force: true }) };
+  const cleanup = () => {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(dataDirFor(root), { recursive: true, force: true });
+  };
+  return { root, write, cleanup };
 }
 
 export interface ValidateRun {
@@ -50,11 +54,16 @@ export interface ValidateRun {
 
 const VALIDATE = path.join(import.meta.dirname, '..', '..', 'validate.ts');
 
-/** Run validate.ts on the fake repo; the repo's own tests are not run inside. */
+/** The data folder a fake repo's validate runs write to (next to the repo, removed with it). */
+export function dataDirFor(root: string): string {
+  return `${root}-data`;
+}
+
+/** Run validate.ts on the fake repo; the repo's own tests are not run inside, the log goes to dataDirFor(root). */
 export function runValidate(root: string, args: string[] = []): ValidateRun {
   const r = spawnSync(process.execPath, [VALIDATE, '--root', root, ...args], {
     encoding: 'utf8',
-    env: { ...process.env, AF_VALIDATE_NESTED: '1' },
+    env: { ...process.env, AF_VALIDATE_NESTED: '1', AF_DATA_DIR: dataDirFor(root) },
     timeout: 120_000,
   });
   return { code: r.status, out: (r.stdout ?? '') + (r.stderr ?? '') };
