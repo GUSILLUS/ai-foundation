@@ -7,7 +7,7 @@ import path from 'node:path';
 import { DRIFT_TEXT, describeDrift, makeDriftHandler, statusPath, workerWorktree } from '../lib/drift.ts';
 import type { Snapshot } from '../lib/drift.ts';
 
-const HOOK = path.join(import.meta.dirname, '..', 'hooks', 'drift.ts');
+const HOOK = path.join(import.meta.dirname, '..', 'hooks', 'turn.ts');
 const GIT_ENV = { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid' };
 
 function tempEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {

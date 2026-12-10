@@ -16,7 +16,8 @@ claude plugin install af-controls@ai-foundation
 | Hook | Event | What it does |
 | --- | --- | --- |
 | `guard` | `PreToolUse` (Read, Bash, Edit, Write, MultiEdit, NotebookEdit, Agent) | One entry point for every barrier; the first rule that matches denies, and the reason starts with its id. Replaces `env-guard` (0.2.x). Rules below |
-| `drift` | `Stop`, `UserPromptSubmit` | At the end of a turn stores the repo state (top, HEAD, `git status`) for the session. At the next prompt, if the tree changed in between — another session, a merge, an editor — tells the agent to re-read files before editing, with `HEAD moved: a → b` and up to 20 changed paths (gone ones marked `(reverted)`). In a herdr worker worktree with uncommitted changes, one line for the user per session. Outside a repo it does nothing |
+| `turn` — drift | `Stop`, `UserPromptSubmit` | At the end of a turn stores the repo state (top, HEAD, `git status`) for the session. At the next prompt, if the tree changed in between — another session, a merge, an editor — tells the agent to re-read files before editing, with `HEAD moved: a → b` and up to 20 changed paths (gone ones marked `(reverted)`). In a herdr worker worktree with uncommitted changes, one line for the user per session. Outside a repo it does nothing |
+| `turn` — review trigger | `Stop`, `UserPromptSubmit` | At each prompt stores the working tree id (`git add -A` in a copy of the index). When a turn ends having changed the tree, and the changes since HEAD are ADR 0003 level ≥ 2 and that tree has not passed `/af-core:review`, blocks the stop once and asks to stage the task's files and run the review (or to say in one line that the task is not finished or the changes are not the agent's). Once per tree per session; level 0–1 changes on top of an asked tree do not ask again. Off with `review.gate: false`; outside a repo, before the first commit or on any git error it does nothing |
 
 ### Guard rules
 

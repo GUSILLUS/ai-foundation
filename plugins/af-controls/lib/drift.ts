@@ -6,7 +6,7 @@
  * another session, a merge, the user's editor — the agent is told to re-read before editing.
  * In a worker worktree with uncommitted changes `Stop` also shows one line for the user per session.
  *
- * No repo, no snapshot or a git error → pass. Hook entry point — hooks/drift.ts.
+ * No repo, no snapshot or a git error → pass. Hook entry point — hooks/turn.ts.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

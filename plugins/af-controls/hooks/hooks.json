@@ -22,7 +22,7 @@
             "type": "command",
             "command": "node",
             "args": [
-              "${CLAUDE_PLUGIN_ROOT}/hooks/drift.ts"
+              "${CLAUDE_PLUGIN_ROOT}/hooks/turn.ts"
             ],
             "timeout": 10
           }
@@ -36,7 +36,7 @@
             "type": "command",
             "command": "node",
             "args": [
-              "${CLAUDE_PLUGIN_ROOT}/hooks/drift.ts"
+              "${CLAUDE_PLUGIN_ROOT}/hooks/turn.ts"
             ],
             "timeout": 10
           }

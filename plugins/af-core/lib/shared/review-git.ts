@@ -4,9 +4,12 @@
  * Every call fails soft: undefined instead of a throw.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
+import { copyFileSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 
-function git(cwd: string, args: string[], timeoutMs = 5000): string | undefined {
-  const env: NodeJS.ProcessEnv = { ...process.env, GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' };
+function git(cwd: string, args: string[], timeoutMs = 5000, extraEnv: NodeJS.ProcessEnv = {}): string | undefined {
+  const env: NodeJS.ProcessEnv = { ...process.env, GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C', ...extraEnv };
   delete env.HC_TERMINAL_ID;
   delete env.HC_SCOPE;
   try {
@@ -59,6 +62,29 @@ export function mergeBase(cwd: string, ref: string): string | undefined {
 /** The tree the index would commit — the key a review record is stored under. */
 export function stagedTree(cwd: string): string | undefined {
   return git(cwd, ['write-tree'])?.trim() || undefined;
+}
+
+/**
+ * The tree `git add -A` would stage: tracked changes and untracked files that are not ignored. Built in a copy
+ * of the index, so the real index is untouched; equals `stagedTree` once everything is staged.
+ */
+export function worktreeTree(cwd: string): string | undefined {
+  const indexRel = git(cwd, ['rev-parse', '--git-path', 'index'])?.trim();
+  if (!indexRel) return undefined;
+  const index = path.resolve(cwd, indexRel);
+  let dir: string | undefined;
+  try {
+    dir = mkdtempSync(path.join(tmpdir(), 'af-tree-'));
+    const tmp = path.join(dir, 'index');
+    if (existsSync(index)) copyFileSync(index, tmp);
+    const env = { GIT_INDEX_FILE: tmp };
+    if (git(cwd, ['add', '-A'], 5000, env) === undefined) return undefined;
+    return git(cwd, ['write-tree'], 5000, env)?.trim() || undefined;
+  } catch {
+    return undefined;
+  } finally {
+    if (dir) rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 export function currentBranch(cwd: string): string | undefined {
