@@ -41,6 +41,8 @@ Review is triggered by the flow: when a worker reports done, and before a commit
 
 The `i-have-adhd` behavior becomes part of `af-core`'s global rules: condensed, with its output format and templates kept word for word, explanations and examples dropped. Before borrowing: a SkillSpector scan. The draft is shown next to the original before it lands. Expected size ~3,000–4,000 chars — an ADR 0004 amendment raises the `af-core` rules budget from 2,000 accordingly, once measured; it absorbs the overlapping part of rule 1 ("Low noise").
 
+**Amended 2026-12-10.** The condensed draft (2,670 characters) read as less strict than the original, so the original text ships almost word for word (7,155 characters) as an `af-core` output style with `force-for-plugin: true` and `keep-coding-instructions: true`: a Claude Code built-in, in the system prompt every turn, outside the SessionStart budget, so the ADR 0004 rules budget stays at 2,000. Rule 1 "Low noise" is removed from the rules. SkillSpector 2.13.7 on the skill folder at commit `e32d020`: SAFE, no findings (the repo as a whole: DO_NOT_INSTALL, from install docs and hooks that are not taken).
+
 ## Consequences
 
 1. ADR 0003 is amended: workers are allowed; the pass selection above is the trigger for its pipeline.

@@ -17,7 +17,7 @@ The contracts below come from a friend's harness (generic-harness; ADR 0008, Lic
 | 0.5 | Hook latency check (T5, §6) — **done 2026-12-09** | `scripts/checks/` + `validate` | repo | `npm run validate` prints medians per hook and warns above budget |
 | 0.6 | Guard and case corpus (G7, T3, T4, §7) — **done 2026-12-09** | `af-controls`; built-in deny rules via `af-core` `setup` | `af-controls` 0.3.0 (released together with 0.4), `af-core` 0.7.0 | every rule has a deny case and an allow twin in `cases.jsonl`; `env-guard` cases pass unchanged |
 | 0.7 | LSP measurement (G2) — **paused 2026-12-09**, not on the critical path | — | — | two weeks of sessions with `typescript-lsp` (installed 2026-12-09); type errors that still reach review are counted |
-| 1 | Response style (ADR 0006 §3) | `af-core` global rules | `af-core` minor | draft shown next to the original, then measured |
+| 1 | Response style (ADR 0006 §3, amended 2026-12-10) | `af-core` output style `i-have-adhd` (original text, forced while the plugin is on) | `af-core` minor | shipped 2026-12-10 on the branch; measured from transcripts after a few days of use |
 | 2 | Review in one session (ADR 0006 §2, §10) | `af-core` skill + `af-metrics` finding log | minors | passes chosen from the diff; findings logged with class and acceptance |
 | 3 | Lead and workers on herdr (§8, §9) | `af-core` (lead skill, worker script, `worker` template), `af-controls` (orchestration rules), `af-handoff` 0.4 (§11) | minors | one real task done end to end: brief → worker → review → commit → cleanup, with the ledger and a handoff in between |
 | Track | `ui-fidelity` (ADR 0007, G1) | separate | — | Figma side-panel experiment first |
