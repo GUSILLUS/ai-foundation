@@ -4,6 +4,7 @@
  *
  *   (no flags)           metrics baseline → baseline-<date>.json and .md
  *   --events             denials, degradations and tool failures from the hook event log, per week and project
+ *   --findings           review findings: acceptance per pass, rule, class and project → findings-<date>.md
  *   --inventory          data description in aggregates (the report can be shared for schema analysis)
  *   --since <YYYY-MM-DD> only sessions that started on or after this date
  *   --anonymize          project names → project-1, project-2, …
@@ -16,6 +17,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { buildComparison, collectAvailability, formatComparison, isValidServer } from '../lib/compare.ts';
+import { formatFindingReport, readFindings } from '../lib/findings.ts';
 import { formatEventSummary, readEvents, summarizeEvents } from '../lib/friction.ts';
 import { buildInventory, formatInventory } from '../lib/inventory.ts';
 import { collectSessions } from '../lib/metrics.ts';
@@ -25,6 +27,7 @@ import { dataDir, findTranscriptFiles, resolveConfigDir } from '../lib/transcrip
 const { values } = parseArgs({
   options: {
     events: { type: 'boolean' },
+    findings: { type: 'boolean' },
     inventory: { type: 'boolean' },
     since: { type: 'string' },
     anonymize: { type: 'boolean' },
@@ -55,6 +58,17 @@ if (values.project !== undefined && compareServer === undefined) {
 }
 
 const today = new Date().toISOString().slice(0, 10);
+
+if (values.findings) {
+  const outDir = path.resolve(values.out ?? path.join(dataDir(), 'metrics'));
+  mkdirSync(outDir, { recursive: true });
+  const report = formatFindingReport(readFindings(), since);
+  const outFile = path.join(outDir, `findings-${today}.md`);
+  writeFileSync(outFile, report);
+  console.log(report);
+  console.log(`Report: ${outFile}`);
+  process.exit(0);
+}
 
 if (values.events) {
   const outDir = path.resolve(values.out ?? path.join(dataDir(), 'metrics'));

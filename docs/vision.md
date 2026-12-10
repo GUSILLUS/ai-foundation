@@ -23,6 +23,7 @@ The system follows the official Claude Code documentation. We use built-in capab
 7. **New things from real need.** Unused things are removed.
 8. **Client isolation.** One client's context, data and credentials never reach another client's session.
 9. **Built-ins first.** Claude Code's built-in capabilities; our own only where they fall short.
+10. **Automatic flow.** Everything runs by itself — hooks, gates, injected rules; a command only for one-time setup or my decision. Our flow is the main one, not covered by third-party plugins or skills (added 2026-12-10).
 
 ## Measurable goals
 

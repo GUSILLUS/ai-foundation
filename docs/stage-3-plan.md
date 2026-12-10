@@ -18,7 +18,7 @@ The contracts below come from a friend's harness (generic-harness; ADR 0008, Lic
 | 0.6 | Guard and case corpus (G7, T3, T4, §7) — **done 2026-12-09** | `af-controls`; built-in deny rules via `af-core` `setup` | `af-controls` 0.3.0 (released together with 0.4), `af-core` 0.7.0 | every rule has a deny case and an allow twin in `cases.jsonl`; `env-guard` cases pass unchanged |
 | 0.7 | LSP measurement (G2) — **paused 2026-12-09**, not on the critical path | — | — | two weeks of sessions with `typescript-lsp` (installed 2026-12-09); type errors that still reach review are counted |
 | 1 | Response style (ADR 0006 §3, amended 2026-12-10) | `af-core` output style `i-have-adhd` (original text, forced while the plugin is on) | `af-core` minor | shipped 2026-12-10 on the branch; measured from transcripts after a few days of use |
-| 2 | Review in one session (ADR 0006 §2, §10) | `af-core` skill + `af-metrics` finding log | minors | passes chosen from the diff; findings logged with class and acceptance |
+| 2 | Review in one session (ADR 0006 §2, §10) — **2a–2g done 2026-12-10 on the branch**, 2h open | `af-core` skill + `af-controls` `review-gate` + `af-metrics` finding log | minors | passes chosen from the diff; findings logged with class and acceptance |
 | 3 | Lead and workers on herdr (§8, §9) | `af-core` (lead skill, worker script, `worker` template), `af-controls` (orchestration rules), `af-handoff` 0.4 (§11) | minors | one real task done end to end: brief → worker → review → commit → cleanup, with the ledger and a handoff in between |
 | Track | `ui-fidelity` (ADR 0007, G1) | separate | — | Figma side-panel experiment first |
 
@@ -164,9 +164,9 @@ hc run --bg --rm --outlive-parent --name <name> --cwd <worktree>[/<same subfolde
 
 Short, our wording, counted against the start budget. Content:
 
-1. Every new request — including "why does X", "find out", "check" — becomes a piece: worktree, brief, worker. The lead never edits the main checkout. (How strict "small lookups" are — ADR 0008, open item 9.)
+1. Every new request becomes a piece: worktree, brief, worker — even a small one (ADR 0006, amended 2026-12-10). Read-only questions ("why does X", "find out", "check") go to a `scout`: read-only, cheaper model, no worktree. The lead never edits the main checkout; only my "do it here" makes it work in place.
 2. A new request while workers run gets its own piece; it goes into a running worker only if it extends that worker's task.
-3. The lead reviews: `git -C <worktree> diff`, the verify command, the diff against the brief (T10 classes in step 2). Findings go back with `hc send <name>` as `path:line`, problem, failure scenario. At most three rounds, then I decide.
+3. The lead reviews with the step 2 review on the worker's diff (`git -C <worktree> diff`), the verify command, the diff against the brief (T10 classes). Findings go back with `hc send <name>` as `path:line`, problem, failure scenario. At most three rounds, then I decide.
 4. When it passes: `hc send <name> "Review passed. Commit following this repo's commit conventions, then report the sha."` — the exact phrase **Review passed** is what cleanup (§9) looks for.
 5. After the commit: close the worker (§9), report branch and sha to me. Never merge or push without my word; on "merge", merge into the main checkout, run the verify command on the result, then remove the piece (§9).
 6. Keep the ledger after every event (below).
@@ -213,6 +213,23 @@ Refusals print the reason and exit non-zero; the lead then tells me instead of f
 - Rounds: from round 2 only the new diff against earlier findings; after round 3 the decision is mine.
 - Finding log (G5): one line per finding with pass, class and whether it was acted on; the same file family as §4.
 
+### Step 2 contract (added 2026-12-10)
+
+Review is our own flow: no third-party review skill or plugin is part of it (the built-in `/security-review` is the one exception, ADR 0003 §3.5).
+
+| Piece | Where | What |
+| --- | --- | --- |
+| 2a. Diff plan (no model) | `af-core` `lib/review/` + `scripts/review-plan.ts` | input: staged changes, or `--base <ref>` (default: merge-base with the default branch). Per file: ADR 0003 level 0–3 from path and content signals (docs/format → 0; tests added, logging → 1; source → 2; auth, secrets, dependencies and lockfiles, CI, infra, migrations and schemas, public API files, removed or skipped tests, deleted data paths → 3). Passes chosen per ADR 0006 §2 (requirements when a brief / plan / handoff is named; code at ≥ 2; security at 3; UI when UI files change — reported as "not available yet" until the G1 track). G4 residue: added `console.log` / `debugger` / `print(`, `.only(` / `.skip(`, conflict markers, new TODO / FIXME without a ticket, large commented-out blocks, new files not referenced anywhere. Output: JSON for the skill, G3 lines for a person. |
+| 2b. Finding shape | `shared/finding.ts` | G3 fields: `pass`, `rule`, `class`, `severity` (`Important` / `Nit` / `Pre-existing`), `where`, `expected`, `actual`, `fix`; one formatter, tests. |
+| 2c. Review skill | `af-core` `skills/review` | runs 2a; code pass in the main session per ADR 0003 §3 (hunk, enclosing function, changed variables, intent); requirements pass with T10 classes against the named brief / plan; level 3 → `/security-review`; report per ADR 0003 §5 (level 3 on top, at most 5 `Nit`s, effort label). |
+| 2d. Verify | `af-core` `scripts/review-verify.ts` | `claude -p` with `--model` different from the session's and `--max-budget-usd` from config; sees the diff and findings only, may only delete; any failure deletes nothing. |
+| 2e. Trigger | `af-controls` guard rule `review-gate` | `git commit` with staged level ≥ 2 and no review record for the staged tree (`git write-tree`) → deny: "run /af-core:review first". Levels 0–1 pass. `review.gate` in config (default on). This is the "before a commit in single-session work" trigger of ADR 0006 §2 — no command to remember. |
+| 2f. Review record and rounds | project data folder `reviews/` (client-scoped), `unregistered/<dir>/reviews/` otherwise | per branch: round, reviewed tree, findings with `path:line`. Round 2+ reviews only the diff since the last reviewed tree against earlier findings; after round 3 the skill stops and asks me. |
+| 2g. Finding log | `metrics/findings.jsonl` (same rules as §4: no paths, no code) | one line per finding: time, session, project label, pass, rule, class, severity, round, `acted` (`yes` when the flagged lines changed in a later round or commit, `false` when I mark it false, `unknown` otherwise). `analyze-history.ts --findings` → acceptance per pass, rule and class. |
+| 2h. Coherence (G9) | `af-metrics` `plugin-audit` | lists start-of-session instructions from other plugins that contradict ours (response style, review, subagents, commits, language) side by side; I decide. |
+
+Order: 2a + 2b → 2e (the gate makes review happen) → 2c + 2f → 2d → 2g → 2h. The gate is tested with a temporary git repository in `af-controls/tests/review-gate.test.ts`, not in `cases.jsonl` (the case runner has no git repository).
+
 ## 11. Handoff with restart (T11, `af-handoff` 0.4)
 
 **Context size** — from the transcript: the last main-chain (`isSidechain` not true) assistant entry's `usage`: `input_tokens + cache_read_input_tokens + cache_creation_input_tokens`. Tool output size — sum of `tool_result` text lengths / 4.
@@ -238,6 +255,20 @@ Refusals print the reason and exit non-zero; the lead then tells me instead of f
 **Document rules** (added to `templates/handoff.md`): goal and my constraints; decisions and why; state — files touched, done, verified; open problems and exact next steps; commands, paths and ids needed; my open requests word for word; background work still running, with ids; for a lead — the ledger path and each piece in one line; "Suggested skills"; references to specs, ADRs, commits instead of copies; no secrets.
 
 **Fork** — `/af-handoff:handoff fork <focus>`: the document is written to a separate file and the relay starts a second session from it; this one keeps running.
+
+## 11a. Automatic flow — gaps (principle 10, added 2026-12-10)
+
+What runs by itself today: rules, card and response style at every start; the guard on every tool call (with the review gate); the drift warning; the friction log and daily digest; knowledge hints; the snapshot before compaction. What still needs a command or the agent's memory, and the fix:
+
+| Gap | Today | generic-harness | Fix | Status |
+| --- | --- | --- | --- | --- |
+| Handoff | snapshot at `PreCompact`; a full handoff only by `/af-handoff:handoff` | context size checked on every prompt and tool call, `Stop` blocked until a handoff is written, the next session restores it | port `claude-handoff` (§11, T11, `af-handoff` 0.4) | next |
+| Review | runs when the agent tries `git commit` (gate) | the lead reviews every worker report (injected rule) | `Stop` trigger: a turn that ends with unreviewed level ≥ 2 changes runs the review once, without waiting for a commit | open |
+| Lead and workers | not built | lead rule at start, every request to a worker, `wt-done`, ledger | step 3 (§8, §9): port the lead rule, `wt-done`, templates; every request to a worker (ADR 0006, amended 2026-12-10) | open |
+| Unregistered project | no card, only a note at start | — | session start offers registration once per folder | open |
+| Metrics reports | by hand (`npm run metrics:*`) | — | weekly report written automatically; review acceptance in the daily digest | open |
+| Plugin conflicts (2h, G9) | not built | — | checked automatically when the installed plugin set changes | open |
+| Dirty worker worktrees | not shown | listed at session start | with step 3 (lead start, §8) | open |
 
 ## 12. Known sharp edges
 

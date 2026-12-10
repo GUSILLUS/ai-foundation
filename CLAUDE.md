@@ -15,6 +15,7 @@ AI Foundation is a set of Claude Code plugins for my commercial development and 
 7. New things only from real need; unused things are removed.
 8. Client isolation: one client's data and credentials never reach another client's session.
 9. Claude Code built-ins first; our own only where they fall short.
+10. Automatic flow: our logic runs through hooks, gates and injected rules, not commands someone must remember; a command only for one-time setup or a decision that is mine. Our flow is the main one — no third-party plugin or skill covers it.
 
 ## Architecture rules
 

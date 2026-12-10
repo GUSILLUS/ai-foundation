@@ -22,7 +22,7 @@ Until now the working agreement was "no subagents (expensive)", and ADR 0003 sai
 - **Worker** — a separate session in its own worktree. It gets only the brief and our start context, ends with a short report (what changed, what was not done, open questions) and a clean diff.
 - Mechanism — built-ins first: `claude --worktree` sessions or agents with worktree isolation; the choice is made by measurement in Stage 3 (cost, reliability on Windows, how review fits).
 - This **replaces** the "no subagents" agreement and ADR 0003's "no subagents in our part" — for workers only. The ADR 0003 verifier stays a separate short `claude -p` call on another model.
-- **Cost gate.** Cost per task is measured (`af-metrics`): split vs a single session on comparable tasks. If the split costs noticeably more without fewer review rounds or defects, it is used only for tasks that are independent and large.
+- **Cost gate.** Cost per task is measured (`af-metrics`): split vs a single session on comparable tasks. If the split costs noticeably more without fewer review rounds or defects, it is used only for tasks that are independent and large. *Superseded 2026-12-10 for herdr lead sessions — see "Amended 2026-12-10: every request goes to a worker" below; the measurement stays, the gate does not decide.*
 
 ### 2. Automatic review — which passes run and when
 
@@ -42,6 +42,17 @@ Review is triggered by the flow: when a worker reports done, and before a commit
 The `i-have-adhd` behavior becomes part of `af-core`'s global rules: condensed, with its output format and templates kept word for word, explanations and examples dropped. Before borrowing: a SkillSpector scan. The draft is shown next to the original before it lands. Expected size ~3,000–4,000 chars — an ADR 0004 amendment raises the `af-core` rules budget from 2,000 accordingly, once measured; it absorbs the overlapping part of rule 1 ("Low noise").
 
 **Amended 2026-12-10.** The condensed draft (2,670 characters) read as less strict than the original, so the original text ships almost word for word (7,155 characters) as an `af-core` output style with `force-for-plugin: true` and `keep-coding-instructions: true`: a Claude Code built-in, in the system prompt every turn, outside the SessionStart budget, so the ADR 0004 rules budget stays at 2,000. Rule 1 "Low noise" is removed from the rules. SkillSpector 2.13.7 on the skill folder at commit `e32d020`: SAFE, no findings (the repo as a whole: DO_NOT_INSTALL, from install docs and hooks that are not taken).
+
+**Amended 2026-12-10: every request goes to a worker** (§1, decided by me; closes ADR 0008 open item 9). In a herdr lead session the lead follows the source harness: every new request becomes a piece — worktree, brief, worker — even a small one; the lead plans, reviews and merges and never edits the main checkout. Why: one predictable path with no judgment call (the flow is automatic), the lead's context stays small (fewer handoffs), the author is never the reviewer, and every change is an isolated diff. Adjustments to the source:
+
+1. **Read-only questions** ("why does X", "find out", "check") go to a `scout` — read-only, cheaper model, no worktree — not to a full worker.
+2. **"Do it here"** from me is the only way the lead works in place (typo-sized changes included, when I say so).
+3. **The cost gate becomes a measurement:** cost per task, start tokens per worker and review rounds are logged (`af-metrics`, T13); after two weeks of use the numbers are compared with single-session work. If workers cost noticeably more without fewer review rounds or defects, the rule is reopened — the gate itself no longer decides.
+4. **Start cost is cut, not accepted:** a lean worker profile (T13) before heavy use.
+5. **Conflicts:** the lead splits pieces by file scope in the brief; the ledger shows overlapping scopes before a worker starts.
+6. **Review engine:** the lead reviews a worker's diff with the step 2 review (levels, passes, residue, verifier, finding log) — the source's lead-as-reviewer rule with our review inside it.
+
+Outside herdr nothing changes: one session, the review gate before a commit.
 
 ## Consequences
 

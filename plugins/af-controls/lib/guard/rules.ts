@@ -9,6 +9,7 @@ import { herdrTerminal } from '../shared/hook-runtime.ts';
 import { MANAGED_KEYS } from '../shared/managed-settings.ts';
 import { dataDir } from '../shared/project-registry.ts';
 import { isWorker, terminalInfo, type TerminalInfo } from './herdr.ts';
+import { checkCommit, parseGitCommit } from './review-gate.ts';
 import { isHandoffPath, isInside, norm, pathContext, resolvePath, scratchDirs, secretKind, type PathContext } from './paths.ts';
 import { allCommands, allRawSegments, allScripts, commandWords, pathCandidates, programName, redirectTargets, splitSegments, stripHeredocs } from './shell.ts';
 
@@ -492,5 +493,17 @@ export const agentInHerdr: Rule = (call) => {
   };
 };
 
+export const reviewGate: Rule = (call) => {
+  if (call.tool !== 'Bash' || !call.config.review.gate) return null;
+  for (const words of bashCommands(call)) {
+    const commit = parseGitCommit(words, call.cwd);
+    if (!commit) continue;
+    const r = checkCommit(commit, call.cwd, call.env);
+    if (!r) continue;
+    return 'deny' in r ? { rule: 'review-gate', reason: r.deny } : r;
+  }
+  return null;
+};
+
 /** In order; the first denial wins. */
-export const RULES: Rule[] = [secretsFile, secretsBash, secretCommand, secretEnv, managedConfig, worktreeScope, sleepPoll, hcRun, hcSend, agentInHerdr];
+export const RULES: Rule[] = [secretsFile, secretsBash, secretCommand, secretEnv, managedConfig, worktreeScope, sleepPoll, hcRun, hcSend, agentInHerdr, reviewGate];

@@ -21,7 +21,7 @@ npm run metrics:baseline -- --since 2026-11-01 --anonymize
 npm run metrics:inventory             # data description for schema analysis
 npm run metrics:baseline -- --compare-mcp <server> --project <label> --since 2026-12-01   # MCP A/B
 # or from the installed copy:
-node <plugin folder>/scripts/analyze-history.ts [--events | --inventory | --compare-mcp <server> [--project <label>]] [--since YYYY-MM-DD] [--anonymize] [--config-dir <Claude Code folder>] [--out <report folder>]
+node <plugin folder>/scripts/analyze-history.ts [--events | --findings | --inventory | --compare-mcp <server> [--project <label>]] [--since YYYY-MM-DD] [--anonymize] [--config-dir <Claude Code folder>] [--out <report folder>]
 ```
 
 Reports are written to `~/ai-foundation-data/metrics/`.
@@ -43,6 +43,7 @@ An event holds time, a short session id, the project label from the registry (`u
 
 ```bash
 npm run metrics:baseline -- --events [--since YYYY-MM-DD]   # events-<date>.md
+npm run metrics:baseline -- --findings [--since YYYY-MM-DD] # findings-<date>.md: review findings, acceptance per pass, rule, class, project
 ```
 
 ## Plugin, skill and MCP audit

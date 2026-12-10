@@ -1,0 +1,197 @@
+import { after, describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { add, open, pass, show, start, touchedFindings, verdict, type Ctx } from '../lib/review/session.ts';
+import { parseDrops, verify, verifyPrompt } from '../lib/review/verify.ts';
+import { stagedTree } from '../lib/shared/review-git.ts';
+import { readRecord, treePassed, type RecordedFinding } from '../lib/shared/review-record.ts';
+
+const finding = (over: Partial<RecordedFinding> = {}) => ({
+  pass: 'code',
+  rule: 'null-check',
+  class: 'Correctness',
+  severity: 'Important' as const,
+  where: 'src/a.ts:2',
+  expected: 'a is checked',
+  actual: 'a can be undefined',
+  fix: 'return early when a is undefined',
+  ...over,
+});
+
+describe('review session on a repository', () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'af-rs-'));
+  const data = mkdtempSync(path.join(tmpdir(), 'af-rs-data-'));
+  after(() => {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(data, { recursive: true, force: true });
+  });
+  const env = { ...process.env, AF_DATA_DIR: data };
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd: root, encoding: 'utf8' });
+  git('init', '-q', '-b', 'main');
+  mkdirSync(path.join(root, 'src'));
+  writeFileSync(path.join(root, 'src', 'a.ts'), 'export function f(a) {\n  return a.x;\n}\n');
+  git('add', '.');
+  git('commit', '-q', '-m', 'init');
+  const ctx = (): Ctx => {
+    const o = open(root, env);
+    assert.ok(o.ok);
+    return (o as { ctx: Ctx }).ctx;
+  };
+  const text = (o: ReturnType<typeof start>) => (o.ok ? o.lines.join('\n') : `ERROR ${o.error}`);
+
+  test('nothing staged → nothing to review', () => {
+    assert.match(text(start(ctx())), /^Nothing to review/);
+  });
+
+  test('round 1: plan, residue recorded, model findings added', () => {
+    writeFileSync(path.join(root, 'src', 'a.ts'), "export function f(a) {\n  console.log(a);\n  return a.y;\n}\n");
+    git('add', '.');
+    const c = ctx();
+    const out = text(start(c));
+    assert.match(out, /^Round 1 of 3 — branch main\./);
+    assert.ok(!ctx().record.findings.some((f) => f.round > 3 && f.pass === 'residue'), 'residue marked false is not raised again');
+    assert.match(out, /code: runs — level 2/);
+    const added = add(ctx(), [finding()]);
+    assert.ok(added.ok);
+    const rec = ctx().record;
+    assert.deepEqual(rec.findings.map((f) => [f.id, f.pass, f.verdict]), [['r1-1', 'residue', 'open'], ['r1-2', 'code', 'open']]);
+  });
+
+  test('loading the review again on the same staged tree continues the round', () => {
+    const out = text(start(ctx()));
+    assert.match(out, /^Round 1 of 3 continues/);
+    assert.match(out, /r1-2 \[code\/null-check\]/);
+    assert.equal(ctx().record.rounds.length, 1);
+  });
+
+  test('add rejects a finding without the G3 fields', () => {
+    const r = add(ctx(), [{ pass: 'code', severity: 'Bad' }]);
+    assert.equal(r.ok, false);
+  });
+
+  test('pass is refused while an Important finding is open', () => {
+    const r = pass(ctx());
+    assert.equal(r.ok, false);
+    assert.match((r as { error: string }).error, /r1-2/);
+  });
+
+  test('verify drops only what the verifier refutes; a failure drops nothing', () => {
+    let seen = '';
+    const fail = verify(ctx(), () => ({ ok: false, why: 'no claude' }));
+    assert.match(fail.ok ? fail.lines[0]! : '', /Verify skipped \(no claude\)\. All findings stay\./);
+    const r = verify(ctx(), (prompt, args) => {
+      seen = prompt;
+      assert.ok(args.includes('--model') && args.includes('haiku'));
+      assert.ok(args.includes('--max-budget-usd'));
+      return { ok: true, stdout: JSON.stringify({ result: 'Sure: {"drop":[{"id":"r1-2","why":"a is always set by the caller"},{"id":"zz","why":"x"}]}' }) };
+    });
+    assert.ok(r.ok);
+    assert.match(seen, /r1-2 \[code\/null-check\]/);
+    assert.doesNotMatch(seen, /r1-1 /); // residue is not sent
+    const f = ctx().record.findings.find((x) => x.id === 'r1-2');
+    assert.equal(f?.verdict, 'false');
+    assert.match(f?.note ?? '', /^verifier \(haiku\): a is always set/);
+  });
+
+  test('pass records the staged tree and logs findings without paths', () => {
+    const r = pass(ctx());
+    assert.ok(r.ok, JSON.stringify(r));
+    const c = ctx();
+    assert.ok(treePassed(c.record, stagedTree(root)!));
+    const log = readFileSync(path.join(data, 'metrics', 'findings.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    assert.deepEqual(log.map((l) => [l.pass, l.rule, l.acted]), [['residue', 'debug-print', 'unknown'], ['code', 'null-check', 'false']]);
+    assert.ok(!JSON.stringify(log).includes('src/a.ts'));
+    assert.match(text(start(c)), /already passed review/);
+    // logged once
+    assert.ok(pass(ctx()).ok);
+    assert.equal(readFileSync(path.join(data, 'metrics', 'findings.jsonl'), 'utf8').trim().split('\n').length, 2);
+  });
+
+  test('round 2 marks findings whose lines changed as fixed and reviews only the delta', () => {
+    add(ctx(), [finding({ rule: 'other', where: 'src/a.ts:3' })]);
+    writeFileSync(path.join(root, 'src', 'a.ts'), 'export function f(a) {\n  return a?.y;\n}\n');
+    git('add', '.');
+    const early = pass(ctx());
+    assert.equal(early.ok, false);
+    assert.match((early as { error: string }).error, /differ from what round 1 reviewed/);
+    const out = text(start(ctx()));
+    assert.match(out, /^Round 2 of 3/);
+    assert.equal(ctx().record.findings.filter((f) => f.pass === 'residue').length, 1, 'residue is not recorded twice');
+    assert.match(out, /Marked fixed \(their lines changed\): r1-1, r1-3\./);
+    assert.match(out, /review only what changed since round 1: `git diff [0-9a-f]{12} [0-9a-f]{12}`/);
+  });
+
+  test('verdict and show', () => {
+    add(ctx(), [finding({ id: undefined, where: 'src/a.ts:2' } as never)]);
+    assert.ok(verdict(ctx(), 'r2-1', 'wontfix', 'by design').ok);
+    assert.equal(verdict(ctx(), 'nope', 'fixed').ok, false);
+    const s = show(ctx());
+    assert.match(s.ok ? s.lines.join('\n') : '', /r2-1 .*\[wontfix\]/);
+  });
+
+  test('after round 3 the skill stops and asks; the user can pass with a note', () => {
+    writeFileSync(path.join(root, 'src', 'a.ts'), 'export function f(a) {\n  return a?.z;\n}\n');
+    git('add', '.');
+    assert.match(text(start(ctx())), /^Round 3 of 3/);
+    add(ctx(), [finding({ rule: 'third', where: 'src/b.ts:1' })]);
+    writeFileSync(path.join(root, 'src', 'a.ts'), 'export function f(a) {\n  return a?.w;\n}\n');
+    git('add', '.');
+    assert.match(text(start(ctx())), /^Round limit reached \(3 rounds/);
+    assert.equal(pass(ctx()).ok, false);
+    const r = pass(ctx(), 'user: commit as it is');
+    assert.ok(r.ok);
+    assert.equal(ctx().record.passed.at(-1)?.note, 'user: commit as it is');
+  });
+
+  test('a commit starts a new cycle: round 1 again, old findings no longer block', () => {
+    git('commit', '-q', '-m', 'reviewed');
+    assert.ok(verdict(ctx(), 'r1-1', 'false', 'intended output').ok);
+    writeFileSync(path.join(root, 'src', 'a.ts'), 'export function f(a) {\n  console.log(a);\n  return a?.v;\n}\n');
+    git('add', '.');
+    const out = text(start(ctx()));
+    assert.match(out, /^Round 1 of 3 — branch main\./);
+    assert.ok(!ctx().record.findings.some((f) => f.round > 3 && f.pass === 'residue'), 'residue marked false is not raised again');
+    assert.ok(pass(ctx()).ok, 'open findings of the previous cycle do not block');
+  });
+
+  test('level 0–1 changes on top of a passed tree need no new round', () => {
+    writeFileSync(path.join(root, 'NOTES.md'), 'a note\n');
+    git('add', '.');
+    assert.match(text(start(ctx())), /already passed review \(anything added since is level 0–1\)/);
+    writeFileSync(path.join(root, 'src', 'a.ts'), 'export function f(a) {\n  return a?.u;\n}\n');
+    git('add', '.');
+    assert.match(text(start(ctx())), /^Round 2 of 3/);
+  });
+
+  test('records live in the data folder, not the repository', () => {
+    assert.ok(existsSync(path.join(data, 'unregistered')));
+    assert.equal(execFileSync('git', ['status', '--porcelain'], { cwd: root, encoding: 'utf8' }).includes('review'), false);
+    assert.ok(readRecord(ctx().file, 'main'));
+  });
+});
+
+describe('verify parsing', () => {
+  test('bare answer, CLI envelope, error envelope, junk', () => {
+    assert.deepEqual(parseDrops('{"drop":[{"id":"r1-1","why":"w"}]}'), [{ id: 'r1-1', why: 'w' }]);
+    assert.deepEqual(parseDrops(JSON.stringify({ result: 'text {"drop":[]} text' })), []);
+    assert.equal(parseDrops(JSON.stringify({ is_error: true, result: '{"drop":[]}' })), undefined);
+    assert.equal(parseDrops('no json here'), undefined);
+  });
+  test('prompt lists findings and cuts a huge diff', () => {
+    const p = verifyPrompt('x'.repeat(130_000), [{ ...finding(), id: 'r1-1', verdict: 'open', round: 1 }]);
+    assert.match(p, /r1-1 \[code\/null-check\] Important · src\/a\.ts:2/);
+    assert.match(p, /\[diff cut at 120000 characters\]/);
+  });
+});
+
+describe('touchedFindings', () => {
+  const d = ['diff --git a/src/a.ts b/src/a.ts', '--- a/src/a.ts', '+++ b/src/a.ts', '@@ -10,1 +10,1 @@', '-old', '+new'].join('\n');
+  const f = (where: string) => ({ ...finding({ where }), id: where, verdict: 'open' as const, round: 1 });
+  test('±3 lines of the flagged line, whole-file findings, other files', () => {
+    assert.deepEqual(touchedFindings([f('src/a.ts:12'), f('src/a.ts:20'), f('src/a.ts'), f('src/b.ts:10')], d), ['src/a.ts:12', 'src/a.ts']);
+  });
+});

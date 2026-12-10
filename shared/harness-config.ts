@@ -25,6 +25,14 @@ export interface HarnessConfig {
     /** Deny the built-in Agent tool in a herdr lead session (`agent-in-herdr`). Off until lead and workers exist (plan step 3). */
     agentInHerdr: boolean;
   };
+  review: {
+    /** `review-gate`: deny `git commit` of level ≥ 2 staged changes until they pass review (plan step 2e). */
+    gate: boolean;
+    /** Model for the verify call (`claude -p --model`); must differ from the authoring session's (ADR 0003 §3). */
+    verifyModel: string;
+    /** `--max-budget-usd` for one verify call. */
+    verifyBudgetUsd: number;
+  };
   latency: { hotMs: number; otherMs: number };
   events: { maxBytes: number };
 }
@@ -99,6 +107,7 @@ export const DEFAULT_CONFIG: HarnessConfig = {
     ],
     agentInHerdr: false,
   },
+  review: { gate: true, verifyModel: 'haiku', verifyBudgetUsd: 0.5 },
   latency: { hotMs: 50, otherMs: 200 },
   events: { maxBytes: 1_048_576 },
 };
