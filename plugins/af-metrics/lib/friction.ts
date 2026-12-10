@@ -1,7 +1,8 @@
 /**
  * Friction log (docs/stage-3-plan.md §4): tool failures and permission denials go to the shared
  * event log next to the denials and degradations the hook runtime already writes; once a day a
- * session start shows a one-line digest of the last 24 hours.
+ * session start shows a one-line digest of the last 24 hours — hook events and review findings —
+ * and starts last week's report in the background when it is missing (lib/weekly.ts).
  *
  * Nothing from the tool input or the error text is stored: only the class.
  * Hook entry points — hooks/friction.ts, hooks/digest.ts.
@@ -11,6 +12,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { eventsPath, logEvent, shortSession, sweepState } from './shared/hook-runtime.ts';
 import type { HookEvent, HookInput, HookOutcome } from './shared/hook-runtime.ts';
+import { acceptance, readFindings, type FindingLine } from './findings.ts';
+import { lastFinishedWeek, startWeeklyReport, weeklyReportPath } from './weekly.ts';
+import { weekLabel } from './report.ts';
 
 export type FrictionClass = 'interrupt' | 'user' | 'hook-deny' | 'error' | 'permission';
 
@@ -74,8 +78,33 @@ const countBy = (events: HookEvent[]) => {
 const detail = (events: HookEvent[]) => countBy(events).map(([k, n]) => `${k} ${n}`).join(', ');
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-/** One digest line for the events of the last 24 h, or `null` when there is nothing to report. */
-export function digestLine(events: HookEvent[], now: Date): string | null {
+const pct = (v: number) => `${Math.round(v * 100)}%`;
+
+/**
+ * Review part of the digest: findings logged in the last 24 h by outcome, and acceptance over 7 days
+ * once anything in them is decided; `null` when no findings were logged in the last 24 h.
+ */
+export function reviewPart(findings: FindingLine[], now: Date): string | null {
+  const t = now.getTime();
+  const within = (days: number) => findings.filter((l) => {
+    const at = Date.parse(l.t);
+    return Number.isFinite(at) && at > t - days * 86_400_000 && at <= t;
+  });
+  const day = within(1);
+  if (!day.length) return null;
+  const n = { yes: 0, no: 0, false: 0, unknown: 0 };
+  for (const l of day) n[l.acted in n ? l.acted : 'unknown']++;
+  const outcome = [[n.yes, 'acted'], [n.no, 'not acted'], [n.false, 'false'], [n.unknown, 'open']]
+    .filter(([c]) => c)
+    .map(([c, label]) => `${label} ${c}`)
+    .join(', ');
+  const week = acceptance(within(7), () => 'all')[0];
+  const rate = week?.acceptance !== undefined ? `; 7 days: acceptance ${pct(week.acceptance)}, false ${pct(week.falseRate ?? 0)}` : '';
+  return `${plural(day.length, 'review finding', 'review findings')} (${outcome})${rate}`;
+}
+
+/** One digest line for the events and review findings of the last 24 h, or `null` when there is nothing to report. */
+export function digestLine(events: HookEvent[], now: Date, findings: FindingLine[] = []): string | null {
   const since = now.getTime() - 86_400_000;
   const recent = events.filter((e) => {
     const t = Date.parse(e.ts);
@@ -88,6 +117,8 @@ export function digestLine(events: HookEvent[], now: Date): string | null {
   if (denies.length) parts.push(`${plural(denies.length, 'denial', 'denials')} (${detail(denies)})`);
   if (degraded.length) parts.push(`${degraded.length} degraded`);
   if (friction.length) parts.push(`${plural(friction.length, 'tool failure', 'tool failures')} (${detail(friction)})`);
+  const review = reviewPart(findings, now);
+  if (review) parts.push(review);
   return parts.length ? `last 24 h: ${parts.join('; ')}` : null;
 }
 
@@ -95,8 +126,24 @@ function digestMarker(env: NodeJS.ProcessEnv): string {
   return path.join(env.CLAUDE_PLUGIN_DATA || path.join(tmpdir(), 'af-hook-state'), 'digest-day');
 }
 
-/** SessionStart: the digest once per calendar day (UTC) per machine, only when non-zero. */
-export function makeDigestHandler(env: NodeJS.ProcessEnv = process.env, now: () => Date = () => new Date()) {
+export interface DigestOptions {
+  /** Starts the weekly report in the background (tests replace it). */
+  startWeekly?: (week: string, env: NodeJS.ProcessEnv) => boolean;
+}
+
+/**
+ * Last week's report: missing → start it in the background and name the file.
+ * Runs inside the once-a-day gate, so a report that keeps failing is retried at most daily.
+ */
+function weeklyNote(env: NodeJS.ProcessEnv, at: Date, start: DigestOptions['startWeekly']): string | null {
+  const week = lastFinishedWeek(at);
+  const file = weeklyReportPath(week, env);
+  if (existsSync(file)) return null;
+  return (start ?? startWeeklyReport)(week, env) ? `weekly report for ${weekLabel(week)} → ${file}` : null;
+}
+
+/** SessionStart: the digest once per calendar day (UTC) per machine, only when non-zero; last week's report when missing. */
+export function makeDigestHandler(env: NodeJS.ProcessEnv = process.env, now: () => Date = () => new Date(), opts: DigestOptions = {}) {
   return (_input: HookInput): HookOutcome => {
     const at = now();
     const day = at.toISOString().slice(0, 10);
@@ -107,14 +154,14 @@ export function makeDigestHandler(env: NodeJS.ProcessEnv = process.env, now: () 
       return { kind: 'pass' };
     }
     sweepState(env);
-    const line = digestLine(readEvents(env), at);
     try {
       mkdirSync(path.dirname(marker), { recursive: true });
       writeFileSync(marker, day);
     } catch {
       // without a marker the digest may repeat today; harmless
     }
-    return line ? { kind: 'context', text: '', notice: line } : { kind: 'pass' };
+    const notice = [digestLine(readEvents(env), at, readFindings(env)), weeklyNote(env, at, opts.startWeekly)].filter(Boolean).join(' · ');
+    return notice ? { kind: 'context', text: '', notice } : { kind: 'pass' };
   };
 }
 

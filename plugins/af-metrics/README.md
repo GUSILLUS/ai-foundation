@@ -37,7 +37,8 @@ Three hooks feed and read the shared event log `~/ai-foundation-data/metrics/eve
 
 - `PostToolUseFailure` → a `friction` event with class `interrupt`, `user` (the user rejected the call), `hook-deny` (another hook blocked it; our own denials are already logged and skipped) or `error`.
 - `PermissionDenied` → a `friction` event with class `permission`.
-- `SessionStart` → once per day per machine, only when there is something to report, one line for the user: `last 24 h: 3 denials (secrets-bash 2, worktree-scope 1); 1 degraded; 5 tool failures (error 4, user 1)`.
+- `SessionStart` → once per day per machine, only when there is something to report, one line for the user: `last 24 h: 3 denials (secrets-bash 2, worktree-scope 1); 1 degraded; 5 tool failures (error 4, user 1); 2 review findings (acted 1, open 1); 7 days: acceptance 60%, false 20%`. Review findings come from `metrics/findings.jsonl` (written by `af-core` review); the 7-day rate appears once a finding in that window is decided.
+- The same once-a-day start checks for last week's report `metrics/weekly-<monday>.md`; when it is missing, `scripts/weekly-report.ts` writes it in the background (the hook does not wait) and the line names the file. It holds the week's session totals (sessions, prompts, active hours, cost, edit rounds, denials, tool errors), hook events per project and rule, and review acceptance per pass — aggregates only. By hand: `node <plugin folder>/scripts/weekly-report.ts [--week <monday>]`.
 
 An event holds time, a short session id, the project label from the registry (`unregistered` otherwise), plugin, hook, kind, rule and tool name. No paths, tool input or error text. A per-week summary:
 

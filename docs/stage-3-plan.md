@@ -266,7 +266,7 @@ What runs by itself today: rules, card and response style at every start; the gu
 | Review | runs when the agent tries `git commit` (gate) | the lead reviews every worker report (injected rule) | `Stop` trigger: a turn that ends with unreviewed level ≥ 2 changes runs the review once, without waiting for a commit | done 2026-12-10 (`af-controls` `hooks/turn.ts`, once per tree per session) |
 | Lead and workers | not built | lead rule at start, every request to a worker, `wt-done`, ledger | step 3 (§8, §9): port the lead rule, `wt-done`, templates; every request to a worker (ADR 0006, amended 2026-12-10) | open |
 | Unregistered project | no card, only a note at start | — | session start offers registration once per folder | done 2026-12-10 (`af-core` session start, once per repository) |
-| Metrics reports | by hand (`npm run metrics:*`) | — | weekly report written automatically; review acceptance in the daily digest | open |
+| Metrics reports | by hand (`npm run metrics:*`) | — | weekly report written automatically; review acceptance in the daily digest | done 2026-12-10 (`af-metrics` digest: review findings and 7-day acceptance; last week's `weekly-<monday>.md` written in the background when missing) |
 | Plugin conflicts (2h, G9) | not built | — | checked automatically when the installed plugin set changes | open |
 | Dirty worker worktrees | not shown | listed at session start | with step 3 (lead start, §8) | open |
 
