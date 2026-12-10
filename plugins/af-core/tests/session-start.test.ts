@@ -125,6 +125,34 @@ describe('context at session start', () => {
     assert.equal(notice(o), undefined);
   });
 
+  test('unregistered repository — registration offered once, then only the hint', () => {
+    const repo = makeRepo('offer', 'https://github.com/zeta/offer');
+    registry([{ client: 'acme', project: 'portal', remotes: ['github.com/acme/portal'] }]);
+    const first = text(build(repo));
+    assert.match(first, /offer the user in one line to register/);
+    assert.match(first, /af-core:project-knowledge/);
+    const second = text(build(path.join(repo)));
+    assert.match(second, /not registered/);
+    assert.doesNotMatch(second, /offer the user/);
+  });
+
+  test('linked worktree (a worker) — no offer', () => {
+    const dir = path.join(work, 'wt-feat');
+    mkdirSync(dir, { recursive: true });
+    write(path.join(dir, '.git'), 'gitdir: /somewhere/.git/worktrees/wt-feat\n');
+    registry([{ client: 'acme', project: 'portal', remotes: ['github.com/acme/portal'] }]);
+    const t = text(build(dir));
+    assert.match(t, /not registered/);
+    assert.doesNotMatch(t, /offer the user/);
+  });
+
+  test('unregistered folder outside a repository — no offer', () => {
+    const dir = path.join(work, 'plain-folder');
+    mkdirSync(dir, { recursive: true });
+    registry([{ client: 'acme', project: 'portal', remotes: ['github.com/acme/portal'] }]);
+    assert.doesNotMatch(text(build(dir)), /offer the user/);
+  });
+
   test('no registry — rules and a hint without a warning', () => {
     const o = build(makeRepo('x', 'https://github.com/acme/x'));
     assert.match(text(o), /no project registry yet/);

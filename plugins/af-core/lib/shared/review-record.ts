@@ -9,7 +9,7 @@ import path from 'node:path';
 import type { Finding } from './finding.ts';
 import { levelOf, parseDiff } from './review-diff.ts';
 import { diffTrees } from './review-git.ts';
-import { dataDir, findRepoRoot, projectDir, readRegistry, resolveProject } from './project-registry.ts';
+import { dataDir, findRepoRoot, projectDir, readRegistry, resolveProject, unregisteredDir } from './project-registry.ts';
 
 export const MAX_ROUNDS = 3;
 
@@ -55,8 +55,7 @@ export function projectDataDir(cwd: string, env: NodeJS.ProcessEnv = process.env
     const res = resolveProject(cwd, reg.projects);
     if (res.kind === 'found') return projectDir(res.entry, env);
   }
-  const root = findRepoRoot(cwd) ?? path.resolve(cwd);
-  return path.join(dataDir(env), 'unregistered', root.replace(/[^a-zA-Z0-9]/g, '-').slice(-120));
+  return unregisteredDir(findRepoRoot(cwd) ?? cwd, env);
 }
 
 const branchFile = (branch: string) => `${branch.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 120) || 'detached'}.json`;

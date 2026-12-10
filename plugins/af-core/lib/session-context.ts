@@ -5,15 +5,37 @@
  * falling back to the path. Guessing by folder name is not allowed (principle 8, client isolation).
  * Only files are read: git is not run, no network.
  */
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { HookInput, HookOutcome } from './shared/hook-runtime.ts';
-import { dataDir, readRegistry, resolveProject } from './shared/project-registry.ts';
+import { dataDir, findRepoRoot, readRegistry, resolveProject, unregisteredDir } from './shared/project-registry.ts';
 
 export * from './shared/project-registry.ts';
 
 export const SESSION_START_LIMIT = 10_000;
 export const CARD_LIMIT = 6_000;
+
+export const REGISTER_OFFER =
+  'At the end of your first reply, offer the user in one line to register this repository (`/af-core:project-knowledge` — a project card and knowledge base that load at every start). Offer once: if they decline or ignore it, do not bring it up again.';
+
+/**
+ * True once per unregistered repository, in its main checkout only (principle 10, plan §11a): the offer marker lives in its
+ * `unregistered/<repo>/` data folder. Not a repository, or the marker cannot be written → false (no offer).
+ */
+export function firstOfferFor(cwd: string, env?: NodeJS.ProcessEnv): boolean {
+  const root = findRepoRoot(cwd);
+  if (!root) return false;
+  const marker = path.join(unregisteredDir(root, env), 'registration-offered');
+  try {
+    if (!statSync(path.join(root, '.git')).isDirectory()) return false; // a linked worktree (a worker): the main checkout offers
+    if (existsSync(marker)) return false;
+    mkdirSync(path.dirname(marker), { recursive: true, mode: 0o700 });
+    writeFileSync(marker, `${new Date().toISOString()}\n`, { flag: 'wx', mode: 0o600 });
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 // ---------- building the context ----------
 
@@ -47,6 +69,7 @@ export function buildSessionContext(input: HookInput, opts: BuildOptions): HookO
   if (!reg.ok) {
     if (reg.missing) {
       parts.push('Project context: there is no project registry yet (projects.json in ai-foundation-data).');
+      if (firstOfferFor(cwd, opts.env)) parts.push(REGISTER_OFFER);
       return finish();
     }
     return finish(`${reg.error} — project context not added`);
@@ -56,6 +79,7 @@ export function buildSessionContext(input: HookInput, opts: BuildOptions): HookO
   if (res.kind === 'ambiguous') return finish('the folder matches several projects in projects.json — project context not added');
   if (res.kind === 'unknown') {
     parts.push('Project context: this folder is not registered in projects.json — there is no project card, the basics will have to be discovered.');
+    if (firstOfferFor(cwd, opts.env)) parts.push(REGISTER_OFFER);
     return finish();
   }
 

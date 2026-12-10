@@ -168,6 +168,11 @@ export function resolveProject(cwd: string, projects: ProjectEntry[]): Resolutio
   return best ? { kind: 'found', entry: best.entry, by: 'path' } : { kind: 'unknown' };
 }
 
+/** Data folder of an unregistered repository or folder: `unregistered/<root path with non-alphanumerics as dashes>`. */
+export function unregisteredDir(root: string, env: NodeJS.ProcessEnv = process.env): string {
+  return path.join(dataDir(env), 'unregistered', path.resolve(root).replace(/[^a-zA-Z0-9]/g, '-').slice(-120));
+}
+
 /** Project data folder: `<data>/projects/<client>/<project>`. */
 export function projectDir(entry: Pick<ProjectEntry, 'client' | 'project'>, env: NodeJS.ProcessEnv = process.env): string {
   return path.join(dataDir(env), 'projects', entry.client, entry.project);
