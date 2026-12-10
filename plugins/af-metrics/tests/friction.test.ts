@@ -131,7 +131,7 @@ describe('weekly report trigger', () => {
     const opts = { startWeekly: (week: string) => (started.push(week), true) };
     const r = makeDigestHandler(env, () => now, opts)({ hook_event_name: 'SessionStart' });
     const file = path.join(env.AF_DATA_DIR!, 'metrics', 'weekly-2026-11-30.md');
-    assert.deepEqual(r, { kind: 'context', text: '', notice: `weekly report for 30.11–06.12.2026 → ${file}` });
+    assert.deepEqual(r, { kind: 'context', text: '', notice: `weekly report for 30.11–06.12.2026 is being written → ${file}` });
     assert.deepEqual(started, ['2026-11-30']);
     makeDigestHandler(env, () => now, opts)({ hook_event_name: 'SessionStart' });
     assert.equal(started.length, 1, 'once a day');
@@ -174,7 +174,7 @@ describe('entry points', () => {
     const config = mkdtempSync(path.join(tmpdir(), 'af-weekly-config-'));
     const r = run('digest.ts', JSON.stringify({ hook_event_name: 'SessionStart', source: 'startup' }), { ...env, CLAUDE_CONFIG_DIR: config });
     assert.equal(r.status, 0, r.stderr);
-    const m = /weekly report for .* → (.*weekly-\d{4}-\d{2}-\d{2}\.md)/.exec(JSON.parse(r.stdout).systemMessage);
+    const m = /weekly report for .* is being written → (.*weekly-\d{4}-\d{2}-\d{2}\.md)/.exec(JSON.parse(r.stdout).systemMessage);
     assert.ok(m, r.stdout);
     const file = m[1]!;
     for (let i = 0; i < 100 && !existsSync(file); i++) await new Promise((res) => setTimeout(res, 100));

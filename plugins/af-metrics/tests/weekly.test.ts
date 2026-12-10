@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { FindingLine } from '../lib/findings.ts';
@@ -44,8 +44,9 @@ test('empty week → "None." sections', () => {
   assert.equal(md.match(/None\./g)?.length, 2);
 });
 
-test('script: rejects a non-Monday, writes the file for a Monday', () => {
+test('script: rejects a non-Monday, writes the file for a Monday', (t) => {
   const data = mkdtempSync(path.join(tmpdir(), 'af-weekly-'));
+  t.after(() => rmSync(data, { recursive: true, force: true }));
   const env = { ...process.env, AF_DATA_DIR: data, CLAUDE_CONFIG_DIR: path.join(data, 'no-claude') };
   const script = path.join(import.meta.dirname, '..', 'scripts', 'weekly-report.ts');
   assert.equal(spawnSync(process.execPath, [script, '--week', '2026-12-02'], { env, encoding: 'utf8' }).status, 2);

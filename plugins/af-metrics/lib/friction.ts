@@ -93,7 +93,7 @@ export function reviewPart(findings: FindingLine[], now: Date): string | null {
   const day = within(1);
   if (!day.length) return null;
   const n = { yes: 0, no: 0, false: 0, unknown: 0 };
-  for (const l of day) n[l.acted in n ? l.acted : 'unknown']++;
+  for (const l of day) n[Object.hasOwn(n, l.acted) ? l.acted : 'unknown']++;
   const outcome = [[n.yes, 'acted'], [n.no, 'not acted'], [n.false, 'false'], [n.unknown, 'open']]
     .filter(([c]) => c)
     .map(([c, label]) => `${label} ${c}`)
@@ -139,7 +139,7 @@ function weeklyNote(env: NodeJS.ProcessEnv, at: Date, start: DigestOptions['star
   const week = lastFinishedWeek(at);
   const file = weeklyReportPath(week, env);
   if (existsSync(file)) return null;
-  return (start ?? startWeeklyReport)(week, env) ? `weekly report for ${weekLabel(week)} → ${file}` : null;
+  return (start ?? startWeeklyReport)(week, env) ? `weekly report for ${weekLabel(week)} is being written → ${file}` : null;
 }
 
 /** SessionStart: the digest once per calendar day (UTC) per machine, only when non-zero; last week's report when missing. */
