@@ -10,7 +10,7 @@ The contracts below come from a friend's harness (generic-harness; ADR 0008, Lic
 
 | Step | Item | Where | Release | Done when |
 | --- | --- | --- | --- | --- |
-| 0.1 | herdr setup and checks (T15) | `docs/setup-wsl-herdr.md`, step 7 | — | checks 1–7 recorded in its results table |
+| 0.1 | herdr setup and checks (T15) — setup, checks 1, 2, 4, 4a **done 2026-12-11**; 6 open; 3, 5, 7 wait for step 3 | `docs/setup-wsl-herdr.md`, step 7 | — | checks 1–7 recorded in its results table |
 | 0.2 | Hook runtime extensions (§3) — **done 2026-12-09** | `shared/hook-runtime.ts`, `shared/harness-config.ts` → `af-controls`, `af-core`, `af-handoff` | `af-controls` 0.2.1, `af-core` 0.6.2, `af-handoff` 0.3.1 | tests for `block`, event log, `once`, herdr detection, config |
 | 0.3 | Friction log and daily digest (T1, §4) — **done 2026-12-09** | `af-metrics` (first hooks of the plugin) | `af-metrics` 0.6.0 | events appear for a deny, a degrade, a failed tool, a permission denial; one digest per day |
 | 0.4 | Git tree drift sensor (T2 / G11, §5) — **done 2026-12-09** | `af-controls` | `af-controls` 0.3.0 | a change made outside the session is reported once on the next prompt |
@@ -18,7 +18,7 @@ The contracts below come from a friend's harness (generic-harness; ADR 0008, Lic
 | 0.6 | Guard and case corpus (G7, T3, T4, §7) — **done 2026-12-09** | `af-controls`; built-in deny rules via `af-core` `setup` | `af-controls` 0.3.0 (released together with 0.4), `af-core` 0.7.0 | every rule has a deny case and an allow twin in `cases.jsonl`; `env-guard` cases pass unchanged |
 | 0.7 | LSP measurement (G2) — **paused 2026-12-09**, not on the critical path; 2026-12-10: `typescript-lsp` could not start on TypeScript 7, replaced by the `af-core` launcher (TS 7 native server, else `typescript-language-server`) | — | — | two weeks of sessions with `typescript-lsp` (installed 2026-12-09); type errors that still reach review are counted |
 | 1 | Response style (ADR 0006 §3, amended 2026-12-10) | `af-core` output style `i-have-adhd` (original text, forced while the plugin is on) | `af-core` minor | shipped 2026-12-10 on the branch; measured from transcripts after a few days of use |
-| 2 | Review in one session (ADR 0006 §2, §10) — **2a–2g done 2026-12-10 on the branch**, 2h open | `af-core` skill + `af-controls` `review-gate` + `af-metrics` finding log | minors | passes chosen from the diff; findings logged with class and acceptance |
+| 2 | Review in one session (ADR 0006 §2, §10) — **2a–2g done 2026-12-10 on the branch**, 2h done 2026-12-11 (§11a) | `af-core` skill + `af-controls` `review-gate` + `af-metrics` finding log | minors | passes chosen from the diff; findings logged with class and acceptance |
 | 3 | Lead and workers on herdr (§8, §9) | `af-core` (lead skill, worker script, `worker` template), `af-controls` (orchestration rules), `af-handoff` 0.4 (§11) | minors | one real task done end to end: brief → worker → review → commit → cleanup, with the ledger and a handoff in between |
 | Track | `ui-fidelity` (ADR 0007, G1) | separate | — | Figma side-panel experiment first |
 
@@ -279,3 +279,24 @@ What runs by itself today: rules, card and response style at every start; the gu
 - The worktree directory lives in one config key; the guard, the lead rules, the drift sensor and cleanup all read it.
 - Every enabled plugin, skill and MCP server is paid again in each worker; measure start tokens after adding anything (T13).
 - Hooks must print only the JSON shapes in §3 and always exit 0 on their own errors.
+- herdr refuses terminal names shaped like ids (`t1`, `t7`): name workers `w1`, `<type>-<name>`.
+- A pane opened in the herdr app is not an hc terminal: it has `HERDR_PANE_ID`, `HERDR_WORKSPACE_ID`, `HERDR_TAB_ID`, but no `HC_TERMINAL_ID`, so `hc get $HC_TERMINAL_ID` asks "which terminal?". The guard treats such a pane as a lead (2026-12-11). The `herdr.space` label of an hc terminal is not the app's workspace id (`w1`).
+- Claude in a new worktree stops at the "trust this folder" prompt before the task starts; the worker start (§8) has to answer it or pre-trust the worktree.
+- Plain `claude` in a pane loads the installed plugins, not this branch: until the release, start panes with `claude --plugin-dir <repo>/plugins`.
+
+## 13. Progress log (added 2026-12-11)
+
+Every step of this plan gets a line here in the same commit that finishes it: date, what was done, the commit, and any **deviation** from the plan with its reason. Work that is not in §1–§11a is written down here before it starts, as a deviation, with who asked for it. Newest last.
+
+| Date | Step | What | Commit | Deviation |
+| --- | --- | --- | --- | --- |
+| 2026-12-09 | 0.2–0.6 | Hook runtime, friction log, drift sensor, latency check, guard and case corpus | see CHANGELOG | — |
+| 2026-12-10 | 1 | Response style `i-have-adhd` as a forced output style | `b042690` | ADR 0006 §3 amended: original text instead of a condensed one |
+| 2026-12-10 | 2a–2g | Review in one session with the commit gate | `73466c0` | — |
+| 2026-12-10 | §11a | Automatic flow gaps: handoff part 1, review on `Stop`, registration offer, weekly report and digest, `validate` log | `98c3787`, `0eae661`, `3f217dc`, `c5cd66f`, `56ca18e` | §11a added to the plan on 2026-12-10 (principle 10) before step 3 |
+| 2026-12-10 | 0.7 | `af-core` TypeScript language server launcher | `671c319` | `typescript-lsp` failed on TS 7; replaced instead of measured |
+| 2026-12-11 | 2h / §11a | Plugin coherence check on plugin-set change | `78a0ca9` | — |
+| 2026-12-11 | — | Skill announce rule (`af-core` rule 8) | `7d848f5` | Not in the plan: found by the coherence check (superpowers vs our style); user chose "before any skill" |
+| 2026-12-11 | 0.1 | herdr checks 1, 2, 4, 4a run (results in `docs/setup-wsl-herdr.md`); doc command fixed (`t1` refused as a name, `<lead>` placeholder); guard `agent-in-herdr` covers herdr app panes | this commit | Guard fix not in the plan: check 4a showed app panes have no `HC_TERMINAL_ID` |
+
+Next, in plan order: check 6 (restore) by the user → step 3 (§8, §9). superpowers: kept until 2026-12-25, then `/af-metrics:plugin-audit`, useful parts ported to `af-core`, plugin removed (user's decision 2026-12-11).

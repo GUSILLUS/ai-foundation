@@ -265,6 +265,14 @@ export function herdrTerminal(env: NodeJS.ProcessEnv = process.env): string | un
 }
 
 /**
+ * The herdr app pane of this session, or undefined. A pane opened in the herdr window has
+ * HERDR_PANE_ID but no HC_TERMINAL_ID: it is not an hc terminal, so it has no parent and no labels.
+ */
+export function herdrPane(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  return env.HERDR_PANE_ID || undefined;
+}
+
+/**
  * Runs a tool without the session's herdr identity (HC_TERMINAL_ID, HC_SCOPE), so `hc` does not register
  * helper calls as the session's children. Never throws.
  */

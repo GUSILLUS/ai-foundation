@@ -70,7 +70,7 @@ export function runCase(hook: string, c: HookCase): CaseResult {
     mkdirSync(home, { recursive: true });
     mkdirSync(tmp, { recursive: true });
     const env: NodeJS.ProcessEnv = { ...process.env };
-    for (const k of Object.keys(env)) if (k.startsWith('HC_') || k === 'CLAUDE_CONFIG_DIR') delete env[k];
+    for (const k of Object.keys(env)) if (k.startsWith('HC_') || k.startsWith('HERDR_') || k === 'CLAUDE_CONFIG_DIR') delete env[k];
     Object.assign(env, {
       HOME: home,
       USERPROFILE: home,
