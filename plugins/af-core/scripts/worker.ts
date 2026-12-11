@@ -1,0 +1,59 @@
+#!/usr/bin/env node
+/**
+ * Lead and workers on herdr (docs/stage-3-plan.md §8, §9). Called by the lead as
+ * `node ${CLAUDE_PLUGIN_ROOT}/scripts/worker.ts <command> …`.
+ *
+ *   start --type <type> --name <name> --brief <file>
+ *       branch <type>/<name>, worktree <worktreeDir>/<repo>/<type>-<name>, then a herdr terminal running
+ *       the `worker` template with the brief; answers Claude's folder-trust prompt when it appears.
+ *
+ * Exit: 0 — done; 1 — refused (the reason is printed); 2 — bad flags.
+ */
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { parseArgs } from 'node:util';
+import { templatesDir } from '../lib/roles.ts';
+import { loadHarnessConfig } from '../lib/shared/harness-config.ts';
+import { herdrTerminal, runTool } from '../lib/shared/hook-runtime.ts';
+import { formatStart, startWorker, templateBody } from '../lib/worker.ts';
+
+const [command, ...rest] = process.argv.slice(2);
+
+if (command !== 'start') {
+  process.stderr.write('usage: worker.ts start --type <type> --name <name> --brief <file>\n');
+  process.exit(2);
+}
+
+let values: { type?: string; name?: string; brief?: string };
+try {
+  ({ values } = parseArgs({ args: rest, options: { type: { type: 'string' }, name: { type: 'string' }, brief: { type: 'string' } } }));
+} catch (e) {
+  process.stderr.write(`${(e as Error).message}\n`);
+  process.exit(2);
+}
+if (!values.type || !values.name || !values.brief) {
+  process.stderr.write('start needs --type, --name and --brief\n');
+  process.exit(2);
+}
+
+let standingPrompt: string | undefined;
+try {
+  standingPrompt = templateBody(readFileSync(path.join(templatesDir(), 'worker.md'), 'utf8'));
+} catch {
+  standingPrompt = undefined;
+}
+
+const result = startWorker(
+  {
+    type: values.type,
+    name: values.name,
+    brief: values.brief,
+    cwd: process.cwd(),
+    lead: herdrTerminal(),
+    worktreeDir: loadHarnessConfig().worktreeDir,
+    standingPrompt,
+  },
+  runTool,
+);
+process.stdout.write(formatStart(result));
+process.exit(result.ok ? 0 : 1);

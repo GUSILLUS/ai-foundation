@@ -33,6 +33,10 @@ export interface HarnessConfig {
     /** `--max-budget-usd` for one verify call. */
     verifyBudgetUsd: number;
   };
+  worker: {
+    /** Program line of the herdr `worker` template that `setup` writes (`claude`; `claude --plugin-dir <repo>/plugins` before a release). */
+    command: string;
+  };
   latency: { hotMs: number; otherMs: number };
   events: { maxBytes: number };
 }
@@ -108,6 +112,7 @@ export const DEFAULT_CONFIG: HarnessConfig = {
     agentInHerdr: false,
   },
   review: { gate: true, verifyModel: 'haiku', verifyBudgetUsd: 0.5 },
+  worker: { command: 'claude' },
   latency: { hotMs: 50, otherMs: 200 },
   events: { maxBytes: 1_048_576 },
 };

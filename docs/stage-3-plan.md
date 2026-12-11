@@ -19,7 +19,7 @@ The contracts below come from a friend's harness (generic-harness; ADR 0008, Lic
 | 0.7 | LSP measurement (G2) — **paused 2026-12-09**, not on the critical path; 2026-12-10: `typescript-lsp` could not start on TypeScript 7, replaced by the `af-core` launcher (TS 7 native server, else `typescript-language-server`) | — | — | two weeks of sessions with `typescript-lsp` (installed 2026-12-09); type errors that still reach review are counted |
 | 1 | Response style (ADR 0006 §3, amended 2026-12-10) | `af-core` output style `i-have-adhd` (original text, forced while the plugin is on) | `af-core` minor | shipped 2026-12-10 on the branch; measured from transcripts after a few days of use |
 | 2 | Review in one session (ADR 0006 §2, §10) — **2a–2g done 2026-12-10 on the branch**, 2h done 2026-12-11 (§11a) | `af-core` skill + `af-controls` `review-gate` + `af-metrics` finding log | minors | passes chosen from the diff; findings logged with class and acceptance |
-| 3 | Lead and workers on herdr (§8, §9) | `af-core` (lead skill, worker script, `worker` template), `af-controls` (orchestration rules), `af-handoff` 0.4 (§11) | minors | one real task done end to end: brief → worker → review → commit → cleanup, with the ledger and a handoff in between |
+| 3 | Lead and workers on herdr (§8, §9) — 3a (worker start) **done 2026-12-11**; 3b cleanup, 3c lead start and rules, 3d ledger, briefs and lead skill, 3e one real task | `af-core` (lead skill, worker script, `worker` template), `af-controls` (orchestration rules), `af-handoff` 0.4 (§11) | minors | one real task done end to end: brief → worker → review → commit → cleanup, with the ledger and a handoff in between |
 | Track | `ui-fidelity` (ADR 0007, G1) | separate | — | Figma side-panel experiment first |
 
 Every step: code + tests + `CHANGELOG.md` entry; a plugin whose files change gets a new version (the `versions` check enforces it).
@@ -37,6 +37,7 @@ Thresholds, paths and lists are config, not code: `~/ai-foundation-data/config/h
 | `guard.agentInHerdr` | `false` — on once lead and workers exist (step 3) | §7 |
 | `latency.hotMs` / `otherMs` | 50 / 200 | §6 |
 | `events.maxBytes` | 1048576 | §4 |
+| `worker.command` | `claude` — `claude --plugin-dir <repo>/plugins` before a release | `setup` writes it into the herdr `worker` template (§8) |
 
 ## 3. Hook runtime extensions (`shared/hook-runtime.ts`)
 
@@ -157,6 +158,8 @@ hc run --bg --rm --outlive-parent --name <name> --cwd <worktree>[/<same subfolde
   --label herdr.space=wt-<repo>-<type>-<name> --label herdr.tab=tb-<name> \
   worker "Read the brief <brief path> and do exactly that task."
 ```
+
+`af-core/scripts/worker.ts start --type <type> --name <name> --brief <file>` does both lines (step 3a). It passes `--parent <lead id>` explicitly, because helper calls run without `HC_TERMINAL_ID` (§3), and adds the label `harness.role=worker`. herdr does not put the task in the program's argv: it types the template body and the task into Claude once it is ready. When the folder-trust prompt appears, the script answers it from the screen and sends that first message again. A lead in a herdr app pane has no hc id, so the script refuses: workers would have nowhere to report.
 
 `--rm` removes the terminal when its Claude exits; `--outlive-parent` keeps workers alive across a lead handoff (§11). Never `--no-parent` or `--on <machine>` (the guard denies them). A read-only helper that edits nothing stays in the lead's own space as a new tab (`herdr.space` taken from `hc get $HC_TERMINAL_ID`) and needs no worktree. The lead tells me the worker name, branch, worktree and where it shows in herdr, then waits with `hc wait --children any` and keeps working meanwhile.
 
@@ -281,7 +284,7 @@ What runs by itself today: rules, card and response style at every start; the gu
 - Hooks must print only the JSON shapes in §3 and always exit 0 on their own errors.
 - herdr refuses terminal names shaped like ids (`t1`, `t7`): name workers `w1`, `<type>-<name>`.
 - A pane opened in the herdr app is not an hc terminal: it has `HERDR_PANE_ID`, `HERDR_WORKSPACE_ID`, `HERDR_TAB_ID`, but no `HC_TERMINAL_ID`, so `hc get $HC_TERMINAL_ID` asks "which terminal?". The guard treats such a pane as a lead (2026-12-11). The `herdr.space` label of an hc terminal is not the app's workspace id (`w1`).
-- Claude in a new worktree stops at the "trust this folder" prompt before the task starts; the worker start (§8) has to answer it or pre-trust the worktree.
+- Claude in a new worktree stops at the "trust this folder" prompt before the task starts, and the prompt swallows the template's first message. Claude stores trust for the main checkout, so worktrees of a repo already opened in Claude skip it; the worker start (§8) answers it otherwise and resends the message (2026-12-11).
 - Plain `claude` in a pane loads the installed plugins, not this branch: until the release, start panes with `claude --plugin-dir <repo>/plugins`.
 
 ## 13. Progress log (added 2026-12-11)
@@ -298,6 +301,7 @@ Every step of this plan gets a line here in the same commit that finishes it: da
 | 2026-12-11 | 2h / §11a | Plugin coherence check on plugin-set change | `78a0ca9` | — |
 | 2026-12-11 | — | Skill announce rule (`af-core` rule 8) | `7d848f5` | Not in the plan: found by the coherence check (superpowers vs our style); user chose "before any skill" |
 | 2026-12-11 | 0.1 | herdr checks 1, 2, 4, 4a run (results in `docs/setup-wsl-herdr.md`); doc command fixed (`t1` refused as a name, `<lead>` placeholder); guard `agent-in-herdr` covers herdr app panes | `ed2f610` | Guard fix not in the plan: check 4a showed app panes have no `HC_TERMINAL_ID` |
-| 2026-12-11 | 0.1 | Check 6 (restore) passed; herdr config gained `[session] resume_agents_on_restore = true`, missing since setup | this commit | — |
+| 2026-12-11 | 0.1 | Check 6 (restore) passed; herdr config gained `[session] resume_agents_on_restore = true`, missing since setup | `f7da85d` | — |
+| 2026-12-11 | 3a | Step 3 split into 3a–3e (see §1). 3a: `worker.ts start`, `worker` template in `af-core/templates/roles/`, `setup` writes it, config `worker.command`. Live check in a throwaway repo: worker started, trust prompt answered, task resent, file created, report reached the lead terminal | this commit | Found live: herdr types the task in after start (not argv), so the trust prompt swallowed it — resend added. Open for 3d: a worker's `git commit` meets the review gate, and the lead's review runs in another session |
 
 Next, in plan order: step 3 (§8, §9). superpowers: kept until 2026-12-25, then `/af-metrics:plugin-audit`, useful parts ported to `af-core`, plugin removed (user's decision 2026-12-11).

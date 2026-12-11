@@ -43,6 +43,18 @@ describe('check', () => {
   });
 });
 
+describe('herdr templates through the CLI', () => {
+  test('--templates-dir: check lists, --apply writes there', () => {
+    const dir = path.dirname(settingsFile({}));
+    const tpl = path.join(dir, 'templates');
+    const cli = (...a: string[]) => spawnSync(process.execPath, [CLI, '--config-dir', dir, '--templates-dir', tpl, ...a], { encoding: 'utf8' });
+    assert.match(cli().stdout, /\| `worker` \| missing \|/);
+    assert.ok(!existsSync(tpl));
+    assert.match(cli('--apply').stdout, /herdr templates written: worker/);
+    assert.match(readFileSync(path.join(tpl, 'worker.md'), 'utf8'), /^---\nname: worker\n/);
+  });
+});
+
 describe('apply', () => {
   test('writes only managed keys, keeps the rest, makes a backup', () => {
     const file = settingsFile({ env: { SECRET: SENTINEL }, cleanupPeriodDays: 30, theme: 'dark' });
@@ -104,6 +116,7 @@ describe('CLI', () => {
     assert.match(check.stdout, /3 setting\(s\) to apply/);
     assert.equal(JSON.parse(readFileSync(file, 'utf8')).cleanupPeriodDays, undefined);
     const apply = run('--config-dir', dir, '--apply');
+    assert.doesNotMatch(apply.stdout, /herdr templates/, 'a run for another Claude folder never writes the real herdr templates');
     assert.equal(apply.status, 0);
     assert.match(apply.stdout, /Applied: env\.CLAUDE_CODE_AUTO_COMPACT_WINDOW, cleanupPeriodDays, permissions\.deny \(\+\d+\)/);
     assert.match(run('--config-dir', dir).stdout, /All recommended settings are in place/);

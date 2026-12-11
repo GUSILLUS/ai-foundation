@@ -5,17 +5,24 @@
  *   (no flags)           check — print the table, write nothing
  *   --apply              write the recommended values (backup: settings.json.bak)
  *   --config-dir <dir>   Claude Code folder (default CLAUDE_CONFIG_DIR or ~/.claude)
+ *   --templates-dir <d>  herdr template folder (default ~/.config/herdr-core/templates); templates are checked
+ *                        only when this flag is given, or `hc` is installed and --config-dir is not
  *
  * Exit: 0 — done (or nothing to do); 1 — settings.json is invalid; 2 — bad flags.
  */
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
+import { applyRoles, checkRoles, formatRoles, templatesDir } from '../lib/roles.ts';
 import { applySettings, checkSettings, formatState } from '../lib/setup.ts';
+import { loadHarnessConfig } from '../lib/shared/harness-config.ts';
+import { runTool } from '../lib/shared/hook-runtime.ts';
 
-let values: { apply?: boolean; 'config-dir'?: string };
+let values: { apply?: boolean; 'config-dir'?: string; 'templates-dir'?: string };
 try {
-  ({ values } = parseArgs({ options: { apply: { type: 'boolean' }, 'config-dir': { type: 'string' } } }));
+  ({ values } = parseArgs({
+    options: { apply: { type: 'boolean' }, 'config-dir': { type: 'string' }, 'templates-dir': { type: 'string' } },
+  }));
 } catch (e) {
   process.stderr.write(`${(e as Error).message}\n`);
   process.exit(2);
@@ -23,11 +30,22 @@ try {
 
 const configDir = path.resolve(values['config-dir'] ?? process.env.CLAUDE_CONFIG_DIR ?? path.join(homedir(), '.claude'));
 const file = path.join(configDir, 'settings.json');
+// The real herdr folder only on a plain run: a run for another Claude folder (tests included) never touches it.
+const rolesDest = values['templates-dir']
+  ? path.resolve(values['templates-dir'])
+  : !values['config-dir'] && runTool('hc', ['--version']).ok
+    ? templatesDir()
+    : undefined;
+const workerCommand = loadHarnessConfig().worker.command;
 
 if (values.apply) {
   try {
     const changed = applySettings(file);
-    process.stdout.write(changed.length ? `Applied: ${changed.join(', ')}. Backup: settings.json.bak. Takes effect in the next session.\n` : 'Nothing to apply.\n');
+    process.stdout.write(changed.length ? `Applied: ${changed.join(', ')}. Backup: settings.json.bak. Takes effect in the next session.\n` : 'Nothing to apply in settings.json.\n');
+    if (rolesDest) {
+      const roles = applyRoles(rolesDest, workerCommand);
+      process.stdout.write(roles.length ? `herdr templates written: ${roles.join(', ')} (${rolesDest}).\n` : 'herdr templates already in place.\n');
+    }
   } catch (e) {
     process.stderr.write(`${(e as Error).message}\n`);
     process.exit(1);
@@ -35,5 +53,6 @@ if (values.apply) {
 } else {
   const state = checkSettings(file);
   process.stdout.write(formatState(state));
+  if (rolesDest) process.stdout.write('\n' + formatRoles(checkRoles(rolesDest, workerCommand), workerCommand));
   if (state.invalid) process.exit(1);
 }
