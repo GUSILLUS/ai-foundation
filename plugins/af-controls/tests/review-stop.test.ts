@@ -14,6 +14,7 @@ function setup() {
   const root = mkdtempSync(path.join(tmpdir(), 'af-rstop-'));
   const data = mkdtempSync(path.join(tmpdir(), 'af-rstop-data-'));
   const env: NodeJS.ProcessEnv = { ...process.env, AF_DATA_DIR: data, CLAUDE_PLUGIN_DATA: path.join(data, 'plugin') };
+  delete env.HC_TERMINAL_ID; // tests never ask the real herdr
   const git = (...args: string[]) =>
     execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd: root, encoding: 'utf8' });
   git('init', '-q', '-b', 'main');
@@ -96,6 +97,18 @@ describe('review trigger on Stop', () => {
     h({ hook_event_name: 'UserPromptSubmit', session_id: 's-2', cwd: root });
     writeFileSync(path.join(root, 'src', 'c.ts'), 'export const c = 1;\n');
     assert.equal(h({ hook_event_name: 'Stop', session_id: 's-2', cwd: root }).kind, 'block');
+  });
+
+  test('a worker session passes; the lookup runs only when it would block', () => {
+    let asked = 0;
+    const w = makeReviewStop(env, () => (asked++, true));
+    w({ hook_event_name: 'UserPromptSubmit', session_id: 's-w', cwd: root });
+    assert.deepEqual(w({ hook_event_name: 'Stop', session_id: 's-w', cwd: root }), { kind: 'pass' }, 'nothing changed');
+    assert.equal(asked, 0);
+    writeFileSync(path.join(root, 'src', 'w.ts'), 'export const w = 1;\n');
+    assert.deepEqual(w({ hook_event_name: 'Stop', session_id: 's-w', cwd: root }), { kind: 'pass' });
+    assert.equal(asked, 1);
+    rmSync(path.join(root, 'src', 'w.ts'));
   });
 
   test('switched off in config', () => {

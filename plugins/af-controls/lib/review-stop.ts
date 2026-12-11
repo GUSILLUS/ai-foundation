@@ -8,12 +8,15 @@
  * Once per tree and session: a tree already asked about, or differing from it only by level 0–1 changes, passes.
  *
  * `stop_hook_active`, `review.gate` off, no repo, no HEAD or any git or state error → pass.
+ * A worker session (stage-3-plan §8) passes: the lead reviews the worker's tree, the worker only reports. The herdr
+ * lookup runs last, only when the hook would otherwise block.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { loadHarnessConfig } from './shared/harness-config.ts';
-import type { HookInput, HookOutcome } from './shared/hook-runtime.ts';
+import { isWorker, terminalInfo } from './guard/herdr.ts';
+import { herdrTerminal, type HookInput, type HookOutcome } from './shared/hook-runtime.ts';
 import { levelOf, parseDiff, type Level } from './shared/review-diff.ts';
 import { currentBranch, diffTrees, headSha, repoRoot, worktreeTree } from './shared/review-git.ts';
 import { passedOrMinor, readRecord, recordPath } from './shared/review-record.ts';
@@ -72,7 +75,14 @@ export const reviewStopText = (level: number, reasons: string[], paths: string[]
   ].join('\n');
 };
 
-export function makeReviewStop(env: NodeJS.ProcessEnv = process.env) {
+/** This session is a herdr worker (has a parent or `harness.role=worker`); outside herdr or when hc fails → false. */
+export function workerSession(env: NodeJS.ProcessEnv): boolean {
+  const id = herdrTerminal(env);
+  const t = id ? terminalInfo(id, env) : undefined;
+  return t ? isWorker(t) : false;
+}
+
+export function makeReviewStop(env: NodeJS.ProcessEnv = process.env, inWorker: () => boolean = () => workerSession(env)) {
   return (input: HookInput): HookOutcome => {
     const event = input.hook_event_name;
     if (typeof input.cwd !== 'string' || !input.cwd || typeof input.session_id !== 'string' || !input.session_id) return { kind: 'pass' };
@@ -100,6 +110,7 @@ export function makeReviewStop(env: NodeJS.ProcessEnv = process.env) {
     const branch = currentBranch(root) ?? 'detached';
     const record = readRecord(recordPath(root, branch, env), branch);
     if (!record || passedOrMinor(root, record, tree)) return { kind: 'pass' };
+    if (inWorker()) return { kind: 'pass' };
     save(file, { start: tree, asked: [...state.asked, tree].slice(-5) });
     return { kind: 'block', reason: reviewStopText(level, reasons, paths) };
   };

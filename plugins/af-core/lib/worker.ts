@@ -118,7 +118,7 @@ export function startWorker(o: StartOptions, run: Run): StartResult {
     return {
       ok: false,
       reason:
-        'this session is not an hc terminal (no HC_TERMINAL_ID), so a worker would have nowhere to report. Start the lead with `hc run --bg --name <name> claude` (a pane opened in the herdr app is not an hc terminal).',
+        'this session is not an hc terminal (no HC_TERMINAL_ID), so a worker would have nowhere to report. Open the lead in a herdr-app terminal (a herdr TUI pane is not an hc terminal).',
     };
   const brief = path.resolve(o.cwd, o.brief);
   if (!existsSync(brief) || !statSync(brief).isFile()) return { ok: false, reason: `brief not found: ${brief}` };

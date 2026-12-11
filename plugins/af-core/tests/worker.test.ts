@@ -184,7 +184,7 @@ describe('start', () => {
     };
     assert.match(reason({ type: 'hotfix' }), /use one of/);
     assert.match(reason({ name: 't4' }), /terminal id/);
-    assert.match(reason({ lead: undefined as unknown as string }), /not an hc terminal/);
+    assert.match(reason({ lead: undefined as unknown as string }), /not an hc terminal[\s\S]*herdr-app terminal/);
     assert.match(reason({ brief: path.join(s.base, 'nope.md') }), /brief not found/);
     assert.match(reason({ cwd: s.base }), /not inside a git repository/);
     assert.match(reason({}, setup({ templates: [] }).run), /setup/);
@@ -206,6 +206,7 @@ describe('role templates', () => {
     assert.equal(c!.status, 'missing');
     assert.match(c!.wanted, /^---\nname: worker\ndescription: .+\ncommand: claude\n---\n/);
     assert.match(c!.wanted, /Review passed/);
+    assert.match(c!.wanted, /commit exactly what is staged/);
     assert.match(c!.wanted, /hc send <parent>/);
     assert.match(c!.wanted, /Do not start agents/);
   });

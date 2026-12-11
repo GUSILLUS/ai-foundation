@@ -2,7 +2,7 @@
 name: review
 description: AI Foundation review of staged changes before a commit — passes chosen from the diff (requirements, code, security), residue check, a cheaper model verifying findings, at most three rounds; records the result so the commit gate lets the reviewed tree through.
 when_to_use: When the commit gate (af-controls review-gate) denies a commit, when the user asks to review changes before committing, or after finishing a task in single-session work. Not for reviewing a GitHub PR or someone else's branch.
-argument-hint: "[--intent <brief, plan, spec or handoff path>]"
+argument-hint: "[--intent <brief, plan, spec or handoff path>] [--cwd <worker worktree>]"
 allowed-tools:
   - Bash(node ${CLAUDE_PLUGIN_ROOT}/scripts/review.ts *)
   - Bash(git diff *)
@@ -37,5 +37,7 @@ Review is part of the AI Foundation flow (ADR 0003, ADR 0006 §2): it runs on ex
 9. **Next:**
    - Open `Important` findings: fix them, `git add`, run `/af-core:review` again (the next round marks findings whose lines changed as fixed). A finding that is wrong: `review.ts verdict <id> false --note "<why>"`; one the user decides not to fix: `verdict <id> wontfix --note "<their words>"`.
    - No open `Important` findings: `node ${CLAUDE_PLUGIN_ROOT}/scripts/review.ts pass`, then commit without `-a` or paths. Changing what is staged after `pass` needs another round.
+
+**A worker's worktree (lead).** Stage the worker's changes first (`git -C <worktree> add -A`), then run `/af-core:review --cwd <worktree> --intent <brief>`. Every later `review.ts` call of this round (`add`, `verify`, `pass`, `verdict`, `show`) carries the same `--cwd <worktree>`, and `git diff`/`git show` run as `git -C <worktree> …`. The record lands where the worker's commit gate reads it; after `pass`, send the worker "Review passed" and nothing else changes in that worktree before its commit.
 
 `review.ts show` lists this branch's rounds and findings. Records live in the project's data folder (`reviews/`), never in the repository; the finding log (`metrics/findings.jsonl`) keeps only pass, rule, class, severity, round and whether the finding was acted on.
