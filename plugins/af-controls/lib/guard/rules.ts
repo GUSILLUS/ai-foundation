@@ -5,7 +5,7 @@
 import { readFileSync } from 'node:fs';
 import { expandHome, loadHarnessConfig } from '../shared/harness-config.ts';
 import type { HarnessConfig } from '../shared/harness-config.ts';
-import { herdrPane, herdrTerminal } from '../shared/hook-runtime.ts';
+import { herdrTerminal } from '../shared/hook-runtime.ts';
 import { MANAGED_KEYS } from '../shared/managed-settings.ts';
 import { dataDir } from '../shared/project-registry.ts';
 import { isWorker, terminalInfo, type TerminalInfo } from './herdr.ts';
@@ -484,14 +484,12 @@ export const hcSend: Rule = (call) => {
 
 export const agentInHerdr: Rule = (call) => {
   if (call.tool !== 'Agent' || !call.config.guard.agentInHerdr) return null;
-  if (herdrTerminal(call.env)) {
-    const t = call.terminal();
-    if (!t) return { degrade: 'agent-in-herdr: could not read this terminal from herdr' };
-    if (isWorker(t)) return null;
-  } else if (!herdrPane(call.env)) {
-    return null;
-  }
-  // An hc terminal without a parent, or a pane the user opened in the herdr app: a lead.
+  // Only hc terminals (herdr-app terminals, `hc run`) take part; a herdr TUI pane has no hc id and is a plain session.
+  if (!herdrTerminal(call.env)) return null;
+  const t = call.terminal();
+  if (!t) return { degrade: 'agent-in-herdr: could not read this terminal from herdr' };
+  if (isWorker(t)) return null;
+  // An hc terminal without a parent: a lead.
   return {
     rule: 'agent-in-herdr',
     reason: 'agent-in-herdr: in a herdr lead session work goes to visible terminals, not hidden subagents. For a change: a worktree and `hc run --bg --rm --outlive-parent … worker "<task>"`; for a read-only look: `hc run --bg --rm --name <n> --label herdr.space=<this space> --label herdr.tab=tb-<n> scout "<question>"`.',

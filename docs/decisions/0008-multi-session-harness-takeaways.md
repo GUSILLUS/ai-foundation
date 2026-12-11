@@ -233,7 +233,7 @@ Done 2026-12-09; steps and results — `docs/setup-wsl-herdr.md`. What was settl
 | Git credentials | One credential helper for WSL (e.g. the Windows Git Credential Manager used from WSL); no tokens in files |
 | Browser checks | Playwright runs inside WSL (headless; headed through WSLg when I need to watch); the Figma page in Playwright (ADR 0007, G1) uses a per-client browser profile in WSL — setup step 6, still open |
 | Claude Code | Installed inside WSL with the native installer; `setup` applied, plugins from the marketplace, the lean profile (T13); the Windows install stays for native work |
-| herdr UI | The TUI in Windows Terminal; the desktop app through WSLg only if it adds something |
+| herdr UI | The TUI in Windows Terminal; the desktop app through WSLg only if it adds something. **Changed 2026-12-11:** the desktop app (`herdr-app`, through WSLg) is where leads run — its terminals are hc terminals, TUI panes are not, so a lead in the TUI has no hc id for workers to report to (`docs/stage-3-plan.md` §12) |
 
 ## Amendments
 
