@@ -220,6 +220,8 @@ describe('hook as a process', () => {
     assert.match(out.hookSpecificOutput.additionalContext, /AI Foundation — working rules/);
     // A bare slash command has no words to take the language from: fallback, never the card's language.
     assert.match(out.hookSpecificOutput.additionalContext, /bare slash command\) — their previous message's language, otherwise English\. Never infer it from the card/);
+    // The response style forbids preambles; starting any skill (ours or third-party) is the one exception.
+    assert.match(out.hookSpecificOutput.additionalContext, /When starting any skill, ours or third-party, open with one line: "Using <skill> to <purpose>"/);
   });
 
   test('broken input — degradation, exit 0', () => {
