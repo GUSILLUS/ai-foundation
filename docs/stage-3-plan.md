@@ -10,7 +10,7 @@ The contracts below come from a friend's harness (generic-harness; ADR 0008, Lic
 
 | Step | Item | Where | Release | Done when |
 | --- | --- | --- | --- | --- |
-| 0.1 | herdr setup and checks (T15) — setup, checks 1, 2, 4, 4a **done 2026-12-11**; 6 open; 3, 5, 7 wait for step 3 | `docs/setup-wsl-herdr.md`, step 7 | — | checks 1–7 recorded in its results table |
+| 0.1 | herdr setup and checks (T15) — setup, checks 1, 2, 4, 4a, 6 **done 2026-12-11**; 3, 5, 7 run with step 3 | `docs/setup-wsl-herdr.md`, step 7 | — | checks 1–7 recorded in its results table |
 | 0.2 | Hook runtime extensions (§3) — **done 2026-12-09** | `shared/hook-runtime.ts`, `shared/harness-config.ts` → `af-controls`, `af-core`, `af-handoff` | `af-controls` 0.2.1, `af-core` 0.6.2, `af-handoff` 0.3.1 | tests for `block`, event log, `once`, herdr detection, config |
 | 0.3 | Friction log and daily digest (T1, §4) — **done 2026-12-09** | `af-metrics` (first hooks of the plugin) | `af-metrics` 0.6.0 | events appear for a deny, a degrade, a failed tool, a permission denial; one digest per day |
 | 0.4 | Git tree drift sensor (T2 / G11, §5) — **done 2026-12-09** | `af-controls` | `af-controls` 0.3.0 | a change made outside the session is reported once on the next prompt |
@@ -297,6 +297,7 @@ Every step of this plan gets a line here in the same commit that finishes it: da
 | 2026-12-10 | 0.7 | `af-core` TypeScript language server launcher | `671c319` | `typescript-lsp` failed on TS 7; replaced instead of measured |
 | 2026-12-11 | 2h / §11a | Plugin coherence check on plugin-set change | `78a0ca9` | — |
 | 2026-12-11 | — | Skill announce rule (`af-core` rule 8) | `7d848f5` | Not in the plan: found by the coherence check (superpowers vs our style); user chose "before any skill" |
-| 2026-12-11 | 0.1 | herdr checks 1, 2, 4, 4a run (results in `docs/setup-wsl-herdr.md`); doc command fixed (`t1` refused as a name, `<lead>` placeholder); guard `agent-in-herdr` covers herdr app panes | this commit | Guard fix not in the plan: check 4a showed app panes have no `HC_TERMINAL_ID` |
+| 2026-12-11 | 0.1 | herdr checks 1, 2, 4, 4a run (results in `docs/setup-wsl-herdr.md`); doc command fixed (`t1` refused as a name, `<lead>` placeholder); guard `agent-in-herdr` covers herdr app panes | `ed2f610` | Guard fix not in the plan: check 4a showed app panes have no `HC_TERMINAL_ID` |
+| 2026-12-11 | 0.1 | Check 6 (restore) passed; herdr config gained `[session] resume_agents_on_restore = true`, missing since setup | this commit | — |
 
-Next, in plan order: check 6 (restore) by the user → step 3 (§8, §9). superpowers: kept until 2026-12-25, then `/af-metrics:plugin-audit`, useful parts ported to `af-core`, plugin removed (user's decision 2026-12-11).
+Next, in plan order: step 3 (§8, §9). superpowers: kept until 2026-12-25, then `/af-metrics:plugin-audit`, useful parts ported to `af-core`, plugin removed (user's decision 2026-12-11).
