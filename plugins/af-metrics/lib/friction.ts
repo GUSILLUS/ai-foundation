@@ -13,6 +13,7 @@ import path from 'node:path';
 import { eventsPath, logEvent, shortSession, sweepState } from './shared/hook-runtime.ts';
 import type { HookEvent, HookInput, HookOutcome } from './shared/hook-runtime.ts';
 import { acceptance, readFindings, type FindingLine } from './findings.ts';
+import { coherenceNote, type StartCheck } from './coherence.ts';
 import { lastFinishedWeek, startWeeklyReport, weeklyReportPath } from './weekly.ts';
 import { weekLabel } from './report.ts';
 
@@ -129,6 +130,8 @@ function digestMarker(env: NodeJS.ProcessEnv): string {
 export interface DigestOptions {
   /** Starts the weekly report in the background (tests replace it). */
   startWeekly?: (week: string, env: NodeJS.ProcessEnv) => boolean;
+  /** Starts the plugin coherence check in the background (tests replace it). */
+  startCoherence?: StartCheck;
 }
 
 /**
@@ -142,16 +145,21 @@ function weeklyNote(env: NodeJS.ProcessEnv, at: Date, start: DigestOptions['star
   return (start ?? startWeeklyReport)(week, env) ? `weekly report for ${weekLabel(week)} is being written → ${file}` : null;
 }
 
-/** SessionStart: the digest once per calendar day (UTC) per machine, only when non-zero; last week's report when missing. */
+/**
+ * SessionStart: the plugin coherence check on every start (lib/coherence.ts); the digest once per calendar
+ * day (UTC) per machine, only when non-zero; last week's report when missing.
+ */
 export function makeDigestHandler(env: NodeJS.ProcessEnv = process.env, now: () => Date = () => new Date(), opts: DigestOptions = {}) {
   return (_input: HookInput): HookOutcome => {
     const at = now();
+    const coherence = coherenceNote(env, at, opts.startCoherence);
+    const only = (): HookOutcome => (coherence ? { kind: 'context', text: '', notice: coherence } : { kind: 'pass' });
     const day = at.toISOString().slice(0, 10);
     const marker = digestMarker(env);
     try {
-      if (existsSync(marker) && readFileSync(marker, 'utf8').trim() === day) return { kind: 'pass' };
+      if (existsSync(marker) && readFileSync(marker, 'utf8').trim() === day) return only();
     } catch {
-      return { kind: 'pass' };
+      return only();
     }
     sweepState(env);
     try {
@@ -160,7 +168,7 @@ export function makeDigestHandler(env: NodeJS.ProcessEnv = process.env, now: () 
     } catch {
       // without a marker the digest may repeat today; harmless
     }
-    const notice = [digestLine(readEvents(env), at, readFindings(env)), weeklyNote(env, at, opts.startWeekly)].filter(Boolean).join(' · ');
+    const notice = [digestLine(readEvents(env), at, readFindings(env)), weeklyNote(env, at, opts.startWeekly), coherence].filter(Boolean).join(' · ');
     return notice ? { kind: 'context', text: '', notice } : { kind: 'pass' };
   };
 }

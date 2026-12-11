@@ -11,7 +11,7 @@ import type { HookEvent } from '../lib/shared/hook-runtime.ts';
 const HOOKS = path.join(import.meta.dirname, '..', 'hooks');
 const tempEnv = (): NodeJS.ProcessEnv => {
   const dir = mkdtempSync(path.join(tmpdir(), 'af-friction-'));
-  return { AF_DATA_DIR: path.join(dir, 'data'), CLAUDE_PLUGIN_DATA: path.join(dir, 'plugin') };
+  return { AF_DATA_DIR: path.join(dir, 'data'), CLAUDE_PLUGIN_DATA: path.join(dir, 'plugin'), CLAUDE_CONFIG_DIR: path.join(dir, 'no-claude') };
 };
 const eventsOf = (env: NodeJS.ProcessEnv) => {
   const file = path.join(env.AF_DATA_DIR!, 'metrics', 'events.jsonl');
