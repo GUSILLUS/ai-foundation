@@ -11,6 +11,7 @@ export const SESSION_START_LIMIT = 10_000;
  */
 export const SESSION_START_PARTS = [
   { file: 'plugins/af-core/context/global-rules.md', limit: 2_000, what: 'global rules' },
+  { file: 'plugins/af-core/context/lead-rules.md', limit: 2_000, what: 'lead rules (herdr lead only)' },
   { file: 'plugins/af-core/templates/context.md', limit: 6_000, what: 'project card template' },
 ] as const;
 

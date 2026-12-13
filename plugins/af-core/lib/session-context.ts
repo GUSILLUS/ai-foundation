@@ -49,13 +49,15 @@ export function truncateCard(text: string, limit = CARD_LIMIT): { text: string; 
 
 export interface BuildOptions {
   rules: string;
+  /** Lead rules and start housekeeping (lib/lead.ts) — right after the rules, before the card, which is cut to fit. */
+  lead?: string;
   env?: NodeJS.ProcessEnv;
 }
 
 export function buildSessionContext(input: HookInput, opts: BuildOptions): HookOutcome {
   const rules = opts.rules.trim();
   const dir = dataDir(opts.env);
-  const parts = [rules];
+  const parts = [rules, opts.lead?.trim() ?? ''];
   const finish = (notice?: string): HookOutcome => {
     let text = parts.filter(Boolean).join('\n\n');
     if (text.length > SESSION_START_LIMIT) text = text.slice(0, SESSION_START_LIMIT - 1) + '…';
@@ -94,8 +96,12 @@ export function buildSessionContext(input: HookInput, opts: BuildOptions): HookO
     parts.push(`# Project ${client}/${project}\n\nNo project card yet (${cardFile}). ${knowledge}.`);
     return finish(`no project card for ${client}/${project} yet`);
   }
-  const card = truncateCard(readFileSync(cardFile, 'utf8').replace(/^﻿/, '').trim());
-  const note = card.truncated ? `\n\n_(Card cut to ${CARD_LIMIT} characters; full card — ${cardFile}.)_` : '';
+  // The card gives way to the rules and the lead section: the whole context stays within the SessionStart limit.
+  const used = parts.filter(Boolean).join('\n\n').length;
+  const header = `# Project ${client}/${project}\n\n`.length + knowledge.length + 200;
+  const limit = Math.max(1_000, Math.min(CARD_LIMIT, SESSION_START_LIMIT - used - header));
+  const card = truncateCard(readFileSync(cardFile, 'utf8').replace(/^\uFEFF/, '').trim(), limit);
+  const note = card.truncated ? `\n\n_(Card cut to ${limit} characters; full card — ${cardFile}.)_` : '';
   parts.push(`# Project ${client}/${project}\n\n${card.text}${note}\n\n${knowledge}.`);
-  return finish(card.truncated ? `card ${client}/${project} is longer than ${CARD_LIMIT} characters — cut` : undefined);
+  return finish(card.truncated ? `card ${client}/${project} is longer than ${limit} characters — cut` : undefined);
 }
