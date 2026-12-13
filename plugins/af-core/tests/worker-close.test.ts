@@ -1,0 +1,212 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { after, describe, test } from 'node:test';
+import { closeWorker, removeWorker, transcriptDir, transcriptVerdict, worktreeOf } from '../lib/worker-close.ts';
+import { runTool } from '../lib/shared/hook-runtime.ts';
+import type { Run } from '../lib/worker.ts';
+
+const tmp = mkdtempSync(path.join(tmpdir(), 'af-wclose-'));
+after(() => rmSync(tmp, { recursive: true, force: true }));
+
+type Line = { role: 'user' | 'assistant' | 'tool'; text?: string; at: string; meta?: boolean };
+const jsonl = (lines: Line[]) =>
+  lines
+    .map((l) =>
+      JSON.stringify(
+        l.role === 'tool'
+          ? { type: 'user', timestamp: l.at, toolUseResult: {}, message: { content: [{ type: 'tool_result', content: 'x' }] } }
+          : l.role === 'assistant'
+            ? { type: 'assistant', timestamp: l.at, message: { content: [{ type: 'text', text: l.text ?? 'ok' }] } }
+            : { type: 'user', timestamp: l.at, ...(l.meta ? { isMeta: true } : {}), message: { content: l.text ?? '' } },
+      ),
+    )
+    .join('\n') + '\n';
+
+function transcripts(files: Record<string, Line[]>): string {
+  const dir = mkdtempSync(path.join(tmp, 'tr-'));
+  for (const [name, lines] of Object.entries(files)) writeFileSync(path.join(dir, `${name}.jsonl`), jsonl(lines));
+  return dir;
+}
+
+const T = (m: number) => new Date(Date.UTC(2026, 11, 13, 10, m)).toISOString();
+const passed: Line[] = [
+  { role: 'user', text: 'Read the brief /b.md and do exactly that task.', at: T(0) },
+  { role: 'assistant', at: T(1) },
+  { role: 'user', text: 'Review passed. Commit.', at: T(5) },
+  { role: 'tool', at: T(6) },
+  { role: 'assistant', at: T(7) },
+];
+
+describe('transcriptVerdict', () => {
+  test('closes after "Review passed" with only tool results and meta entries after it', () => {
+    assert.deepEqual(transcriptVerdict(transcripts({ a: [...passed, { role: 'user', text: '<x>', at: T(8), meta: true }] })), { ok: true });
+  });
+  test('refuses without a "Review passed" message', () => {
+    const v = transcriptVerdict(transcripts({ a: passed.filter((l) => !l.text?.includes('Review passed')) }));
+    assert.equal(v.ok, false);
+    assert.match((v as { reason: string }).reason, /no "Review passed"/);
+  });
+  test('the template text mentioning "Review passed" is not the lead\'s message', () => {
+    const first: Line = { role: 'user', text: '5. Do not commit until the lead sends a message starting with "Review passed".\n\nRead the brief /b.md.', at: T(0) };
+    const v = transcriptVerdict(transcripts({ a: [first, { role: 'assistant', at: T(1) }] }));
+    assert.match((v as { reason: string }).reason, /no "Review passed"/);
+  });
+  test('refuses when a message went in after it', () => {
+    const v = transcriptVerdict(transcripts({ a: [...passed, { role: 'user', text: 'also fix the header', at: T(9) }] }));
+    assert.match((v as { reason: string }).reason, /1 message\(s\) went into it after/);
+  });
+  test('the last "Review passed" counts', () => {
+    const more: Line[] = [...passed, { role: 'user', text: 'one more fix', at: T(9) }, { role: 'user', text: 'Review passed again', at: T(12) }];
+    assert.deepEqual(transcriptVerdict(transcripts({ a: more })), { ok: true });
+  });
+  test('refuses when Claude was started again after it', () => {
+    const v = transcriptVerdict(transcripts({ a: passed, b: [{ role: 'user', text: 'hi', at: T(20) }] }));
+    assert.match((v as { reason: string }).reason, /started again/);
+  });
+  test('an older session in the same folder does not matter', () => {
+    assert.deepEqual(transcriptVerdict(transcripts({ a: passed, old: [{ role: 'user', text: 'x', at: T(-30) }] })), { ok: true });
+  });
+  test('missing folder: refuses', () => assert.equal(transcriptVerdict(path.join(tmp, 'nope')).ok, false));
+  test('transcriptDir encodes like Claude', () => assert.equal(transcriptDir('/c', '/home/u/.herdr/wt/shop/fix-a'), path.join('/c', 'projects', '-home-u--herdr-wt-shop-fix-a')));
+});
+
+test('worktreeOf', () => {
+  const p = 'worktree /r\nHEAD 1\nbranch refs/heads/main\n\nworktree /w/fix-a\nHEAD 2\nbranch refs/heads/fix/a\n';
+  assert.equal(worktreeOf(p, 'fix/a'), '/w/fix-a');
+  assert.equal(worktreeOf(p, 'fix/b'), undefined);
+});
+
+interface Term {
+  address: string;
+  name?: string;
+  sub?: string;
+  parent?: string | null;
+  template?: string | null;
+  rm?: boolean;
+  state?: string;
+  status?: unknown;
+}
+
+/** A repo with a merged worker branch in a linked worktree, a fake hc and a Claude folder. */
+function setup(o: { terms?: (wt: string) => Term[]; lines?: Line[]; merged?: boolean; dirty?: boolean; hcDown?: boolean } = {}) {
+  const base = mkdtempSync(path.join(tmp, 'case-'));
+  const root = path.join(base, 'shop');
+  mkdirSync(root);
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8' });
+  git(root, 'init', '-q', '-b', 'main');
+  writeFileSync(path.join(root, 'a.ts'), 'a\n');
+  git(root, 'add', '.');
+  git(root, 'commit', '-q', '-m', 'init');
+  const wt = path.join(base, 'wt', 'shop', 'fix-a');
+  git(root, 'worktree', 'add', '-q', '-b', 'fix/a', wt);
+  writeFileSync(path.join(wt, 'b.ts'), 'b\n');
+  git(wt, 'add', '.');
+  git(wt, 'commit', '-q', '-m', 'b');
+  if (o.merged !== false) git(root, 'merge', '-q', '--ff-only', 'fix/a');
+  if (o.dirty) writeFileSync(path.join(wt, 'c.ts'), 'c\n');
+  const claudeDir = path.join(base, 'claude');
+  const terms = new Map((o.terms ? o.terms(wt) : [{ address: 't9', name: 'a', parent: 't3', template: 'worker', rm: true }]).map((t) => [t.address, { state: 'live', ...t }]));
+  for (const t of terms.values()) {
+    const dir = transcriptDir(claudeDir, path.join(wt, t.sub ?? ''));
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, 's1.jsonl'), jsonl(o.lines ?? passed));
+  }
+  const calls: string[][] = [];
+  const run: Run = (cmd, args, opts) => {
+    if (cmd !== 'hc') return runTool(cmd, args, opts);
+    calls.push(args);
+    if (o.hcDown) return { ok: false };
+    const out = (v: unknown) => ({ ok: true as const, stdout: JSON.stringify(v) });
+    const t = terms.get(args[1] ?? '');
+    switch (args[0]) {
+      case 'ls':
+        return out({ terminals: [...terms.values()].map((x) => ({ address: x.address, cwd: path.join(wt, x.sub ?? ''), state: x.state })).concat([{ address: 't1', cwd: root, state: 'live' }]) });
+      case 'get':
+        return t ? out({ address: t.address, name: t.name, parent: t.parent ?? null, template: t.template ?? null, rm: t.rm ?? false, state: t.state, status: t.status ?? null }) : out({ error: { kind: 'not_found' } });
+      case 'kill':
+        if (t) t.state = 'finished';
+        if (t?.rm) terms.delete(t.address);
+        return out({});
+      case 'rm':
+        if (!t) return out({ error: { kind: 'not_found' } });
+        terms.delete(t.address);
+        return out({});
+      default:
+        return out({});
+    }
+  };
+  return { root, wt, claudeDir, run, calls, terms, git };
+}
+
+describe('close', () => {
+  test('ends a reviewed worker; worktree and branch stay; a hand-opened terminal is left', () => {
+    const s = setup({ terms: () => [{ address: 't9', name: 'a', parent: 't3', template: 'worker', rm: true }, { address: 't5', name: 'mine' }] });
+    const r = closeWorker({ branch: 'fix/a', cwd: s.root, claudeDir: s.claudeDir }, s.run);
+    assert.ok(r.ok, JSON.stringify(r));
+    assert.deepEqual(r.closed.map((t) => t.address), ['t9']);
+    assert.deepEqual(r.left.map((t) => t.address), ['t5']);
+    assert.ok(s.calls.some((c) => c.join(' ') === 'keep t9 --off --json'));
+    assert.ok(s.calls.some((c) => c[0] === 'kill' && c[1] === 't9'));
+    assert.ok(!s.calls.some((c) => c[1] === 't5' && c[0] !== 'get'), 'hand-opened untouched');
+    assert.ok(!s.calls.some((c) => c[1] === 't1' && c[0] !== 'get'), 'lead in the main checkout untouched');
+    assert.ok(existsSync(s.wt));
+  });
+  test('refuses while the worker is working or blocked', () => {
+    for (const state of ['working', 'blocked']) {
+      const s = setup({ terms: () => [{ address: 't9', parent: 't3', status: { state } }] });
+      const r = closeWorker({ branch: 'fix/a', cwd: s.root, claudeDir: s.claudeDir }, s.run);
+      assert.match((r as { reason: string }).reason, new RegExp(`is ${state}`));
+      assert.ok(!s.calls.some((c) => c[0] === 'kill'));
+    }
+  });
+  test('refuses after a message following "Review passed"; checks the subfolder the worker runs in', () => {
+    const s = setup({ terms: () => [{ address: 't9', parent: 't3', sub: '' }], lines: [...passed, { role: 'user', text: 'x', at: T(9) }] });
+    const r = closeWorker({ branch: 'fix/a', cwd: s.root, claudeDir: s.claudeDir }, s.run);
+    assert.match((r as { reason: string }).reason, /went into it after/);
+    assert.ok(!s.calls.some((c) => c[0] === 'kill'));
+  });
+  test('refuses when herdr does not answer, for the main checkout and an unknown branch', () => {
+    const gone = setup({ terms: () => [{ address: 't9', parent: 't3' }] });
+    const raced: Run = (c, a, o) => (c === 'hc' && a[0] === 'get' ? { ok: true, stdout: JSON.stringify({ error: { kind: 'not_found' } }) } : gone.run(c, a, o));
+    const r0 = closeWorker({ branch: 'fix/a', cwd: gone.root, claudeDir: gone.claudeDir }, raced);
+    assert.ok(r0.ok && r0.closed.length === 0, 'a terminal gone since hc ls is skipped');
+    const s = setup({ hcDown: true });
+    assert.match((closeWorker({ branch: 'fix/a', cwd: s.root, claudeDir: s.claudeDir }, s.run) as { reason: string }).reason, /herdr did not answer/);
+    assert.match((closeWorker({ branch: 'main', cwd: s.root, claudeDir: s.claudeDir }, s.run) as { reason: string }).reason, /main checkout/);
+    assert.match((closeWorker({ branch: 'fix/z', cwd: s.root, claudeDir: s.claudeDir }, s.run) as { reason: string }).reason, /no linked worktree/);
+  });
+});
+
+describe('remove', () => {
+  test('a merged, clean worker: terminals closed, worktree and branch deleted', () => {
+    const s = setup();
+    const r = removeWorker({ branch: 'fix/a', cwd: s.root, claudeDir: s.claudeDir }, s.run);
+    assert.ok(r.ok, JSON.stringify(r));
+    assert.ok(!existsSync(s.wt));
+    assert.equal(s.git(s.root, 'branch', '--list', 'fix/a').trim(), '');
+    assert.ok(s.calls.some((c) => c[0] === 'kill' && c[1] === 't9'));
+  });
+  test('refuses an unmerged branch and a dirty worktree before touching any terminal', () => {
+    for (const [o, re] of [[{ merged: false }, /not merged/], [{ dirty: true }, /uncommitted changes/]] as const) {
+      const s = setup(o);
+      const r = removeWorker({ branch: 'fix/a', cwd: s.root, claudeDir: s.claudeDir }, s.run);
+      assert.match((r as { reason: string }).reason, re);
+      assert.equal(s.calls.length, 0);
+      assert.ok(existsSync(s.wt));
+    }
+  });
+  test('refuses while a hand-opened terminal runs in the worktree; nothing removed', () => {
+    const s = setup({ terms: () => [{ address: 't5', name: 'mine' }] });
+    const r = removeWorker({ branch: 'fix/a', cwd: s.root, claudeDir: s.claudeDir }, s.run);
+    assert.match((r as { reason: string }).reason, /opened by hand/);
+    assert.ok(existsSync(s.wt));
+  });
+  test('refuses a missing branch', () => {
+    const s = setup();
+    assert.match((removeWorker({ branch: 'fix/z', cwd: s.root, claudeDir: s.claudeDir }, s.run) as { reason: string }).reason, /does not exist/);
+  });
+});

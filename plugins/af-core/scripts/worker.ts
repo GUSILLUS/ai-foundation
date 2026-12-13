@@ -6,6 +6,11 @@
  *   start --type <type> --name <name> --brief <file>
  *       branch <type>/<name>, worktree <worktreeDir>/<repo>/<type>-<name>, then a herdr terminal running
  *       the `worker` template with the brief; answers Claude's folder-trust prompt when it appears.
+ *   close <branch>
+ *       ends the herdr terminals started in the branch's worktree (after "Review passed", none working);
+ *       worktree and branch stay. Terminals opened by hand are left and listed.
+ *   remove <branch>
+ *       close, then `git worktree remove` and `git branch -d`; only for a merged branch with a clean worktree.
  *
  * Exit: 0 — done; 1 — refused (the reason is printed); 2 — bad flags.
  */
@@ -15,12 +20,25 @@ import { parseArgs } from 'node:util';
 import { templatesDir } from '../lib/roles.ts';
 import { loadHarnessConfig } from '../lib/shared/harness-config.ts';
 import { herdrTerminal, runTool } from '../lib/shared/hook-runtime.ts';
+import { closeWorker, defaultClaudeDir, formatCleanup, removeWorker } from '../lib/worker-close.ts';
 import { formatStart, startWorker, templateBody } from '../lib/worker.ts';
 
+const USAGE = 'usage: worker.ts start --type <type> --name <name> --brief <file> | close <branch> | remove <branch>\n';
 const [command, ...rest] = process.argv.slice(2);
 
+if (command === 'close' || command === 'remove') {
+  if (rest.length !== 1 || !rest[0] || rest[0].startsWith('-')) {
+    process.stderr.write(USAGE);
+    process.exit(2);
+  }
+  const o = { branch: rest[0], cwd: process.cwd(), claudeDir: defaultClaudeDir() };
+  const r = command === 'close' ? closeWorker(o, runTool) : removeWorker(o, runTool);
+  process.stdout.write(formatCleanup(command, o.branch, r));
+  process.exit(r.ok ? 0 : 1);
+}
+
 if (command !== 'start') {
-  process.stderr.write('usage: worker.ts start --type <type> --name <name> --brief <file>\n');
+  process.stderr.write(USAGE);
   process.exit(2);
 }
 
