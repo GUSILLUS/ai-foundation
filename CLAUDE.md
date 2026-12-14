@@ -31,7 +31,7 @@ AI Foundation is a set of Claude Code plugins for my commercial development and 
 - Persistent context is a budget: conditional instructions — skills with `paths`, mandatory rules — hooks. Hook context at session start — up to 10,000 characters per hook; our budget: `af-core` up to ~8,000 (rules ≤ 2,000 + card ≤ 6,000), `af-handoff` up to ~4,100 (snapshot after compaction), ~12,000 in total.
 - `SKILL.md` up to 500 lines, the most important first; `description` + `when_to_use` up to 1,536 characters; templates in `assets/`, details in `references/`.
 - Built-ins first: `claude plugin validate`, `plugin tag`, `plugin eval`, worktrees, `/init`, OTel. Our own only where they fall short.
-- Every plugin behavior change comes with a test and a `CHANGELOG.md` entry.
+- Every plugin behavior change comes with a test and an entry in the root `CHANGELOG.md` (one file for all plugins; the entry names the plugin).
 - Language: everything in the repository is English — code, comments, docs, messages, commits. The agent replies in the user's language.
 
 ## Structure
@@ -48,7 +48,7 @@ AI Foundation is a set of Claude Code plugins for my commercial development and 
 - Client and project names are checked against the local list `~/ai-foundation-data/private-names.txt` (one name per line); nothing about it is in the repo. `npm run hooks:install` — enable the `pre-push` hook (once per machine). CI has no list and skips the check.
 - `npm run metrics:baseline` / `npm run metrics:inventory` — metrics baseline / transcript description; `npm run metrics:audit` — plugin, skill and MCP audit (`--all` for all transcripts); reports in `~/ai-foundation-data/metrics/`.
 - `claude --plugin-dir ./plugins` — a session with local plugins; after hook or agent changes — `/reload-plugins`.
-- Release: bump `version` only in `plugin.json`, a `CHANGELOG.md` entry, `claude plugin tag plugins/<plugin>`.
+- Release: bump `version` only in `plugin.json`, an entry in the root `CHANGELOG.md`, `claude plugin tag plugins/<plugin>`.
 
 ## Current stage
 
