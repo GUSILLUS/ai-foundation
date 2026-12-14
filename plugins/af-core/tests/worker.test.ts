@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { applyRoles, checkRoles, renderRole, templatesDir } from '../lib/roles.ts';
 import { runTool } from '../lib/shared/hook-runtime.ts';
-import { mainCheckout, nameProblem, piece, type Run, startWorker, templateBody, trustKeys } from '../lib/worker.ts';
+import { formatStart, mainCheckout, nameProblem, piece, type Run, startWorker, templateBody, trustKeys } from '../lib/worker.ts';
 
 const tmp = realpathSync(mkdtempSync(path.join(tmpdir(), 'af-worker-')));
 after(() => rmSync(tmp, { recursive: true, force: true }));
@@ -62,7 +62,9 @@ describe('trust prompt', () => {
 });
 
 /** A git repo with one commit, a brief, and a fake hc that records its calls. */
-function setup(opts: { templates?: string[]; runFails?: boolean; runStarts?: boolean; status?: string; screens?: string[] } = {}) {
+function setup(
+  opts: { templates?: string[]; runFails?: boolean; runStarts?: boolean; status?: string; screens?: string[]; terminals?: () => unknown[] } = {},
+) {
   const base = mkdtempSync(path.join(tmp, 'case-'));
   const root = path.join(base, 'shop');
   mkdirSync(path.join(root, 'src'), { recursive: true });
@@ -83,6 +85,8 @@ function setup(opts: { templates?: string[]; runFails?: boolean; runStarts?: boo
     switch (args[0]) {
       case 'templates':
         return out({ templates: (opts.templates ?? ['worker']).map((name) => ({ name })) });
+      case 'ls':
+        return out({ terminals: opts.terminals?.() ?? [] });
       case 'get':
         return opts.runStarts && calls.some((c) => c[0] === 'run') ? out({ address: 't9' }) : { ok: false };
       case 'run':
@@ -191,6 +195,93 @@ describe('start', () => {
     execFileSync('git', ['-C', s.root, 'branch', 'fix/ok-name']);
     assert.match(reason({}), /already exists/);
     assert.ok(!s.calls.some((c) => c[0] === 'run'), 'nothing started on refusal');
+  });
+});
+
+describe('start on a closed piece', () => {
+  /** A piece whose worker was closed: branch and worktree kept, as `close` leaves them. */
+  function closed(opts: Parameters<typeof setup>[0] = {}) {
+    const s = setup(opts);
+    const wt = path.join(s.worktreeDir, 'shop', 'fix-again');
+    execFileSync('git', ['-C', s.root, 'worktree', 'add', '-q', '-b', 'fix/again', wt]);
+    const o = { type: 'fix', name: 'again', brief: s.brief, cwd: path.join(s.root, 'src'), lead: 't3', worktreeDir: s.worktreeDir };
+    return { ...s, wt, o };
+  }
+  const labels = (c: string[]) => [c[c.indexOf('--parent') + 1], ...c.filter((x) => x.startsWith('herdr.') || x.startsWith('harness.'))];
+
+  test('(a) reuses the worktree: no git worktree add, same labels and parent as a fresh start', () => {
+    const fresh = setup();
+    const f = startWorker({ type: 'fix', name: 'again', brief: fresh.brief, cwd: path.join(fresh.root, 'src'), lead: 't3', worktreeDir: fresh.worktreeDir }, fresh.run);
+    assert.ok(f.ok);
+    assert.equal(f.worktree, 'created');
+
+    const git: string[][] = [];
+    const s = closed({ terminals: () => [{ address: 't7', name: 'again', cwd: path.join(s.wt, 'src'), state: 'finished' }] });
+    writeFileSync(path.join(s.wt, 'src', 'a.ts'), 'export const a = 2;\n');
+    const run: Run = (cmd, args, o) => (cmd === 'git' && git.push(args), s.run(cmd, args, o));
+    const r = startWorker(s.o, run);
+    assert.ok(r.ok, JSON.stringify(r));
+    assert.equal(r.worktree, 'reused');
+    assert.equal(r.piece.worktree, s.wt);
+    assert.equal(r.cwd, path.join(s.wt, 'src'));
+    assert.ok(!git.some((a) => a.includes('worktree') && a.includes('add')), 'no git worktree add');
+    assert.deepEqual(labels(s.calls.find((c) => c[0] === 'run')!), labels(fresh.calls.find((c) => c[0] === 'run')!));
+    assert.match(r.notes.join('\n'), /uncommitted changes/);
+    assert.match(formatStart(r), /\(reused\)/);
+    assert.match(formatStart(f), /\(created\)/);
+  });
+
+  test('(b) a live terminal inside the worktree → refused, close it first', () => {
+    const s = closed({ terminals: () => [{ address: 't7', name: 'other', cwd: path.join(s.wt, 'src'), state: 'live' }] });
+    const r = startWorker(s.o, s.run);
+    assert.equal(r.ok, false);
+    assert.match((r as { reason: string }).reason, /t7|other/);
+    assert.match((r as { reason: string }).reason, /close it first/);
+    assert.ok(!s.calls.some((c) => c[0] === 'run'));
+  });
+
+  test('a terminal still named like the worker → refused, close it first', () => {
+    const s = closed({ runStarts: true });
+    const run: Run = (cmd, args, o) => (cmd === 'hc' && args[0] === 'get' ? { ok: true, stdout: '{"address":"t7"}' } : s.run(cmd, args, o));
+    const r = startWorker(s.o, run);
+    assert.equal(r.ok, false);
+    assert.match((r as { reason: string }).reason, /named again already exists: close it first/);
+  });
+
+  test('(c) the folder exists but is not the worktree of the branch → refused', () => {
+    const s = setup();
+    execFileSync('git', ['-C', s.root, 'branch', 'fix/again']);
+    mkdirSync(path.join(s.worktreeDir, 'shop', 'fix-again'), { recursive: true });
+    const r = startWorker({ type: 'fix', name: 'again', brief: s.brief, cwd: s.root, lead: 't3', worktreeDir: s.worktreeDir }, s.run);
+    assert.equal(r.ok, false);
+    assert.match((r as { reason: string }).reason, /worktree folder already exists/);
+    assert.ok(!s.calls.some((c) => c[0] === 'run'));
+  });
+
+  test('(c) the branch is checked out elsewhere → refused', () => {
+    const s = setup();
+    execFileSync('git', ['-C', s.root, 'worktree', 'add', '-q', '-b', 'fix/again', path.join(s.base, 'elsewhere')]);
+    mkdirSync(path.join(s.worktreeDir, 'shop', 'fix-again'), { recursive: true });
+    const r = startWorker({ type: 'fix', name: 'again', brief: s.brief, cwd: s.root, lead: 't3', worktreeDir: s.worktreeDir }, s.run);
+    assert.equal(r.ok, false);
+    assert.match((r as { reason: string }).reason, /checked out at .*elsewhere/);
+  });
+
+  test('(d) the branch exists without a worktree → refused', () => {
+    const s = setup();
+    execFileSync('git', ['-C', s.root, 'branch', 'fix/again']);
+    const r = startWorker({ type: 'fix', name: 'again', brief: s.brief, cwd: s.root, lead: 't3', worktreeDir: s.worktreeDir }, s.run);
+    assert.equal(r.ok, false);
+    assert.match((r as { reason: string }).reason, /branch fix\/again already exists/);
+  });
+
+  test('hc run fails on a reused worktree → worktree and branch kept', () => {
+    const s = closed({ runFails: true });
+    const r = startWorker(s.o, s.run);
+    assert.equal(r.ok, false);
+    assert.match((r as { reason: string }).reason, /were kept/);
+    assert.ok(existsSync(s.wt));
+    execFileSync('git', ['-C', s.root, 'rev-parse', '--verify', '--quiet', 'refs/heads/fix/again']);
   });
 });
 
