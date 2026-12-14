@@ -43,6 +43,7 @@ Format — [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), plugin vers
 
 ### Fixed
 
+- `af-core` 0.7.1: `scripts/worker.ts close` refused a worker whose "Review passed" came with `hc send` ("no \"Review passed\" message reached it"): hc 0.1.23 delivers sent text as `<hc from="…">…</hc>`. A user prompt wrapped this way now counts by its inner text, both for the "Review passed" anchor and for later messages; only a leading `<hc from="…">` (after optional whitespace) and a trailing `</hc>` are stripped, plain prompts work as before.
 - `af-controls` guard `agent-in-herdr` (unreleased 0.3.0): a pane opened in the herdr TUI has `HERDR_PANE_ID` but no `HC_TERMINAL_ID`. Such a pane counted as a lead for a while (shared `herdrPane()`); reverted the same day, see Changed — leads run in herdr-app terminals, which are hc terminals. The case runner also clears `HERDR_*` so cases give the same result inside a herdr pane; 3 new cases. Found by T15 check 4a.
 - `af-controls` guard: an `hc` error object (`{"error":…}`) is no longer read as a terminal without a parent (a lead); the rule degrades instead. Checked against herdr-core 0.1.23.
 - `af-controls` guard corpus: the two `worktree-scope` deny cases passed only on Windows — on Linux the sandbox home sits under `/tmp`, which the guard allows as scratch space. They now use a `worktreeDir` outside the temp folder.

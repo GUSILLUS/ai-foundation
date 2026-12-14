@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
-import { closeWorker, removeWorker, transcriptDir, transcriptVerdict, worktreeOf } from '../lib/worker-close.ts';
+import { closeWorker, removeWorker, transcriptDir, transcriptVerdict, unwrapHc, worktreeOf } from '../lib/worker-close.ts';
 import { runTool } from '../lib/shared/hook-runtime.ts';
 import type { Run } from '../lib/worker.ts';
 
@@ -69,8 +69,32 @@ describe('transcriptVerdict', () => {
   test('an older session in the same folder does not matter', () => {
     assert.deepEqual(transcriptVerdict(transcripts({ a: passed, old: [{ role: 'user', text: 'x', at: T(-30) }] })), { ok: true });
   });
+  test('a "Review passed" sent with hc send (wrapped in <hc from>) closes', () => {
+    const wrapped = passed.map((l) => (l.text === 'Review passed. Commit.' ? { ...l, text: '<hc from="t1m">Review passed. Commit following this repo\'s commit conventions, then report the sha.</hc>' } : l));
+    assert.deepEqual(transcriptVerdict(transcripts({ a: wrapped })), { ok: true });
+  });
+  test('a wrapped message after a wrapped "Review passed" refuses', () => {
+    const lines: Line[] = [...passed.slice(0, 2), { role: 'user', text: '<hc from="t1m">Review passed.</hc>', at: T(5) }, { role: 'user', text: '<hc from="t1m">also fix the header</hc>', at: T(9) }];
+    assert.match((transcriptVerdict(transcripts({ a: lines })) as { reason: string }).reason, /1 message\(s\) went into it after/);
+  });
+  test('a wrapped message that does not start with "Review passed" does not anchor', () => {
+    const v = transcriptVerdict(transcripts({ a: [...passed.slice(0, 2), { role: 'user', text: '<hc from="t1m">Not yet. Review passed later.</hc>', at: T(5) }] }));
+    assert.match((v as { reason: string }).reason, /no "Review passed"/);
+  });
+  test('a wrapper not at the start does not anchor', () => {
+    const v = transcriptVerdict(transcripts({ a: [...passed.slice(0, 2), { role: 'user', text: 'xx <hc from="a">Review passed</hc>', at: T(5) }] }));
+    assert.match((v as { reason: string }).reason, /no "Review passed"/);
+  });
   test('missing folder: refuses', () => assert.equal(transcriptVerdict(path.join(tmp, 'nope')).ok, false));
   test('transcriptDir encodes like Claude', () => assert.equal(transcriptDir('/c', '/home/u/.herdr/wt/shop/fix-a'), path.join('/c', 'projects', '-home-u--herdr-wt-shop-fix-a')));
+});
+
+test('unwrapHc strips only a leading <hc from> and a trailing </hc>', () => {
+  assert.equal(unwrapHc('  <hc from="t1m">Review passed. <b>x</b></hc>\n'), 'Review passed. <b>x</b>');
+  assert.equal(unwrapHc('<hc from="t1m">no closing tag'), '<hc from="t1m">no closing tag');
+  assert.equal(unwrapHc('xx <hc from="a">Review passed</hc>'), 'xx <hc from="a">Review passed</hc>');
+  assert.equal(unwrapHc('<hc to="a">Review passed</hc>'), '<hc to="a">Review passed</hc>');
+  assert.equal(unwrapHc('plain text'), 'plain text');
 });
 
 test('worktreeOf', () => {

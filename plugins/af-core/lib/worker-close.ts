@@ -10,7 +10,8 @@ import { mainCheckout, type Run } from './worker.ts';
  *
  * A Claude transcript cannot tell a message sent with `hc send` from one a person typed (both are recorded as typed
  * by a human), so any user entry after the last "Review passed" refuses `close`. Only a message that starts with
- * "Review passed" counts: the worker template's own text mentions the words in its first message.
+ * "Review passed" counts: the worker template's own text mentions the words in its first message. `hc send` text
+ * arrives wrapped as `<hc from="…">…</hc>`; such a prompt counts by its inner text.
  */
 
 export const REVIEW_PASSED = 'Review passed';
@@ -54,14 +55,22 @@ interface Entry {
   message?: { content?: unknown };
 }
 
+const HC_WRAPPER = /^\s*<hc from="[^"]*">([\s\S]*)<\/hc>\s*$/;
+
+/** The inner text of a prompt `hc send` delivered (`<hc from="…">…</hc>`, the wrapper leading and trailing), else the text. */
+export function unwrapHc(text: string): string {
+  const m = HC_WRAPPER.exec(text);
+  return m ? m[1]! : text;
+}
+
 /** Text of a user prompt (not a tool result, not meta, not a subagent's), else undefined. */
 function promptText(e: Entry): string | undefined {
   if (e.type !== 'user' || e.isMeta === true || e.isSidechain === true || e.toolUseResult !== undefined) return undefined;
   const c = e.message?.content;
-  if (typeof c === 'string') return c;
+  if (typeof c === 'string') return unwrapHc(c);
   if (!Array.isArray(c) || c.some((b) => obj(b).type === 'tool_result')) return undefined;
   const text = c.map((b) => obj(b).text).filter((t): t is string => typeof t === 'string');
-  return text.length ? text.join('\n') : undefined;
+  return text.length ? unwrapHc(text.join('\n')) : undefined;
 }
 
 function entries(file: string): Entry[] {

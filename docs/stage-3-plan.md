@@ -280,6 +280,7 @@ What runs by itself today: rules, card and response style at every start; the gu
 ## 12. Known sharp edges
 
 - `hc send` from a Claude session arrives wrapped as a chat message: `/exit` or any slash command does nothing; close workers with §9.
+- `hc send` text arrives in the worker's Claude wrapped in `<hc from="…">…</hc>` (hc 0.1.23); anything that reads prompts from a transcript must unwrap it (2026-12-14).
 - A terminal without both `herdr.space` and `herdr.tab` labels runs but is invisible in the app.
 - Helper processes that call `hc` or `git` with `HC_TERMINAL_ID` set become children of the session; strip it (§3).
 - `herdr integration install claude` writes a state script that needs `python3`; it exits silently without it.
@@ -312,5 +313,6 @@ Every step of this plan gets a line here in the same commit that finishes it: da
 | 2026-12-13 | 3b | `worker.ts close <branch>` / `remove <branch>` (`lib/worker-close.ts`), 17 tests; live check in a throwaway repo with a real hc terminal: close refused without "Review passed", remove of a merged clean worktree deleted worktree and branch, usage exit 2 | `6ba081f` | hc-sent and typed messages look the same in a transcript, so close refuses on any user entry after "Review passed" and when none arrived; `blocked` counts as working |
 | 2026-12-13 | 3c | Lead detection, lead rules at `SessionStart` (`context/lead-rules.md`, 1,834 characters, budget 2,000 in `validate`), start housekeeping (`lib/lead.ts`), 11 tests; live: this herdr-app terminal is detected as lead, start context 4,078 characters | `6d4cd6c` | Read-only questions: answered by the lead itself until the `scout` role (T12), not sent to a scout. Housekeeping at every start, not only `startup` |
 | 2026-12-14 | — | `CLAUDE.md`: the changelog is the root `CHANGELOG.md`, one file for all plugins | this commit | Not in the plan: a new lead session looked for `plugins/af-core/CHANGELOG.md`; done in place on the user's word |
+| 2026-12-14 | 3b fix | `worker.ts close` counts a prompt wrapped in `<hc from="…">…</hc>` by its inner text (`unwrapHc` in `lib/worker-close.ts`), 5 tests; `af-core` 0.7.1 | this commit | Not in the plan: found in step 3d's first real run; user's word. Step 3d friction from the same run: (1) a one-word reply as the request makes a weak "word for word" section in the brief; (2) nothing creates the ledger file, the lead wrote the first one by hand; (3) a new worktree has no `node_modules`, the first validate fails until `npm ci`; (4) `close` refused a "Review passed" sent with `hc send` (this fix) |
 
 Next, in plan order: step 3d (ledger, briefs, lead skill; §8). superpowers: kept until 2026-12-25, then `/af-metrics:plugin-audit`, useful parts ported to `af-core`, plugin removed (user's decision 2026-12-11).
