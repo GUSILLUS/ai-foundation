@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
-import { closeWorker, removeWorker, transcriptDir, transcriptVerdict, unwrapHc, worktreeOf } from '../lib/worker-close.ts';
+import { closeWorker, removeWorker, transcriptDir, transcriptVerdict, fromAgent, hcInner, isReviewPassed, worktreeOf } from '../lib/worker-close.ts';
 import { runTool } from '../lib/shared/hook-runtime.ts';
 import type { Run } from '../lib/worker.ts';
 
@@ -32,10 +32,13 @@ function transcripts(files: Record<string, Line[]>): string {
 }
 
 const T = (m: number) => new Date(Date.UTC(2026, 11, 13, 10, m)).toISOString();
+const RP = '<hc from="t1m">Review passed. Commit following this repo\'s commit conventions, then report the sha.</hc>';
+const pasted = (inner: string) => `<pasted_content id="ab12">\n<hc from="t1m lead-skill">${inner}</hc>\n</pasted_content id="ab12">`;
+const before = (): Line[] => [{ role: 'user', text: 'Read the brief /b.md and do exactly that task.', at: T(0) }, { role: 'assistant', at: T(1) }];
 const passed: Line[] = [
   { role: 'user', text: 'Read the brief /b.md and do exactly that task.', at: T(0) },
   { role: 'assistant', at: T(1) },
-  { role: 'user', text: 'Review passed. Commit.', at: T(5) },
+  { role: 'user', text: RP, at: T(5) },
   { role: 'tool', at: T(6) },
   { role: 'assistant', at: T(7) },
 ];
@@ -45,7 +48,7 @@ describe('transcriptVerdict', () => {
     assert.deepEqual(transcriptVerdict(transcripts({ a: [...passed, { role: 'user', text: '<x>', at: T(8), meta: true }] })), { ok: true });
   });
   test('refuses without a "Review passed" message', () => {
-    const v = transcriptVerdict(transcripts({ a: passed.filter((l) => !l.text?.includes('Review passed')) }));
+    const v = transcriptVerdict(transcripts({ a: passed.filter((l) => l.text !== RP) }));
     assert.equal(v.ok, false);
     assert.match((v as { reason: string }).reason, /no "Review passed"/);
   });
@@ -54,13 +57,47 @@ describe('transcriptVerdict', () => {
     const v = transcriptVerdict(transcripts({ a: [first, { role: 'assistant', at: T(1) }] }));
     assert.match((v as { reason: string }).reason, /no "Review passed"/);
   });
-  test('refuses when a message went in after it', () => {
-    const v = transcriptVerdict(transcripts({ a: [...passed, { role: 'user', text: 'also fix the header', at: T(9) }] }));
-    assert.match((v as { reason: string }).reason, /1 message\(s\) went into it after/);
+  test('(a) a "Review passed" sent with hc send closes', () => {
+    assert.deepEqual(transcriptVerdict(transcripts({ a: passed })), { ok: true });
+  });
+  test('(b) a "Review passed" in a <pasted_content> wrapper closes', () => {
+    assert.deepEqual(transcriptVerdict(transcripts({ a: [...before(), { role: 'user', text: pasted('Review passed. Commit.'), at: T(5) }] })), { ok: true });
+  });
+  test('(c) an agent message after it closes', () => {
+    assert.deepEqual(transcriptVerdict(transcripts({ a: [...passed, { role: 'user', text: '<hc from="t1m">one more note</hc>', at: T(9) }] })), { ok: true });
+  });
+  test('(d) a typed message after it refuses, counting typed messages only', () => {
+    const lines: Line[] = [
+      ...passed,
+      { role: 'user', text: 'please also fix X', at: T(9) },
+      { role: 'user', text: '<hc from="t1m">one more note</hc>', at: T(10) },
+      { role: 'user', text: 'and Y', at: T(11) },
+    ];
+    assert.match((transcriptVerdict(transcripts({ a: lines })) as { reason: string }).reason, /^2 message\(s\) went into it after "Review passed" \(typed by a person\)$/);
+  });
+  test('(e) a typed "Review passed" does not anchor', () => {
+    const v = transcriptVerdict(transcripts({ a: [...before(), { role: 'user', text: 'Review passed. Commit.', at: T(5) }] }));
+    assert.match((v as { reason: string }).reason, /no "Review passed"/);
+  });
+  test('(f) an hc message that does not start with "Review passed" does not anchor', () => {
+    const v = transcriptVerdict(transcripts({ a: [...before(), { role: 'user', text: '<hc from="t1m">Not yet. Review passed later.</hc>', at: T(5) }] }));
+    assert.match((v as { reason: string }).reason, /no "Review passed"/);
+  });
+  test('(g) a task notification after it closes', () => {
+    const note = '<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>';
+    assert.deepEqual(transcriptVerdict(transcripts({ a: [...passed, { role: 'user', text: note, at: T(9) }] })), { ok: true });
   });
   test('the last "Review passed" counts', () => {
-    const more: Line[] = [...passed, { role: 'user', text: 'one more fix', at: T(9) }, { role: 'user', text: 'Review passed again', at: T(12) }];
+    const more: Line[] = [...passed, { role: 'user', text: 'one more fix', at: T(9) }, { role: 'user', text: '<hc from="t1m">Review passed again</hc>', at: T(12) }];
     assert.deepEqual(transcriptVerdict(transcripts({ a: more })), { ok: true });
+  });
+  test('only the first hc message of a prompt anchors', () => {
+    const two = '<hc from="t1m">also fix X</hc>\n<hc from="t1m">Review passed.</hc>';
+    assert.match((transcriptVerdict(transcripts({ a: [...before(), { role: 'user', text: two, at: T(5) }] })) as { reason: string }).reason, /no "Review passed"/);
+  });
+  test('a wrapper not at the start does not anchor', () => {
+    const v = transcriptVerdict(transcripts({ a: [...before(), { role: 'user', text: 'xx <hc from="a">Review passed</hc>', at: T(5) }] }));
+    assert.match((v as { reason: string }).reason, /no "Review passed"/);
   });
   test('refuses when Claude was started again after it', () => {
     const v = transcriptVerdict(transcripts({ a: passed, b: [{ role: 'user', text: 'hi', at: T(20) }] }));
@@ -69,32 +106,29 @@ describe('transcriptVerdict', () => {
   test('an older session in the same folder does not matter', () => {
     assert.deepEqual(transcriptVerdict(transcripts({ a: passed, old: [{ role: 'user', text: 'x', at: T(-30) }] })), { ok: true });
   });
-  test('a "Review passed" sent with hc send (wrapped in <hc from>) closes', () => {
-    const wrapped = passed.map((l) => (l.text === 'Review passed. Commit.' ? { ...l, text: '<hc from="t1m">Review passed. Commit following this repo\'s commit conventions, then report the sha.</hc>' } : l));
-    assert.deepEqual(transcriptVerdict(transcripts({ a: wrapped })), { ok: true });
-  });
-  test('a wrapped message after a wrapped "Review passed" refuses', () => {
-    const lines: Line[] = [...passed.slice(0, 2), { role: 'user', text: '<hc from="t1m">Review passed.</hc>', at: T(5) }, { role: 'user', text: '<hc from="t1m">also fix the header</hc>', at: T(9) }];
-    assert.match((transcriptVerdict(transcripts({ a: lines })) as { reason: string }).reason, /1 message\(s\) went into it after/);
-  });
-  test('a wrapped message that does not start with "Review passed" does not anchor', () => {
-    const v = transcriptVerdict(transcripts({ a: [...passed.slice(0, 2), { role: 'user', text: '<hc from="t1m">Not yet. Review passed later.</hc>', at: T(5) }] }));
-    assert.match((v as { reason: string }).reason, /no "Review passed"/);
-  });
-  test('a wrapper not at the start does not anchor', () => {
-    const v = transcriptVerdict(transcripts({ a: [...passed.slice(0, 2), { role: 'user', text: 'xx <hc from="a">Review passed</hc>', at: T(5) }] }));
-    assert.match((v as { reason: string }).reason, /no "Review passed"/);
-  });
   test('missing folder: refuses', () => assert.equal(transcriptVerdict(path.join(tmp, 'nope')).ok, false));
   test('transcriptDir encodes like Claude', () => assert.equal(transcriptDir('/c', '/home/u/.herdr/wt/shop/fix-a'), path.join('/c', 'projects', '-home-u--herdr-wt-shop-fix-a')));
 });
 
-test('unwrapHc strips only a leading <hc from> and a trailing </hc>', () => {
-  assert.equal(unwrapHc('  <hc from="t1m">Review passed. <b>x</b></hc>\n'), 'Review passed. <b>x</b>');
-  assert.equal(unwrapHc('<hc from="t1m">no closing tag'), '<hc from="t1m">no closing tag');
-  assert.equal(unwrapHc('xx <hc from="a">Review passed</hc>'), 'xx <hc from="a">Review passed</hc>');
-  assert.equal(unwrapHc('<hc to="a">Review passed</hc>'), '<hc to="a">Review passed</hc>');
-  assert.equal(unwrapHc('plain text'), 'plain text');
+test('fromAgent follows the reference harness rule', () => {
+  assert.equal(fromAgent('  <hc from="t1m">x</hc>'), true);
+  assert.equal(fromAgent('<task-notification>x'), true);
+  assert.equal(fromAgent('This session is being continued from a previous conversation.'), true);
+  assert.equal(fromAgent(pasted('x')), true);
+  assert.equal(fromAgent(`<pasted_content id="a">\n${'y'.repeat(200)}<hc from="t1m">x</hc>`), false);
+  assert.equal(fromAgent('Review passed'), false);
+  assert.equal(fromAgent('xx <hc from="a">x</hc>'), false);
+});
+
+test('hcInner gives the first hc message\'s inner text', () => {
+  assert.equal(hcInner('  <hc from="t1m">Review passed. <b>x</b></hc>\n'), 'Review passed. <b>x</b>');
+  assert.equal(hcInner(pasted('Review passed.')), 'Review passed.');
+  assert.equal(hcInner('<hc from="a">one</hc>\n<hc from="a">two</hc>'), 'one');
+  assert.equal(hcInner('<hc from="t1m">no closing tag'), 'no closing tag');
+  assert.equal(hcInner('<hc to="a">Review passed</hc>'), undefined);
+  assert.equal(hcInner('<task-notification>Review passed'), undefined);
+  assert.equal(isReviewPassed('<hc to="a">Review passed</hc>'), false);
+  assert.equal(isReviewPassed('<hc from="t1m">  Review passed.</hc>'), true);
 });
 
 test('worktreeOf', () => {

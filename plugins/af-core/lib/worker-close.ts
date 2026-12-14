@@ -8,10 +8,11 @@ import { mainCheckout, type Run } from './worker.ts';
  * worktree; `remove` also removes the worktree and the branch once the branch is merged. Every refusal names its
  * reason; the lead tells the user instead of forcing.
  *
- * A Claude transcript cannot tell a message sent with `hc send` from one a person typed (both are recorded as typed
- * by a human), so any user entry after the last "Review passed" refuses `close`. Only a message that starts with
- * "Review passed" counts: the worker template's own text mentions the words in its first message. `hc send` text
- * arrives wrapped as `<hc from="…">…</hc>`; such a prompt counts by its inner text.
+ * A Claude transcript records a message sent with `hc send` like one a person typed, so the sender is read from the
+ * text, as the reference harness's `wt-done` does: an agent message starts with `<hc `, `<task-notification`,
+ * `This session is being continued`, or with `<pasted_content` holding `<hc from=` in its first 200 characters. Only
+ * an agent message whose first hc message starts with "Review passed" anchors (the worker template's own first
+ * message mentions the words); a prompt that is not an agent message after the anchor means a person typed into it.
  */
 
 export const REVIEW_PASSED = 'Review passed';
@@ -55,22 +56,40 @@ interface Entry {
   message?: { content?: unknown };
 }
 
-const HC_WRAPPER = /^\s*<hc from="[^"]*">([\s\S]*)<\/hc>\s*$/;
+const AGENT_PREFIXES = ['<hc ', '<task-notification', 'This session is being continued'];
+const HC_OPEN = /^<hc from="[^"]*">/;
+const PASTED_HC_OPEN = /^<pasted_content[^>]*>\s*<hc from="[^"]*">/;
 
-/** The inner text of a prompt `hc send` delivered (`<hc from="…">…</hc>`, the wrapper leading and trailing), else the text. */
-export function unwrapHc(text: string): string {
-  const m = HC_WRAPPER.exec(text);
-  return m ? m[1]! : text;
+/** Whether a user prompt was sent by an agent (`hc send`, a task notification, a compaction summary), not typed. */
+export function fromAgent(text: string): boolean {
+  const t = text.trimStart();
+  return AGENT_PREFIXES.some((p) => t.startsWith(p)) || (t.startsWith('<pasted_content') && t.slice(0, 200).includes('<hc from='));
 }
+
+/**
+ * The inner text of the first hc message of an agent prompt — after a leading `<hc from="…">`, or after
+ * `<pasted_content …>` and the `<hc from="…">` right behind it — up to its `</hc>`; else undefined.
+ */
+export function hcInner(text: string): string | undefined {
+  const t = text.trimStart();
+  const m = HC_OPEN.exec(t) ?? PASTED_HC_OPEN.exec(t);
+  if (!m) return undefined;
+  const rest = t.slice(m[0].length);
+  const end = rest.indexOf('</hc>');
+  return end < 0 ? rest : rest.slice(0, end);
+}
+
+/** Whether a prompt is the lead's "Review passed": an agent message whose first hc message starts with the words. */
+export const isReviewPassed = (text: string) => fromAgent(text) && (hcInner(text)?.trimStart().startsWith(REVIEW_PASSED) ?? false);
 
 /** Text of a user prompt (not a tool result, not meta, not a subagent's), else undefined. */
 function promptText(e: Entry): string | undefined {
   if (e.type !== 'user' || e.isMeta === true || e.isSidechain === true || e.toolUseResult !== undefined) return undefined;
   const c = e.message?.content;
-  if (typeof c === 'string') return unwrapHc(c);
+  if (typeof c === 'string') return c;
   if (!Array.isArray(c) || c.some((b) => obj(b).type === 'tool_result')) return undefined;
   const text = c.map((b) => obj(b).text).filter((t): t is string => typeof t === 'string');
-  return text.length ? unwrapHc(text.join('\n')) : undefined;
+  return text.length ? text.join('\n') : undefined;
 }
 
 function entries(file: string): Entry[] {
@@ -89,8 +108,8 @@ function entries(file: string): Entry[] {
 export type TranscriptVerdict = { ok: true } | { ok: false; reason: string };
 
 /**
- * Whether the Claude that worked in `cwd` may be closed: its last "Review passed" is followed by no user entry,
- * and no newer session started there after it. Only counts and timestamps are used, never the text itself.
+ * Whether the Claude that worked in `cwd` may be closed: its last "Review passed" from an agent is followed by no
+ * prompt a person typed, and no newer session started there after it. Only counts and timestamps are used, never the text itself.
  */
 export function transcriptVerdict(dir: string): TranscriptVerdict {
   let files: { file: string; first: number; list: Entry[] }[];
@@ -115,13 +134,16 @@ export function transcriptVerdict(dir: string): TranscriptVerdict {
       const t = promptText(e);
       const parsed = Date.parse(String(e.timestamp));
       const at = Number.isFinite(parsed) ? parsed : 0;
-      if (t?.trimStart().startsWith(REVIEW_PASSED) && (!anchor || at >= anchor.at)) anchor = { file: f.file, index, at };
+      if (t !== undefined && isReviewPassed(t) && (!anchor || at >= anchor.at)) anchor = { file: f.file, index, at };
     });
   if (!anchor) return { ok: false, reason: `no "${REVIEW_PASSED}" message reached it; close it by hand (\`hc kill\`) if it is abandoned` };
   const a = anchor;
   const own = files.find((f) => f.file === a.file)!;
-  const later = own.list.slice(a.index + 1).filter((e) => promptText(e) !== undefined).length;
-  if (later > 0) return { ok: false, reason: `${later} message(s) went into it after "${REVIEW_PASSED}" (typed by a person or sent by a session)` };
+  const later = own.list.slice(a.index + 1).filter((e) => {
+    const t = promptText(e);
+    return t !== undefined && !fromAgent(t);
+  }).length;
+  if (later > 0) return { ok: false, reason: `${later} message(s) went into it after "${REVIEW_PASSED}" (typed by a person)` };
   if (files.some((f) => f.file !== a.file && f.first > a.at)) return { ok: false, reason: `Claude was started again in it after "${REVIEW_PASSED}"` };
   return { ok: true };
 }
