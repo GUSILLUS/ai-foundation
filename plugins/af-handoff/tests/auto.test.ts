@@ -138,6 +138,46 @@ describe('restore', () => {
     assert.equal(restoreHandoff(input('SessionStart', { source: 'clear' }), env), undefined, 'the owner file is consumed');
   });
 
+  describe('after /clear in a process that did not register the handoff (resumed after a restart)', () => {
+    const snapshot = (session8: string) => {
+      const p = places(repo, env);
+      mkdirSync(p.root, { recursive: true });
+      writeFileSync(path.join(p.root, `20261215-025658-clear-${session8}.md`), '# Session snapshot\n');
+    };
+
+    test('the cleared session’s handoff, named by its -clear- snapshot, is claimed and announced', () => {
+      const f = handoff('x-abcd1234.md', 23 * 3_600_000);
+      snapshot('abcd1234');
+      const o = restoreHandoff(input('SessionStart', { source: 'clear' }), env);
+      assert.match(text(o), /Continuing from a handoff.*x-abcd1234\.md[\s\S]*Do it\.\|handoff loaded: x-abcd1234\.md/);
+      assert.ok(existsSync(`${f}.done`) && !existsSync(f));
+    });
+
+    test('not one a live process owns', () => {
+      const f = handoff('x-abcd1234.md');
+      snapshot('abcd1234');
+      register(places(repo, env), f, process.pid); // a live process
+      assert.equal(restoreHandoff(input('SessionStart', { source: 'clear' }), env), undefined);
+      assert.ok(existsSync(f));
+    });
+
+    test('a handoff this process registered still wins', () => {
+      const mine = handoff('mine-11111111.md');
+      const other = handoff('x-abcd1234.md');
+      snapshot('abcd1234');
+      register(places(repo, env), mine);
+      assert.match(text(restoreHandoff(input('SessionStart', { source: 'clear' }), env)), /handoff loaded: mine-11111111\.md/);
+      assert.ok(existsSync(other), 'the cleared session’s handoff is left alone');
+    });
+
+    test('a snapshot without a handoff of that session: nothing claimed', () => {
+      const f = handoff('y-99990000.md');
+      snapshot('abcd1234');
+      assert.equal(restoreHandoff(input('SessionStart', { source: 'clear' }), env), undefined);
+      assert.ok(existsSync(f));
+    });
+  });
+
   test('a pinned file (AF_HANDOFF_FILE) wins', () => {
     handoff('newer-22222222.md');
     const pinned = handoff('pinned-33333333.md', 60_000);

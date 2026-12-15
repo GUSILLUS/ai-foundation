@@ -4,6 +4,10 @@ Format — [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), plugin vers
 
 ## [Unreleased]
 
+### Fixed
+
+- `af-handoff` 0.4.1 — the handoff is restored after `/clear` when the session was resumed in a new Claude process: the owner file names the process that wrote the handoff, so the new process found none and the start showed only the snapshot pointer. `SessionStart(clear)` with no handoff of its own process now claims the handoff of the session that was just cleared — its id is the suffix of the newest `-clear-<session8>` snapshot that `SessionEnd(clear)` writes (within the 2 h snapshot window, no other age limit) — unless a live process owns it. Found in a real run.
+
 ### Added
 
 - `af-core` 0.8.0 — lead skill (Stage 3 plan, step 3d; §8, ADR 0008 T6/T7): `skills/lead/` (`user-invocable: false`; the lead loads it when it writes a brief, updates the ledger, reviews a report, sends findings or takes over) holds the brief contract with its eight sections, the ledger section format and states, the report contract (same parts as the `worker` template's rule 7), the findings shape (`path:line` — problem — failure scenario) and the takeover steps; templates `assets/brief.md` and `assets/ledger-section.md`. Paths come from the lead rules, none hard-coded. The lead rules point to the skill (1,834 → 1,907 characters). The ledger is still kept by hand: no script.
