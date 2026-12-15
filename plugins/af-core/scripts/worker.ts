@@ -6,6 +6,9 @@
  *   start --type <type> --name <name> --brief <file>
  *       branch <type>/<name>, worktree <worktreeDir>/<repo>/<type>-<name>, then a herdr terminal running
  *       the `worker` template with the brief; answers Claude's folder-trust prompt when it appears.
+ *   scout --name <name> --task <question>
+ *       a read-only `scout` template terminal in the main checkout, in a new tab of the lead's own herdr space,
+ *       with the lead as parent; no branch, no worktree. Its answer comes back with `hc send`.
  *   close <branch>
  *       ends the herdr terminals started in the branch's worktree (after "Review passed", none working);
  *       worktree and branch stay. Terminals opened by hand are left and listed.
@@ -21,9 +24,9 @@ import { templatesDir } from '../lib/roles.ts';
 import { loadHarnessConfig } from '../lib/shared/harness-config.ts';
 import { herdrTerminal, runTool } from '../lib/shared/hook-runtime.ts';
 import { closeWorker, defaultClaudeDir, formatCleanup, removeWorker } from '../lib/worker-close.ts';
-import { formatStart, startWorker, templateBody } from '../lib/worker.ts';
+import { formatScout, formatStart, startScout, startWorker, templateBody } from '../lib/worker.ts';
 
-const USAGE = 'usage: worker.ts start --type <type> --name <name> --brief <file> | close <branch> | remove <branch>\n';
+const USAGE = 'usage: worker.ts start --type <type> --name <name> --brief <file> | scout --name <name> --task <question> | close <branch> | remove <branch>\n';
 const [command, ...rest] = process.argv.slice(2);
 
 if (command === 'close' || command === 'remove') {
@@ -34,6 +37,32 @@ if (command === 'close' || command === 'remove') {
   const o = { branch: rest[0], cwd: process.cwd(), claudeDir: defaultClaudeDir() };
   const r = command === 'close' ? closeWorker(o, runTool) : removeWorker(o, runTool);
   process.stdout.write(formatCleanup(command, o.branch, r));
+  process.exit(r.ok ? 0 : 1);
+}
+
+/** A role template's body, or undefined when the template is not installed. */
+const standing = (role: string): string | undefined => {
+  try {
+    return templateBody(readFileSync(path.join(templatesDir(), `${role}.md`), 'utf8'));
+  } catch {
+    return undefined;
+  }
+};
+
+if (command === 'scout') {
+  let v: { name?: string; task?: string };
+  try {
+    ({ values: v } = parseArgs({ args: rest, options: { name: { type: 'string' }, task: { type: 'string' } } }));
+  } catch (e) {
+    process.stderr.write(`${(e as Error).message}\n`);
+    process.exit(2);
+  }
+  if (!v.name || !v.task) {
+    process.stderr.write('scout needs --name and --task\n');
+    process.exit(2);
+  }
+  const r = startScout({ name: v.name, task: v.task, cwd: process.cwd(), lead: herdrTerminal(), standingPrompt: standing('scout') }, runTool);
+  process.stdout.write(formatScout(r));
   process.exit(r.ok ? 0 : 1);
 }
 
@@ -54,13 +83,6 @@ if (!values.type || !values.name || !values.brief) {
   process.exit(2);
 }
 
-let standingPrompt: string | undefined;
-try {
-  standingPrompt = templateBody(readFileSync(path.join(templatesDir(), 'worker.md'), 'utf8'));
-} catch {
-  standingPrompt = undefined;
-}
-
 const result = startWorker(
   {
     type: values.type,
@@ -69,7 +91,7 @@ const result = startWorker(
     cwd: process.cwd(),
     lead: herdrTerminal(),
     worktreeDir: loadHarnessConfig().worktreeDir,
-    standingPrompt,
+    standingPrompt: standing('worker'),
   },
   runTool,
 );

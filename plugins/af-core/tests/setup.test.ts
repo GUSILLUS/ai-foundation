@@ -47,11 +47,15 @@ describe('herdr templates through the CLI', () => {
   test('--templates-dir: check lists, --apply writes there', () => {
     const dir = path.dirname(settingsFile({}));
     const tpl = path.join(dir, 'templates');
-    const cli = (...a: string[]) => spawnSync(process.execPath, [CLI, '--config-dir', dir, '--templates-dir', tpl, ...a], { encoding: 'utf8' });
+    // An empty data folder: the shipped config, not this machine's harness.json.
+    const env = { ...process.env, AF_DATA_DIR: path.join(dir, 'data') };
+    const cli = (...a: string[]) => spawnSync(process.execPath, [CLI, '--config-dir', dir, '--templates-dir', tpl, ...a], { encoding: 'utf8', env });
     assert.match(cli().stdout, /\| `worker` \| missing \|/);
     assert.ok(!existsSync(tpl));
-    assert.match(cli('--apply').stdout, /herdr templates written: worker/);
+    assert.match(cli().stdout, /\| `scout` \| missing \| `claude --model haiku --disallowedTools Edit Write NotebookEdit Agent` \|/);
+    assert.match(cli('--apply').stdout, /herdr templates written: worker, scout/);
     assert.match(readFileSync(path.join(tpl, 'worker.md'), 'utf8'), /^---\nname: worker\n/);
+    assert.match(readFileSync(path.join(tpl, 'scout.md'), 'utf8'), /^---\nname: scout\ndescription: .+\ncommand: claude --model haiku --disallowedTools Edit Write NotebookEdit Agent\n/);
   });
 });
 

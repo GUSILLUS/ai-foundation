@@ -1,6 +1,7 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import type { HarnessConfig } from './shared/harness-config.ts';
 
 /**
  * herdr role templates (docs/stage-3-plan.md §8 "Role templates"): our texts in `af-core/templates/roles/<role>.md`
@@ -8,8 +9,27 @@ import path from 'node:path';
  * Only the files of our roles are read and written; other templates in the folder are left alone.
  */
 
-/** Roles setup installs. The others (scout, researcher, reviewer, verifier, debugger) come with T12. */
-export const ROLES = ['worker'] as const;
+/** Roles setup installs. The others (researcher, reviewer, verifier, debugger) come later with T12. */
+export const ROLES = ['worker', 'scout'] as const;
+
+/** A model name safe to put on a program line; anything else is replaced by the default. */
+const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:\[\]-]*$/;
+
+/** Tools a scout may not use: it runs in the main checkout, which nothing may edit. Bash side effects stay prompt-only. */
+export const SCOUT_DISALLOWED = ['Edit', 'Write', 'NotebookEdit', 'Agent'] as const;
+
+/**
+ * Program line per role (ADR 0008 T12: tiers are config, not code): `worker` runs `worker.command`; `scout` runs the
+ * same program with `--model <roles.scout.model>` (default `haiku`) and `--disallowedTools` for the edit and agent tools.
+ */
+export function roleCommands(cfg: Pick<HarnessConfig, 'worker' | 'roles'>): Record<string, string> {
+  const base = cfg.worker.command.trim() || 'claude';
+  const model = MODEL.test(cfg.roles.scout.model) ? cfg.roles.scout.model : 'haiku';
+  return { worker: base, scout: `${base} --model ${model} --disallowedTools ${SCOUT_DISALLOWED.join(' ')}` };
+}
+
+/** A role's program: from the map (default `claude`), or the one string for every role. */
+const commandOf = (commands: string | Record<string, string>, role: string) => (typeof commands === 'string' ? commands : (commands[role] ?? 'claude'));
 
 export const ROLES_SRC = path.join(import.meta.dirname, '..', 'templates', 'roles');
 
@@ -32,21 +52,24 @@ export interface RoleCheck {
   file: string;
   status: RoleStatus;
   wanted: string;
+  /** The program line written into the template. */
+  command: string;
 }
 
-export function checkRoles(dest: string, command: string, src: string = ROLES_SRC, roles: readonly string[] = ROLES): RoleCheck[] {
+export function checkRoles(dest: string, commands: string | Record<string, string>, src: string = ROLES_SRC, roles: readonly string[] = ROLES): RoleCheck[] {
   return roles.map((role) => {
     const file = path.join(dest, `${role}.md`);
+    const command = renderRole('{{command}}', commandOf(commands, role));
     const wanted = renderRole(readFileSync(path.join(src, `${role}.md`), 'utf8'), command);
     let status: RoleStatus = 'missing';
     if (existsSync(file)) status = readFileSync(file, 'utf8') === wanted ? 'ok' : 'differs';
-    return { role, file, status, wanted };
+    return { role, file, status, wanted, command };
   });
 }
 
 /** Writes the roles not `ok`; a template that differs is backed up to `<role>.md.bak` first. Returns the written roles. */
-export function applyRoles(dest: string, command: string, src: string = ROLES_SRC, roles: readonly string[] = ROLES): string[] {
-  const todo = checkRoles(dest, command, src, roles).filter((c) => c.status !== 'ok');
+export function applyRoles(dest: string, commands: string | Record<string, string>, src: string = ROLES_SRC, roles: readonly string[] = ROLES): string[] {
+  const todo = checkRoles(dest, commands, src, roles).filter((c) => c.status !== 'ok');
   if (!todo.length) return [];
   mkdirSync(dest, { recursive: true });
   for (const c of todo) {
@@ -56,14 +79,14 @@ export function applyRoles(dest: string, command: string, src: string = ROLES_SR
   return todo.map((c) => c.role);
 }
 
-export function formatRoles(checks: RoleCheck[], command: string): string {
+export function formatRoles(checks: RoleCheck[]): string {
   const L = ['| herdr template | Status | Program |', '| --- | --- | --- |'];
-  for (const c of checks) L.push(`| \`${c.role}\` | ${c.status} | \`${renderRole('{{command}}', command)}\` |`);
+  for (const c of checks) L.push(`| \`${c.role}\` | ${c.status} | \`${c.command}\` |`);
   const todo = checks.filter((c) => c.status !== 'ok').length;
   L.push(
     '',
     todo
-      ? `${todo} herdr template(s) to write in ${path.dirname(checks[0]!.file)}; a changed one is backed up to <role>.md.bak. Program from \`worker.command\` in harness.json.`
+      ? `${todo} herdr template(s) to write in ${path.dirname(checks[0]!.file)}; a changed one is backed up to <role>.md.bak. Program from \`worker.command\` (and \`roles.scout.model\` for the scout) in harness.json.`
       : 'herdr templates are in place.',
   );
   return L.join('\n') + '\n';

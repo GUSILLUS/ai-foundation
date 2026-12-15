@@ -6,7 +6,7 @@ import { worktreeOf } from './worker-close.ts';
 /**
  * Lead and workers on herdr (docs/stage-3-plan.md §8): starting a worker for one piece —
  * a branch and a linked worktree under `worktreeDir`, then a herdr terminal running the `worker` template
- * with the brief. Every `git` and `hc` call goes through `Run` (in production `runTool`, which strips the
+ * with the brief — and a read-only scout (`startScout`), which needs neither. Every `git` and `hc` call goes through `Run` (in production `runTool`, which strips the
  * session's herdr identity), so tests drive it with a fake `hc`.
  *
  * A follow-up on a closed piece (its worker closed, worktree and branch kept) reuses that worktree: `start` with the
@@ -146,6 +146,35 @@ function reuseProblem(p: Piece, porcelain: string, hasBranch: boolean, run: Run)
   return undefined;
 }
 
+/**
+ * After `hc run`: when the terminal is blocked on Claude's folder-trust prompt, answers it from the screen and sends
+ * the first message (template body + task) again, since the prompt swallowed it. Anything worth telling goes to `notes`.
+ */
+function answerTrust(name: string, task: string, standingPrompt: string | undefined, notes: string[], run: Run): 'answered' | 'not-asked' {
+  let trust: 'answered' | 'not-asked' = 'not-asked';
+  const wait = () => field(json(run('hc', ['wait', name, '--json', '--timeout', '20'], { timeoutMs: 40_000 })), 'status');
+  if (wait() === 'blocked') {
+    const screen = run('hc', ['read', name], { timeoutMs: 10_000 });
+    const keys = screen.ok ? trustKeys(screen.stdout) : undefined;
+    if (keys) {
+      run('hc', ['keys', name, ...keys], { timeoutMs: 10_000 });
+      trust = 'answered';
+      wait();
+      const after = run('hc', ['read', name], { timeoutMs: 10_000 });
+      if (after.ok && trustKeys(after.stdout)) {
+        notes.push(`the folder-trust prompt is still on screen: answer it with \`hc attach ${name}\`, then send the task again`);
+      } else {
+        const body = standingPrompt?.trim();
+        const resent = run('hc', ['send', name, body ? `${body}\n\n${task}` : task], { timeoutMs: 10_000 }).ok;
+        if (!resent) notes.push(`the task could not be sent again after the trust prompt: \`hc send ${name} "${task}"\``);
+      }
+    } else {
+      notes.push(`the terminal is waiting for input that is not the trust prompt: look with \`hc read ${name}\``);
+    }
+  }
+  return trust;
+}
+
 export function startWorker(o: StartOptions, run: Run): StartResult {
   if (!(TYPES as readonly string[]).includes(o.type)) return { ok: false, reason: `type "${o.type}": use one of ${TYPES.join(', ')}` };
   const bad = nameProblem(o.name);
@@ -220,27 +249,7 @@ export function startWorker(o: StartOptions, run: Run): StartResult {
     return { ok: false, reason: 'hc run failed; the worktree and branch were removed again' };
   }
 
-  let trust: 'answered' | 'not-asked' = 'not-asked';
-  const wait = () => field(json(run('hc', ['wait', p.name, '--json', '--timeout', '20'], { timeoutMs: 40_000 })), 'status');
-  if (wait() === 'blocked') {
-    const screen = run('hc', ['read', p.name], { timeoutMs: 10_000 });
-    const keys = screen.ok ? trustKeys(screen.stdout) : undefined;
-    if (keys) {
-      run('hc', ['keys', p.name, ...keys], { timeoutMs: 10_000 });
-      trust = 'answered';
-      wait();
-      const after = run('hc', ['read', p.name], { timeoutMs: 10_000 });
-      if (after.ok && trustKeys(after.stdout)) {
-        notes.push(`the folder-trust prompt is still on screen: answer it with \`hc attach ${p.name}\`, then send the task again`);
-      } else {
-        const body = o.standingPrompt?.trim();
-        const resent = run('hc', ['send', p.name, body ? `${body}\n\n${task}` : task], { timeoutMs: 10_000 }).ok;
-        if (!resent) notes.push(`the task could not be sent again after the trust prompt: \`hc send ${p.name} "${task}"\``);
-      }
-    } else {
-      notes.push(`the worker is waiting for input that is not the trust prompt: look with \`hc read ${p.name}\``);
-    }
-  }
+  const trust = answerTrust(p.name, task, o.standingPrompt, notes, run);
   return { ok: true, piece: p, terminal, cwd, brief, worktree: reused ? 'reused' : 'created', trust, notes };
 }
 
@@ -256,6 +265,88 @@ export function formatStart(r: StartResult): string {
     `- trust prompt: ${r.trust === 'answered' ? 'answered' : 'not asked'}`,
     ...r.notes.map((n) => `- note: ${n}`),
     `Wait for its report with \`hc wait --children any\`.`,
+  ];
+  return L.join('\n') + '\n';
+}
+
+export interface ScoutOptions {
+  name: string;
+  /** The question, sent as the task line. */
+  task: string;
+  /** The lead's working folder: the scout runs in this repository's main checkout. */
+  cwd: string;
+  lead: string | undefined;
+  /** The `scout` template's body, for the resend after the folder-trust prompt. */
+  standingPrompt?: string;
+}
+
+export type ScoutResult =
+  | { ok: true; name: string; terminal: string; cwd: string; space: string; tab: string; trust: 'answered' | 'not-asked'; notes: string[] }
+  | { ok: false; reason: string };
+
+/**
+ * A scout (ADR 0008 T12; plan §8): a read-only helper for one lookup. It runs the herdr `scout` template in the main
+ * checkout, in a new tab of the lead's own space (`herdr.space` from `hc get <lead>`), with the lead as parent — no
+ * branch, no worktree. Its answer comes back with `hc send`; the lead waits with `hc wait --children any`.
+ */
+export function startScout(o: ScoutOptions, run: Run): ScoutResult {
+  const bad = nameProblem(o.name);
+  if (bad) return { ok: false, reason: bad };
+  const task = o.task.trim();
+  if (!task) return { ok: false, reason: 'the question (--task) is empty' };
+  if (!o.lead)
+    return { ok: false, reason: 'this session is not an hc terminal (no HC_TERMINAL_ID), so a scout would have nowhere to report. Open the lead in a herdr-app terminal.' };
+
+  const templates = field(json(run('hc', ['templates', '--json'])), 'templates');
+  const has = Array.isArray(templates) && templates.some((t) => t === 'scout' || field(t, 'name') === 'scout');
+  if (!has) return { ok: false, reason: 'herdr has no `scout` template: run /af-core:setup and apply it' };
+
+  const list = run('git', ['-C', o.cwd, 'worktree', 'list', '--porcelain']);
+  const root = list.ok ? mainCheckout(list.stdout) : undefined;
+  if (!root) return { ok: false, reason: `not inside a git repository: ${o.cwd}` };
+
+  const labels = field(json(run('hc', ['get', o.lead, '--json'])), 'labels');
+  const space = field(labels, 'herdr.space');
+  if (typeof space !== 'string' || !space)
+    return { ok: false, reason: `the lead terminal ${o.lead} has no herdr.space label (or herdr did not answer), so the scout would not show in the app` };
+  if (json(run('hc', ['get', o.name, '--json'])) !== undefined) return { ok: false, reason: `a herdr terminal named ${o.name} already exists: pick another name or end it with \`hc kill ${o.name}\`` };
+
+  const tab = `tb-${o.name}`;
+  const started = json(
+    run(
+      'hc',
+      [
+        'run', '--bg', '--json', '--rm',
+        '--parent', o.lead,
+        '--name', o.name,
+        '--cwd', root,
+        '--label', `herdr.space=${space}`,
+        '--label', `herdr.tab=${tab}`,
+        '--label', 'harness.role=scout',
+        'scout', task,
+      ],
+      { timeoutMs: 30_000 },
+    ),
+  );
+  const terminal = field(started, 'address');
+  if (typeof terminal !== 'string') {
+    if (json(run('hc', ['get', o.name, '--json'])) !== undefined)
+      return { ok: false, reason: `hc run did not answer in time, but terminal ${o.name} exists: check it with \`hc read ${o.name}\`` };
+    return { ok: false, reason: 'hc run failed' };
+  }
+  const notes: string[] = [];
+  const trust = answerTrust(o.name, task, o.standingPrompt, notes, run);
+  return { ok: true, name: o.name, terminal, cwd: root, space, tab, trust, notes };
+}
+
+export function formatScout(r: ScoutResult): string {
+  if (!r.ok) return `Scout not started: ${r.reason}\n`;
+  const L = [
+    `Scout started: ${r.name} (terminal ${r.terminal}), read-only in ${r.cwd}`,
+    `- herdr: space ${r.space}, tab ${r.tab}`,
+    `- trust prompt: ${r.trust === 'answered' ? 'answered' : 'not asked'}`,
+    ...r.notes.map((n) => `- note: ${n}`),
+    `Wait for its answer with \`hc wait --children any\`; check its \`path:line\` against the source. Follow-up: \`hc send ${r.name} "<question>"\`; done: \`hc kill ${r.name}\`.`,
   ];
   return L.join('\n') + '\n';
 }

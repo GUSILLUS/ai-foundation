@@ -37,6 +37,10 @@ export interface HarnessConfig {
     /** Program line of the herdr `worker` template that `setup` writes (`claude`; `claude --plugin-dir <repo>/plugins` before a release). */
     command: string;
   };
+  roles: {
+    /** Read-only lookup helper started by the lead (`worker.ts scout`); `setup` writes `<worker.command> --model <model>` into its template. ADR 0008 T12: smallest tier. */
+    scout: { model: string };
+  };
   latency: { hotMs: number; otherMs: number };
   events: { maxBytes: number };
 }
@@ -113,6 +117,7 @@ export const DEFAULT_CONFIG: HarnessConfig = {
   },
   review: { gate: true, verifyModel: 'haiku', verifyBudgetUsd: 0.5 },
   worker: { command: 'claude' },
+  roles: { scout: { model: 'haiku' } },
   latency: { hotMs: 50, otherMs: 200 },
   events: { maxBytes: 1_048_576 },
 };
