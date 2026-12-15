@@ -13,6 +13,7 @@ import { mainCheckout, type Run } from './worker.ts';
  * `This session is being continued`, or with `<pasted_content` holding `<hc from=` in its first 200 characters. Only
  * an agent message whose first hc message starts with "Review passed" anchors (the worker template's own first
  * message mentions the words); a prompt that is not an agent message after the anchor means a person typed into it.
+ * A prompt sent while Claude was busy may reach the transcript only as a queued command; it counts the same way.
  */
 
 export const REVIEW_PASSED = 'Review passed';
@@ -54,6 +55,7 @@ interface Entry {
   toolUseResult?: unknown;
   timestamp?: unknown;
   message?: { content?: unknown };
+  attachment?: unknown;
 }
 
 const AGENT_PREFIXES = ['<hc ', '<task-notification', 'This session is being continued'];
@@ -82,14 +84,30 @@ export function hcInner(text: string): string | undefined {
 /** Whether a prompt is the lead's "Review passed": an agent message whose first hc message starts with the words. */
 export const isReviewPassed = (text: string) => fromAgent(text) && (hcInner(text)?.trimStart().startsWith(REVIEW_PASSED) ?? false);
 
-/** Text of a user prompt (not a tool result, not meta, not a subagent's), else undefined. */
-function promptText(e: Entry): string | undefined {
-  if (e.type !== 'user' || e.isMeta === true || e.isSidechain === true || e.toolUseResult !== undefined) return undefined;
-  const c = e.message?.content;
+/** Text of message content: a string, or the text blocks of a block array (none holding a tool result); else undefined. */
+function contentText(c: unknown): string | undefined {
   if (typeof c === 'string') return c;
   if (!Array.isArray(c) || c.some((b) => obj(b).type === 'tool_result')) return undefined;
   const text = c.map((b) => obj(b).text).filter((t): t is string => typeof t === 'string');
   return text.length ? text.join('\n') : undefined;
+}
+
+/** Text of a user prompt (not a tool result, not meta, not a subagent's), else undefined. */
+function promptText(e: Entry): string | undefined {
+  if (e.type !== 'user' || e.isMeta === true || e.isSidechain === true || e.toolUseResult !== undefined) return undefined;
+  return contentText(e.message?.content);
+}
+
+/**
+ * Text of a prompt that arrived while Claude was busy: Claude records it as a `queued_command` attachment and, when it
+ * is taken in mid-turn, never as a user entry. `queue-operation` entries only track the queue and are not read; a
+ * queued command marked `isMeta` inside the attachment is a subagent's hand-back and is skipped.
+ */
+function queuedText(e: Entry): string | undefined {
+  if (e.type !== 'attachment' || e.isMeta === true || e.isSidechain === true) return undefined;
+  const a = obj(e.attachment);
+  // isMeta inside the attachment: a hand-back from a subagent (`<agent-message …>`), not a prompt.
+  return a.type === 'queued_command' && a.isMeta !== true ? contentText(a.prompt) : undefined;
 }
 
 function entries(file: string): Entry[] {
@@ -131,7 +149,7 @@ export function transcriptVerdict(dir: string): TranscriptVerdict {
   let anchor: { file: string; index: number; at: number } | undefined;
   for (const f of files)
     f.list.forEach((e, index) => {
-      const t = promptText(e);
+      const t = promptText(e) ?? queuedText(e);
       const parsed = Date.parse(String(e.timestamp));
       const at = Number.isFinite(parsed) ? parsed : 0;
       if (t !== undefined && isReviewPassed(t) && (!anchor || at >= anchor.at)) anchor = { file: f.file, index, at };
@@ -139,10 +157,24 @@ export function transcriptVerdict(dir: string): TranscriptVerdict {
   if (!anchor) return { ok: false, reason: `no "${REVIEW_PASSED}" message reached it; close it by hand (\`hc kill\`) if it is abandoned` };
   const a = anchor;
   const own = files.find((f) => f.file === a.file)!;
-  const later = own.list.slice(a.index + 1).filter((e) => {
+  // A queued prompt that later also shows up as a user entry is one prompt, not two.
+  const queued: string[] = [];
+  let later = 0;
+  for (const e of own.list.slice(a.index + 1)) {
+    const q = queuedText(e);
+    if (q !== undefined) {
+      if (!fromAgent(q)) {
+        later++;
+        queued.push(q);
+      }
+      continue;
+    }
     const t = promptText(e);
-    return t !== undefined && !fromAgent(t);
-  }).length;
+    if (t === undefined || fromAgent(t)) continue;
+    const i = queued.indexOf(t);
+    if (i >= 0) queued.splice(i, 1);
+    else later++;
+  }
   if (later > 0) return { ok: false, reason: `${later} message(s) went into it after "${REVIEW_PASSED}" (typed by a person)` };
   if (files.some((f) => f.file !== a.file && f.first > a.at)) return { ok: false, reason: `Claude was started again in it after "${REVIEW_PASSED}"` };
   return { ok: true };

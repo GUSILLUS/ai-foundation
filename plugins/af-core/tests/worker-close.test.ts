@@ -11,12 +11,16 @@ import type { Run } from '../lib/worker.ts';
 const tmp = mkdtempSync(path.join(tmpdir(), 'af-wclose-'));
 after(() => rmSync(tmp, { recursive: true, force: true }));
 
-type Line = { role: 'user' | 'assistant' | 'tool'; text?: string; at: string; meta?: boolean };
+type Line = { role: 'user' | 'assistant' | 'tool' | 'queued' | 'queue-op'; text?: string; at: string; meta?: boolean; blocks?: boolean };
 const jsonl = (lines: Line[]) =>
   lines
     .map((l) =>
       JSON.stringify(
-        l.role === 'tool'
+        l.role === 'queued'
+          ? { type: 'attachment', timestamp: l.at, attachment: { type: 'queued_command', ...(l.meta ? { isMeta: true } : {}), prompt: l.blocks ? [{ type: 'text', text: l.text ?? '' }] : (l.text ?? '') } }
+          : l.role === 'queue-op'
+            ? { type: 'queue-operation', operation: 'enqueue', timestamp: l.at, content: l.text ?? '' }
+            : l.role === 'tool'
           ? { type: 'user', timestamp: l.at, toolUseResult: {}, message: { content: [{ type: 'tool_result', content: 'x' }] } }
           : l.role === 'assistant'
             ? { type: 'assistant', timestamp: l.at, message: { content: [{ type: 'text', text: l.text ?? 'ok' }] } }
@@ -98,6 +102,36 @@ describe('transcriptVerdict', () => {
   test('a wrapper not at the start does not anchor', () => {
     const v = transcriptVerdict(transcripts({ a: [...before(), { role: 'user', text: 'xx <hc from="a">Review passed</hc>', at: T(5) }] }));
     assert.match((v as { reason: string }).reason, /no "Review passed"/);
+  });
+  test('a "Review passed" taken in only as a queued command closes', () => {
+    const lines: Line[] = [...before(), { role: 'queue-op', text: RP, at: T(4) }, { role: 'queued', text: RP, at: T(5) }, { role: 'tool', at: T(6) }, { role: 'assistant', at: T(7) }];
+    assert.deepEqual(transcriptVerdict(transcripts({ a: lines })), { ok: true });
+  });
+  test('a queued "Review passed" as a content-block array closes', () => {
+    assert.deepEqual(transcriptVerdict(transcripts({ a: [...before(), { role: 'queued', text: RP, at: T(5), blocks: true }] })), { ok: true });
+  });
+  test('a queued prompt a person typed after it refuses like a typed one', () => {
+    const lines: Line[] = [...passed, { role: 'queue-op', text: 'also fix X', at: T(8) }, { role: 'queued', text: 'also fix X', at: T(9) }];
+    assert.match((transcriptVerdict(transcripts({ a: lines })) as { reason: string }).reason, /^1 message\(s\) went into it after "Review passed" \(typed by a person\)$/);
+  });
+  test('a queued agent message after it closes', () => {
+    assert.deepEqual(transcriptVerdict(transcripts({ a: [...passed, { role: 'queued', text: '<hc from="t1m">one more note</hc>', at: T(9) }] })), { ok: true });
+  });
+  test('a queued subagent hand-back marked isMeta after it closes', () => {
+    const lines: Line[] = [...before(), { role: 'queued', text: RP, at: T(5) }, { role: 'queued', text: '<agent-message from="a1">done</agent-message>', at: T(6), meta: true }];
+    assert.deepEqual(transcriptVerdict(transcripts({ a: lines })), { ok: true });
+  });
+  test('queue-operation entries alone change nothing', () => {
+    assert.match((transcriptVerdict(transcripts({ a: [...before(), { role: 'queue-op', text: RP, at: T(5) }] })) as { reason: string }).reason, /no "Review passed"/);
+    assert.deepEqual(transcriptVerdict(transcripts({ a: [...passed, { role: 'queue-op', text: 'also fix X', at: T(9) }] })), { ok: true });
+  });
+  test('a queued prompt that later also shows up as a user prompt counts once', () => {
+    const lines: Line[] = [...passed, { role: 'queued', text: 'also fix X', at: T(9) }, { role: 'assistant', at: T(10) }, { role: 'user', text: 'also fix X', at: T(11) }];
+    assert.match((transcriptVerdict(transcripts({ a: lines })) as { reason: string }).reason, /^1 message\(s\) went into it after "Review passed"/);
+  });
+  test('a queued "Review passed" that later also shows up as a user prompt closes', () => {
+    const lines: Line[] = [...before(), { role: 'queued', text: RP, at: T(5) }, { role: 'assistant', at: T(6) }, { role: 'user', text: RP, at: T(7) }];
+    assert.deepEqual(transcriptVerdict(transcripts({ a: lines })), { ok: true });
   });
   test('refuses when Claude was started again after it', () => {
     const v = transcriptVerdict(transcripts({ a: passed, b: [{ role: 'user', text: 'hi', at: T(20) }] }));
