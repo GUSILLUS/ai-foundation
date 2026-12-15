@@ -1,5 +1,5 @@
 {
-  "$comment": "Which files from shared/ are copied into which plugins. A copy goes to plugins/<plugin>/lib/shared/<file>. After changes — npm run sync.",
+  "$comment": "Which files from shared/ are copied into which plugins. A copy goes to plugins/<plugin>/lib/shared/<file>. After changes \u2014 npm run sync.",
   "files": [
     {
       "source": "hook-runtime.ts",
@@ -62,6 +62,13 @@
       "plugins": [
         "af-controls",
         "af-core"
+      ]
+    },
+    {
+      "source": "notify.ts",
+      "plugins": [
+        "af-core",
+        "af-handoff"
       ]
     }
   ]

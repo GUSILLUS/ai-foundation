@@ -53,6 +53,28 @@
               "${CLAUDE_PLUGIN_ROOT}/hooks/inbox-reminder.ts"
             ],
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/notify.ts"
+            ],
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/notify.ts"
+            ],
+            "timeout": 5
           }
         ]
       }

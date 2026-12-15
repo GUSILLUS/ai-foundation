@@ -60,3 +60,15 @@ test('guard.agentInHerdr — off by default, a boolean from the file turns it on
   assert.equal(loadHarnessConfig(withFile(JSON.stringify({ guard: { agentInHerdr: true } }))).guard.agentInHerdr, true);
   assert.equal(loadHarnessConfig(withFile(JSON.stringify({ guard: { agentInHerdr: 'yes' } }))).guard.agentInHerdr, false);
 });
+
+test('notify: off by default, handoff and attention on, stop off, sound on', () => {
+  assert.deepEqual(DEFAULT_CONFIG.notify, { enabled: false, events: { handoff: true, attention: true, stop: false }, sound: true });
+});
+
+test('notify: valid values override; invalid ones and unknown keys fall back to defaults', () => {
+  const c = loadHarnessConfig(withFile(JSON.stringify({ notify: { enabled: true, events: { stop: true, attention: 'no', extra: true }, sound: 0 } })));
+  assert.equal(c.notify.enabled, true);
+  assert.deepEqual(c.notify.events, { handoff: true, attention: true, stop: true });
+  assert.equal(c.notify.sound, true);
+  assert.deepEqual(loadHarnessConfig(withFile(JSON.stringify({ notify: 'on' }))).notify, DEFAULT_CONFIG.notify);
+});

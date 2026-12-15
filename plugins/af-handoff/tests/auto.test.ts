@@ -3,8 +3,9 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSyn
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, test } from 'node:test';
-import { CLAIM_WINDOW_MS, GC_DAYS, check, claim, gc, handoffPath, ownerPid, places, readUsage, register, restoreHandoff, stop, titleSlug } from '../lib/auto.ts';
+import { CLAIM_WINDOW_MS, GC_DAYS, HANDOFF_NOTICES, check, claim, gc, handoffPath, ownerPid, places, readUsage, register, restoreHandoff, stop, titleSlug } from '../lib/auto.ts';
 import type { HookInput, HookOutcome } from '../lib/shared/hook-runtime.ts';
+import type { Notice } from '../lib/shared/notify.ts';
 
 // Synthetic data only.
 let tmp: string;
@@ -115,6 +116,59 @@ describe('stop gate', () => {
     assert.match(text(stop(input('Stop'), env)), /\|handoff saved \(fix-the-checkout-flow-abcdef12\.md\)\. Run \/clear/);
     assert.equal(stop(input('Stop'), env).kind, 'pass');
     assert.equal(readFileSync(path.join(p.owners, String(ownerPid())), 'utf8'), file);
+  });
+});
+
+describe('desktop notifications', () => {
+  let sent: Notice[];
+  const send = (n: Notice) => (sent.push(n), 'sent');
+  const events = () => sent.map((n) => n.event);
+  beforeEach(() => {
+    sent = [];
+  });
+
+  test('warn once, strong once per session (the note itself repeats), fixed text, project folder in cwd', () => {
+    check(input('PostToolUse'), env, send);
+    assert.deepEqual(sent, []);
+    appendFileSync(transcript, `${asst(160_000)}\n`);
+    check(input('PostToolUse'), env, send);
+    check(input('PostToolUse'), env, send);
+    assert.deepEqual(events(), [HANDOFF_NOTICES.warn.event]);
+    assert.deepEqual(sent[0], { group: 'handoff', ...HANDOFF_NOTICES.warn, session: SESSION, cwd: repo });
+    appendFileSync(transcript, `${asst(240_000)}\n`);
+    check(input('UserPromptSubmit'), env, send);
+    check(input('UserPromptSubmit'), env, send);
+    check(input('PostToolUse'), env, send);
+    assert.deepEqual(events(), [HANDOFF_NOTICES.warn.event, HANDOFF_NOTICES.strong.event]);
+  });
+
+  test('missed once on the retry; saved once after the handoff is written', () => {
+    appendFileSync(transcript, `${asst(155_000)}\n`);
+    stop(input('Stop'), env, send);
+    assert.deepEqual(sent, [], 'the block itself does not notify: the session keeps working');
+    stop(input('Stop', { stop_hook_active: true }), env, send);
+    stop(input('Stop', { stop_hook_active: true }), env, send);
+    assert.deepEqual(events(), [HANDOFF_NOTICES.missed.event]);
+    const p = places(repo, env);
+    mkdirSync(p.handoffs, { recursive: true });
+    writeFileSync(handoffPath(p, SESSION, readUsage(transcript, undefined)), '# Handoff\n');
+    stop(input('Stop'), env, send);
+    stop(input('Stop'), env, send);
+    assert.deepEqual(events(), [HANDOFF_NOTICES.missed.event, HANDOFF_NOTICES.saved.event]);
+  });
+
+  test('a notifier that failed is logged as degraded and does not change the outcome', () => {
+    appendFileSync(transcript, `${asst(160_000)}\n`);
+    const o = check(input('PostToolUse'), env, () => 'failed');
+    assert.match(text(o), /Context budget reached/);
+    const log = readFileSync(path.join(env.AF_DATA_DIR!, 'metrics', 'events.jsonl'), 'utf8');
+    assert.match(log, /"plugin":"af-handoff","hook":"notify","kind":"degraded","rule":"notify-failed"/);
+  });
+
+  test('with no send given, the real notifier reads config: disabled by default, nothing spawned', () => {
+    appendFileSync(transcript, `${asst(160_000)}\n`);
+    assert.match(text(check(input('PostToolUse'), env)), /Context budget reached/);
+    assert.equal(existsSync(path.join(env.CLAUDE_PLUGIN_DATA!, 'state', SESSION.replace(/[^A-Za-z0-9._-]/g, '_'), 'notify-handoff-handoff soon')), false);
   });
 });
 

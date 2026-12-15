@@ -44,6 +44,14 @@ export interface HarnessConfig {
   };
   latency: { hotMs: number; otherMs: number };
   events: { maxBytes: number };
+  /** Desktop notification with sound (shared notify.ts; ADR 0008 T-item 7). Opt-in per machine. */
+  notify: {
+    enabled: boolean;
+    /** handoff: warn, strong, saved, missed; attention: Claude Code `Notification` (needs input / permission); stop: turn finished. */
+    events: { handoff: boolean; attention: boolean; stop: boolean };
+    /** Play a sound with the toast; inside herdr never (herdr beeps itself). */
+    sound: boolean;
+  };
 }
 
 export const DEFAULT_CONFIG: HarnessConfig = {
@@ -121,6 +129,7 @@ export const DEFAULT_CONFIG: HarnessConfig = {
   roles: { scout: { model: 'haiku' } },
   latency: { hotMs: 50, otherMs: 200 },
   events: { maxBytes: 1_048_576 },
+  notify: { enabled: false, events: { handoff: true, attention: true, stop: false }, sound: true },
 };
 
 export function configPath(env: NodeJS.ProcessEnv = process.env): string {
