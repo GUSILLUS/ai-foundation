@@ -1,12 +1,16 @@
-import { existsSync, statSync } from 'node:fs';
+import { existsSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { expandHome } from './shared/harness-config.ts';
+import { worktreeOf } from './worker-close.ts';
 
 /**
  * Lead and workers on herdr (docs/stage-3-plan.md §8): starting a worker for one piece —
  * a branch and a linked worktree under `worktreeDir`, then a herdr terminal running the `worker` template
  * with the brief. Every `git` and `hc` call goes through `Run` (in production `runTool`, which strips the
  * session's herdr identity), so tests drive it with a fake `hc`.
+ *
+ * A follow-up on a closed piece (its worker closed, worktree and branch kept) reuses that worktree: `start` with the
+ * same type and name starts a new worker there with the same labels, once no live terminal works in it.
  */
 
 export const TYPES = ['feat', 'fix', 'refactor', 'chore', 'docs', 'test', 'investigate'] as const;
@@ -97,7 +101,7 @@ export interface StartOptions {
 }
 
 export type StartResult =
-  | { ok: true; piece: Piece; terminal: string; cwd: string; brief: string; trust: 'answered' | 'not-asked'; notes: string[] }
+  | { ok: true; piece: Piece; terminal: string; cwd: string; brief: string; worktree: 'created' | 'reused'; trust: 'answered' | 'not-asked'; notes: string[] }
   | { ok: false; reason: string };
 
 const json = (r: ReturnType<Run>): unknown => {
@@ -109,6 +113,38 @@ const json = (r: ReturnType<Run>): unknown => {
   }
 };
 const field = (o: unknown, k: string): unknown => (o && typeof o === 'object' ? (o as Record<string, unknown>)[k] : undefined);
+
+const real = (p: string) => {
+  try {
+    return realpathSync(p);
+  } catch {
+    return path.resolve(p);
+  }
+};
+const inside = (dir: string, p: string) => {
+  const rel = path.relative(real(dir), real(p));
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+};
+
+/**
+ * Whether an existing piece can be reused: its branch is checked out in a linked worktree at exactly the expected
+ * path, and no live herdr terminal works in it. Otherwise the refusal, naming the condition that failed.
+ */
+function reuseProblem(p: Piece, porcelain: string, hasBranch: boolean, run: Run): string | undefined {
+  const folder = existsSync(p.worktree);
+  if (!hasBranch) return `worktree folder already exists: ${p.worktree}`;
+  const wt = worktreeOf(porcelain, p.branch);
+  if (!wt) return folder ? `worktree folder already exists and is not the worktree of ${p.branch}: ${p.worktree}` : `branch ${p.branch} already exists`;
+  if (!folder || real(wt) !== real(p.worktree)) return `branch ${p.branch} already exists, checked out at ${wt}, not ${p.worktree}`;
+  const terminals = field(json(run('hc', ['ls', '--all', '--json'])), 'terminals');
+  if (!Array.isArray(terminals)) return 'herdr did not answer (`hc ls`), so the worktree cannot be checked for a live worker';
+  const live = terminals.find((t) => field(t, 'state') === 'live' && typeof field(t, 'cwd') === 'string' && inside(p.worktree, field(t, 'cwd') as string));
+  if (live) {
+    const who = field(live, 'name') ?? field(live, 'address');
+    return `terminal ${String(who)} is still live in ${p.worktree}: close it first (\`worker.ts close ${p.branch}\`)`;
+  }
+  return undefined;
+}
 
 export function startWorker(o: StartOptions, run: Run): StartResult {
   if (!(TYPES as readonly string[]).includes(o.type)) return { ok: false, reason: `type "${o.type}": use one of ${TYPES.join(', ')}` };
@@ -132,11 +168,21 @@ export function startWorker(o: StartOptions, run: Run): StartResult {
   if (!root) return { ok: false, reason: `not inside a git repository: ${o.cwd}` };
   const p = piece(root, o.type as PieceType, o.name, o.worktreeDir);
 
-  if (existsSync(p.worktree)) return { ok: false, reason: `worktree folder already exists: ${p.worktree}` };
-  if (run('git', ['-C', root, 'rev-parse', '--verify', '--quiet', `refs/heads/${p.branch}`]).ok) return { ok: false, reason: `branch ${p.branch} already exists` };
-  if (json(run('hc', ['get', p.name, '--json'])) !== undefined) return { ok: false, reason: `a herdr terminal named ${p.name} already exists` };
+  // A closed piece (worktree and branch kept) is reused; anything else in the way is refused.
+  const hasBranch = run('git', ['-C', root, 'rev-parse', '--verify', '--quiet', `refs/heads/${p.branch}`]).ok;
+  const reused = hasBranch || existsSync(p.worktree);
+  if (reused) {
+    const problem = reuseProblem(p, list.ok ? list.stdout : '', hasBranch, run);
+    if (problem) return { ok: false, reason: problem };
+  }
+  if (json(run('hc', ['get', p.name, '--json'])) !== undefined)
+    return { ok: false, reason: `a herdr terminal named ${p.name} already exists${reused ? ': close it first' : ''}` };
 
-  if (!run('git', ['-C', root, 'worktree', 'add', '-b', p.branch, p.worktree], { timeoutMs: 60_000 }).ok)
+  const notes: string[] = [];
+  if (reused) {
+    const status = run('git', ['-C', p.worktree, 'status', '--porcelain']);
+    if (status.ok && status.stdout.trim()) notes.push('the reused worktree has uncommitted changes; the worker continues with them');
+  } else if (!run('git', ['-C', root, 'worktree', 'add', '-b', p.branch, p.worktree], { timeoutMs: 60_000 }).ok)
     return { ok: false, reason: `git worktree add -b ${p.branch} ${p.worktree} failed` };
 
   // Same subfolder as the lead, when the worktree has it.
@@ -167,13 +213,13 @@ export function startWorker(o: StartOptions, run: Run): StartResult {
     // A slow `hc run` may still have started the terminal: never remove a worktree under it.
     if (json(run('hc', ['get', p.name, '--json'])) !== undefined)
       return { ok: false, reason: `hc run did not answer in time, but terminal ${p.name} exists: check it with \`hc read ${p.name}\`; worktree ${p.worktree} was kept` };
+    if (reused) return { ok: false, reason: `hc run failed; the reused worktree ${p.worktree} and branch ${p.branch} were kept` };
     // Roll back: nothing ran in the new worktree yet.
     run('git', ['-C', root, 'worktree', 'remove', p.worktree], { timeoutMs: 30_000 });
     run('git', ['-C', root, 'branch', '-d', p.branch]);
     return { ok: false, reason: 'hc run failed; the worktree and branch were removed again' };
   }
 
-  const notes: string[] = [];
   let trust: 'answered' | 'not-asked' = 'not-asked';
   const wait = () => field(json(run('hc', ['wait', p.name, '--json', '--timeout', '20'], { timeoutMs: 40_000 })), 'status');
   if (wait() === 'blocked') {
@@ -195,7 +241,7 @@ export function startWorker(o: StartOptions, run: Run): StartResult {
       notes.push(`the worker is waiting for input that is not the trust prompt: look with \`hc read ${p.name}\``);
     }
   }
-  return { ok: true, piece: p, terminal, cwd, brief, trust, notes };
+  return { ok: true, piece: p, terminal, cwd, brief, worktree: reused ? 'reused' : 'created', trust, notes };
 }
 
 export function formatStart(r: StartResult): string {
@@ -204,7 +250,7 @@ export function formatStart(r: StartResult): string {
   const L = [
     `Worker started: ${p.name} (terminal ${r.terminal})`,
     `- branch: ${p.branch}`,
-    `- worktree: ${p.worktree}`,
+    `- worktree: ${p.worktree} (${r.worktree})`,
     `- brief: ${r.brief}`,
     `- herdr: space ${p.space}, tab ${p.tab}`,
     `- trust prompt: ${r.trust === 'answered' ? 'answered' : 'not asked'}`,
