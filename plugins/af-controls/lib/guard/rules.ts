@@ -492,7 +492,7 @@ export const agentInHerdr: Rule = (call) => {
   // An hc terminal without a parent: a lead.
   return {
     rule: 'agent-in-herdr',
-    reason: 'agent-in-herdr: in a herdr lead session work goes to visible terminals, not hidden subagents. For a change: a worktree and `hc run --bg --rm --outlive-parent … worker "<task>"`; for a read-only look: `hc run --bg --rm --name <n> --label herdr.space=<this space> --label herdr.tab=tb-<n> scout "<question>"`.',
+    reason: 'agent-in-herdr: in a herdr lead session work goes to visible terminals, not hidden subagents. For a change: a worktree and `hc run --bg --rm --outlive-parent … worker "<task>"`; for a read-only look: a scout, `node <af-core>/scripts/worker.ts scout --name <n> --task "<question>"` (the path is in the lead rules), then `hc wait --children any`.',
   };
 };
 

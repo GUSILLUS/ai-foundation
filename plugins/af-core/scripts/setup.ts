@@ -13,7 +13,7 @@
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { applyRoles, checkRoles, formatRoles, templatesDir } from '../lib/roles.ts';
+import { applyRoles, checkRoles, formatRoles, roleCommands, templatesDir } from '../lib/roles.ts';
 import { applySettings, checkSettings, formatState } from '../lib/setup.ts';
 import { loadHarnessConfig } from '../lib/shared/harness-config.ts';
 import { runTool } from '../lib/shared/hook-runtime.ts';
@@ -36,14 +36,14 @@ const rolesDest = values['templates-dir']
   : !values['config-dir'] && runTool('hc', ['--version']).ok
     ? templatesDir()
     : undefined;
-const workerCommand = loadHarnessConfig().worker.command;
+const commands = roleCommands(loadHarnessConfig());
 
 if (values.apply) {
   try {
     const changed = applySettings(file);
     process.stdout.write(changed.length ? `Applied: ${changed.join(', ')}. Backup: settings.json.bak. Takes effect in the next session.\n` : 'Nothing to apply in settings.json.\n');
     if (rolesDest) {
-      const roles = applyRoles(rolesDest, workerCommand);
+      const roles = applyRoles(rolesDest, commands);
       process.stdout.write(roles.length ? `herdr templates written: ${roles.join(', ')} (${rolesDest}).\n` : 'herdr templates already in place.\n');
     }
   } catch (e) {
@@ -53,6 +53,6 @@ if (values.apply) {
 } else {
   const state = checkSettings(file);
   process.stdout.write(formatState(state));
-  if (rolesDest) process.stdout.write('\n' + formatRoles(checkRoles(rolesDest, workerCommand), workerCommand));
+  if (rolesDest) process.stdout.write('\n' + formatRoles(checkRoles(rolesDest, commands)));
   if (state.invalid) process.exit(1);
 }

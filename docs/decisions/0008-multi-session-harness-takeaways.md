@@ -49,7 +49,7 @@ What it is, in short:
 | T9 | Commit gate, merge rules, safe cleanup | ADR 0006 §1, vision "Worktrees" | 3 |
 | T11 | Proactive handoff with session restart | `af-handoff` 0.4 | 3 |
 | T13 | Start cost per worker, lean plugin profile | ADR 0006 cost gate, ADR 0005 | 3 (profile: from step 0 data) |
-| T12 | Roles with model tiers | vision "Roles", "Cost optimization" | later |
+| T12 | Roles with model tiers | vision "Roles", "Cost optimization" | later (scout: done early, 2026-12-15) |
 | T14 | Settings merge and agent-oriented install guide | `af-core` `setup`, `docs/install-check.md` | later |
 
 ### T1. Friction log and daily digest
@@ -178,6 +178,8 @@ When roles arrive (vision "Roles"), built-ins first — plugin agents with a `mo
 | worker | strongest | only its worktree; verifies before reporting |
 
 No role may start agents or workers. Tiers are config, not code.
+
+Status 2026-12-15: `scout` is done early (`af-core` 0.9.0, stage-3-plan §8 and §13) — a herdr template in the lead's own space, model from `roles.scout.model` (default `haiku`); the lead sends bigger read-only lookups to it. The built-in `Explore` subagent was considered and rejected: it is not visible in herdr. The other roles stay later.
 
 ### T13. Start cost per worker, lean plugin profile
 

@@ -4,9 +4,10 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { applyRoles, checkRoles, renderRole, templatesDir } from '../lib/roles.ts';
+import { applyRoles, checkRoles, renderRole, roleCommands, ROLES, templatesDir } from '../lib/roles.ts';
 import { runTool } from '../lib/shared/hook-runtime.ts';
-import { formatStart, mainCheckout, nameProblem, piece, type Run, startWorker, templateBody, trustKeys } from '../lib/worker.ts';
+import { formatScout, formatStart, mainCheckout, nameProblem, piece, type Run, startScout, startWorker, templateBody, trustKeys } from '../lib/worker.ts';
+import { DEFAULT_CONFIG } from '../lib/shared/harness-config.ts';
 
 const tmp = realpathSync(mkdtempSync(path.join(tmpdir(), 'af-worker-')));
 after(() => rmSync(tmp, { recursive: true, force: true }));
@@ -63,7 +64,16 @@ describe('trust prompt', () => {
 
 /** A git repo with one commit, a brief, and a fake hc that records its calls. */
 function setup(
-  opts: { templates?: string[]; runFails?: boolean; runStarts?: boolean; status?: string; screens?: string[]; terminals?: () => unknown[] } = {},
+  opts: {
+    templates?: string[];
+    runFails?: boolean;
+    runStarts?: boolean;
+    status?: string;
+    screens?: string[];
+    terminals?: () => unknown[];
+    /** `hc get t3` (the lead) answers with these labels; undefined → not found. */
+    leadLabels?: Record<string, string>;
+  } = {},
 ) {
   const base = mkdtempSync(path.join(tmp, 'case-'));
   const root = path.join(base, 'shop');
@@ -88,6 +98,7 @@ function setup(
       case 'ls':
         return out({ terminals: opts.terminals?.() ?? [] });
       case 'get':
+        if (args[1] === 't3' && opts.leadLabels) return out({ address: 't3', parent: null, labels: opts.leadLabels });
         return opts.runStarts && calls.some((c) => c[0] === 'run') ? out({ address: 't9' }) : { ok: false };
       case 'run':
         return opts.runFails ? { ok: false } : out({ address: 't9', name: args[args.indexOf('--name') + 1], state: 'live' });
@@ -306,16 +317,115 @@ describe('role templates', () => {
     const dest = path.join(tmp, 'tpl-apply');
     mkdirSync(dest, { recursive: true });
     writeFileSync(path.join(dest, 'mine.md'), 'keep');
-    assert.deepEqual(applyRoles(dest, 'claude'), ['worker']);
+    assert.deepEqual(applyRoles(dest, 'claude'), ['worker', 'scout']);
     assert.deepEqual(applyRoles(dest, 'claude'), []);
-    assert.deepEqual(applyRoles(dest, 'claude --plugin-dir /r'), ['worker']);
+    assert.deepEqual(applyRoles(dest, 'claude --plugin-dir /r'), ['worker', 'scout']);
     assert.match(readFileSync(path.join(dest, 'worker.md.bak'), 'utf8'), /command: claude\n/);
     assert.match(readFileSync(path.join(dest, 'worker.md'), 'utf8'), /command: claude --plugin-dir \/r\n/);
     assert.equal(readFileSync(path.join(dest, 'mine.md'), 'utf8'), 'keep');
   });
 
+  test('shipped scout template: read-only, search first, path:line answers, report, no agents', () => {
+    const c = checkRoles(path.join(tmp, 'tpl-scout'), roleCommands(DEFAULT_CONFIG)).find((x) => x.role === 'scout')!;
+    assert.equal(c.status, 'missing');
+    assert.match(c.wanted, /^---\nname: scout\ndescription: .+\ncommand: claude --model haiku --disallowedTools Edit Write NotebookEdit Agent\n---\n/);
+    assert.match(c.wanted, /Read only\. Never edit/);
+    assert.match(c.wanted, /Search first/);
+    assert.match(c.wanted, /`path:line`/);
+    assert.match(c.wanted, /hc send <parent>/);
+    assert.match(c.wanted, /Do not start agents/);
+  });
+
+  test('program per role: worker.command, scout adds roles.scout.model; a bad model falls back to haiku', () => {
+    assert.deepEqual([...ROLES], ['worker', 'scout']);
+    const cfg = (command: string, model: string) => ({ worker: { command }, roles: { scout: { model } } });
+    assert.deepEqual(roleCommands(cfg('claude --plugin-dir /r/plugins', 'sonnet')), { worker: 'claude --plugin-dir /r/plugins', scout: 'claude --plugin-dir /r/plugins --model sonnet --disallowedTools Edit Write NotebookEdit Agent' });
+    assert.deepEqual(roleCommands(cfg('claude', 'haiku; rm -rf x')), { worker: 'claude', scout: 'claude --model haiku --disallowedTools Edit Write NotebookEdit Agent' });
+    const dest = path.join(tmp, 'tpl-per-role');
+    assert.deepEqual(applyRoles(dest, roleCommands(cfg('claude', 'claude-haiku-5-5'))), ['worker', 'scout']);
+    assert.match(readFileSync(path.join(dest, 'worker.md'), 'utf8'), /command: claude\n/);
+    assert.match(readFileSync(path.join(dest, 'scout.md'), 'utf8'), /command: claude --model claude-haiku-5-5 --disallowedTools Edit Write NotebookEdit Agent\n/);
+  });
+
   test('templates dir honours an absolute XDG_CONFIG_HOME', () => {
     assert.equal(templatesDir({ XDG_CONFIG_HOME: '/x/cfg' }, '/home/u'), path.join('/x/cfg', 'herdr-core', 'templates'));
     assert.equal(templatesDir({ XDG_CONFIG_HOME: 'rel' }, '/home/u'), path.join('/home/u', '.config', 'herdr-core', 'templates'));
+  });
+});
+
+describe('scout', () => {
+  const LEAD = { 'herdr.space': 'sp-lead', 'herdr.tab': 'tb-lead' };
+  const worktrees = (root: string) => execFileSync('git', ['-C', root, 'worktree', 'list', '--porcelain'], { encoding: 'utf8' });
+  const branches = (root: string) => execFileSync('git', ['-C', root, 'branch', '--format=%(refname:short)'], { encoding: 'utf8' }).trim();
+
+  test('starts the scout template in the main checkout, in a new tab of the lead space, lead as parent', () => {
+    const s = setup({ templates: ['worker', 'scout'], leadLabels: LEAD });
+    const r = startScout({ name: 'why-login', task: '  Where is the login redirect decided?  ', cwd: path.join(s.root, 'src'), lead: 't3' }, s.run);
+    assert.ok(r.ok, JSON.stringify(r));
+    assert.equal(r.cwd, s.root);
+    const runCall = s.calls.find((c) => c[0] === 'run')!;
+    for (const flag of ['--bg', '--rm']) assert.ok(runCall.includes(flag), flag);
+    assert.ok(!runCall.includes('--outlive-parent') && !runCall.includes('--no-parent'));
+    assert.equal(runCall[runCall.indexOf('--parent') + 1], 't3');
+    assert.equal(runCall[runCall.indexOf('--name') + 1], 'why-login');
+    assert.equal(runCall[runCall.indexOf('--cwd') + 1], s.root);
+    assert.ok(runCall.includes('herdr.space=sp-lead'), 'the lead space, not a worktree space');
+    assert.ok(runCall.includes('herdr.tab=tb-why-login'));
+    assert.ok(runCall.includes('harness.role=scout'));
+    assert.deepEqual(runCall.slice(-2), ['scout', 'Where is the login redirect decided?']);
+    assert.deepEqual(s.calls.find((c) => c[0] === 'get' && c[1] === 't3'), ['get', 't3', '--json']);
+    assert.match(formatScout(r), /Scout started: why-login \(terminal t9\)[\s\S]*space sp-lead, tab tb-why-login[\s\S]*hc wait --children any/);
+  });
+
+  test('no branch and no worktree are created', () => {
+    const s = setup({ templates: ['scout'], leadLabels: LEAD });
+    const before = { wt: worktrees(s.root), br: branches(s.root) };
+    assert.ok(startScout({ name: 'look', task: 'q', cwd: s.root, lead: 't3' }, s.run).ok);
+    assert.equal(worktrees(s.root), before.wt);
+    assert.equal(branches(s.root), before.br);
+    assert.ok(!existsSync(s.worktreeDir));
+  });
+
+  test('trust prompt: answered, the scout body and the question sent again', () => {
+    const s = setup({ templates: ['scout'], leadLabels: LEAD, status: 'blocked', screens: [TRUST_SCREEN, '❯ '] });
+    const r = startScout({ name: 'look', task: 'q?', cwd: s.root, lead: 't3', standingPrompt: 'You are a scout.' }, s.run);
+    assert.ok(r.ok);
+    assert.equal(r.trust, 'answered');
+    assert.deepEqual(s.calls.find((c) => c[0] === 'send'), ['send', 'look', 'You are a scout.\n\nq?']);
+  });
+
+  test('refusals: missing template, no lead, no space label, bad name, empty question, taken name, not a repo', () => {
+    const ok = { name: 'look', task: 'q', lead: 't3' };
+    let s = setup({ templates: ['worker'], leadLabels: LEAD });
+    let r = startScout({ ...ok, cwd: s.root }, s.run);
+    assert.ok(!r.ok && /no `scout` template: run \/af-core:setup/.test(r.reason), JSON.stringify(r));
+    assert.ok(!s.calls.some((c) => c[0] === 'run'));
+
+    s = setup({ templates: ['scout'], leadLabels: LEAD });
+    r = startScout({ ...ok, lead: undefined, cwd: s.root }, s.run);
+    assert.ok(!r.ok && /HC_TERMINAL_ID/.test(r.reason));
+    r = startScout({ ...ok, name: 't1', cwd: s.root }, s.run);
+    assert.ok(!r.ok && /terminal id/.test(r.reason));
+    r = startScout({ ...ok, task: '  ', cwd: s.root }, s.run);
+    assert.ok(!r.ok && /empty/.test(r.reason));
+    r = startScout({ ...ok, cwd: tmp }, s.run);
+    assert.ok(!r.ok && /not inside a git repository/.test(r.reason));
+
+    s = setup({ templates: ['scout'] });
+    r = startScout({ ...ok, cwd: s.root }, s.run);
+    assert.ok(!r.ok && /no herdr.space label/.test(r.reason));
+
+    s = setup({ templates: ['scout'], leadLabels: LEAD, runStarts: true });
+    s.calls.push(['run']); // a terminal named like the scout already answers `hc get`
+    r = startScout({ ...ok, cwd: s.root }, s.run);
+    assert.ok(!r.ok && /already exists/.test(r.reason));
+    assert.equal(s.calls.filter((c) => c[0] === 'run').length, 1);
+    assert.match(formatScout(r), /^Scout not started: /);
+  });
+
+  test('hc run fails → refused, nothing to roll back', () => {
+    const s = setup({ templates: ['scout'], leadLabels: LEAD, runFails: true });
+    const r = startScout({ name: 'look', task: 'q', cwd: s.root, lead: 't3' }, s.run);
+    assert.ok(!r.ok && /hc run failed/.test(r.reason));
   });
 });

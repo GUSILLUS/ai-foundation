@@ -147,6 +147,16 @@ describe('lead context', () => {
     assert.ok(text.includes(p.ledger) && text.includes(p.briefs));
     assert.match(text, /must start with "Review passed"/);
   });
+  test('rule 1 routes lookups: small ones to the lead, bigger ones to a scout, changes to a worker', () => {
+    const p = leadPaths('/r/shop', '/plug/scripts/worker.ts', { AF_DATA_DIR: path.join(base, 'data') });
+    const rule1 = /^1\. .*$/m.exec(renderLeadRules(readFileSync(RULES_FILE, 'utf8'), p))![0];
+    assert.match(rule1, /Lookups: small \(~3 reads\) — yourself/);
+    assert.match(rule1, /node \/plug\/scripts\/worker\.ts scout --name <name> --task "<question>"/);
+    assert.match(rule1, /hc wait --children any/);
+    assert.match(rule1, /verify its `path:line`/);
+    assert.match(rule1, /a change — a worker/);
+    assert.ok(readFileSync(RULES_FILE, 'utf8').length <= 2_000, 'lead rules budget');
+  });
   test('a registered project keeps its lead folder in the project data folder', () => {
     const data = path.join(base, 'data');
     mkdirSync(data, { recursive: true });

@@ -41,4 +41,4 @@ If a hook cannot run its check (broken input, internal error, herdr unreachable)
 
 Every denial and every skipped check is also written as one line to `~/ai-foundation-data/metrics/events.jsonl` (rule, plugin, hook, tool, project label — never the file path or tool input); see `docs/stage-3-plan.md` §4.
 
-Version 0.3.0. Every change comes with a test and an entry in the root `CHANGELOG.md`.
+Version 0.3.1. Every change comes with a test and an entry in the root `CHANGELOG.md`.
