@@ -4,6 +4,10 @@ Format — [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), plugin vers
 
 ## [Unreleased]
 
+### Fixed
+
+- `af-handoff` 0.4.1 — the handoff is restored after `/clear` when the session was resumed in a new Claude process: the owner file names the process that wrote the handoff, so the new process found none and the start showed only the snapshot pointer. `SessionStart(clear)` with no handoff of its own process now claims the handoff of the session that was just cleared — its id is the suffix of the newest `-clear-<session8>` snapshot that `SessionEnd(clear)` writes (within the 2 h snapshot window, no other age limit) — unless a live process owns it. Found in a real run.
+
 ### Added
 
 - `af-core` 0.7.0 — the lead at session start (Stage 3 plan, step 3c; §8): when `HC_TERMINAL_ID` is set, `SessionStart` asks `hc get` whether the session's terminal has a parent or the `harness.role=worker` label; a parentless one inside a git repository is the lead and gets the lead rules (`context/lead-rules.md`, six rules: every request a piece with brief and worker, review every report, "Review passed" message, close after commit, never merge or push unasked, ledger) with real paths to `scripts/worker.ts`, the ledger and the briefs folder in the project data folder. They follow the global rules and precede the card, which is cut to keep the start within 10,000 characters. Start housekeeping (`lib/lead.ts`): herdr worktrees of the repository with uncommitted changes are listed, finished harness terminals (a parent, a template or a `cwd` under `worktreeDir`; local addresses only) are removed with `hc rm`, terminals opened by hand are never touched; an existing ledger adds the takeover note. Outside herdr nothing changes; herdr not answering → no lead rules and a notice. `validate` budget counts the lead rules (limit 2,000).

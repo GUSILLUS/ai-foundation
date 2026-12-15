@@ -19,7 +19,7 @@ claude plugin install af-handoff@ai-foundation
 | --- | --- |
 | `UserPromptSubmit`, `PostToolUse` | context size from the transcript: a note at `handoff.warnTokens` (150k), "stop now and write the handoff" at `handoff.strongTokens` (230k), a note at `handoff.toolOutputTokens` |
 | `Stop` | over `warnTokens` and no handoff yet → the turn is blocked with the instructions and the exact path; once written, the owning Claude process is registered and you are told to run `/clear` |
-| `SessionStart` (`clear` or a plain start) | the handoff is claimed (renamed to `.md.done`, so only one session gets it) and injected: after `/clear` the one this process wrote; on a plain start the newest unclaimed one under 12 h old whose session is gone |
+| `SessionStart` (`clear` or a plain start) | the handoff is claimed (renamed to `.md.done`, so only one session gets it) and injected: after `/clear` the one this process wrote, else the one of the session just cleared (named by its `-clear-<session8>` snapshot, skipped if a live process owns it — e.g. the session was resumed in a new process); on a plain start the newest unclaimed one under 12 h old whose session is gone |
 
 Handoffs live in `handoff/handoffs/<title-slug>-<session8>.md` in the project's data folder; thresholds in `~/ai-foundation-data/config/harness.json` (`handoff`). Removed after 30 days.
 

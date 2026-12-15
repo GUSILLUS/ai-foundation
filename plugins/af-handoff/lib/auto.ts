@@ -5,7 +5,9 @@
  *   at `strongTokens` "stop now and write the handoff"; at `toolOutputTokens` one note to read narrower.
  * - stop (Stop): over `warnTokens` with no handoff written → block with the instructions and the exact path;
  *   once written → the owning Claude process is registered, so the session after /clear restores it.
- * - restore (SessionStart): AF_HANDOFF_FILE (a relay pins it) → after /clear the file this process registered →
+ * - restore (SessionStart): AF_HANDOFF_FILE (a relay pins it) → after /clear the file this process registered,
+ *   else the handoff of the session /clear just ended (named by its `-clear-<session8>` snapshot; the process that
+ *   wrote it may be gone, e.g. the session was resumed in a new process) unless a live process owns it →
  *   on a plain start the newest unclaimed handoff of the project younger than 12 h whose owner process is gone.
  *   Claiming is a rename to `.md.done`: if the rename fails, another session got it first.
  *
@@ -20,7 +22,7 @@ import path from 'node:path';
 import { loadHarnessConfig } from './shared/harness-config.ts';
 import type { HookInput, HookOutcome } from './shared/hook-runtime.ts';
 import { once } from './shared/hook-runtime.ts';
-import { handoffPlace } from './snapshot.ts';
+import { handoffPlace, latestClear } from './snapshot.ts';
 
 export const CLAIM_WINDOW_MS = 12 * 3_600_000;
 export const GC_DAYS = 30;
@@ -311,6 +313,21 @@ function announce(file: string, body: string): HookOutcome {
   };
 }
 
+/**
+ * After /clear with no handoff registered by this process: the handoff of the session that was just cleared.
+ * SessionEnd(clear) saves the `-clear-<session8>` snapshot before SessionStart(clear) runs; its id names the session.
+ */
+function claimCleared(p: Places, now: number): HookOutcome | undefined {
+  const cleared = latestClear(p.root, new Date(now));
+  if (!cleared || !existsSync(p.handoffs)) return undefined;
+  const name = readdirSync(p.handoffs).find((n) => n.endsWith(`-${short(cleared.session)}.md`));
+  if (!name) return undefined;
+  const file = path.join(p.handoffs, name);
+  if (liveOwned(p).has(file)) return undefined;
+  const body = claim(file);
+  return body !== undefined ? announce(file, body) : undefined;
+}
+
 /** SessionStart: claims a handoff for this session, or returns undefined to fall back to the snapshot pointers. */
 export function restoreHandoff(input: HookInput, env: NodeJS.ProcessEnv = process.env, now: number = Date.now()): HookOutcome | undefined {
   const cwd = str(input.cwd);
@@ -336,7 +353,8 @@ export function restoreHandoff(input: HookInput, env: NodeJS.ProcessEnv = proces
   }
   if (source === 'clear') {
     const body = owned ? claim(owned) : undefined;
-    return owned && body !== undefined ? announce(owned, body) : undefined;
+    if (owned && body !== undefined) return announce(owned, body);
+    return claimCleared(p, now);
   }
   if (!existsSync(p.handoffs)) return undefined;
   const busy = liveOwned(p);

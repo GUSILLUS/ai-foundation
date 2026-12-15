@@ -233,6 +233,13 @@ function latest(dir: string, re: RegExp, maxAgeMs: number, now: Date): string | 
   return now.getTime() - statSync(file).mtimeMs <= maxAgeMs ? file : undefined;
 }
 
+/** The newest `-clear-<session8>` snapshot younger than CLEAR_WINDOW_MS: the session /clear just ended, and its short id. */
+export function latestClear(dir: string, now = new Date()): { file: string; session: string } | undefined {
+  const file = latest(dir, /-clear-[\w-]+\.md$/, CLEAR_WINDOW_MS, now);
+  const session = file && /-clear-([\w-]+)\.md$/.exec(path.basename(file))?.[1];
+  return file && session ? { file, session } : undefined;
+}
+
 export function restore(input: HookInput, env: NodeJS.ProcessEnv = process.env, now = new Date()): HookOutcome {
   const cwd = typeof input.cwd === 'string' ? input.cwd : undefined;
   if (!cwd) return { kind: 'pass' };
@@ -245,7 +252,7 @@ export function restore(input: HookInput, env: NodeJS.ProcessEnv = process.env, 
     return { kind: 'context', text: `af-handoff snapshot saved before compaction (complements the compaction summary):\n\n${readFileSync(file, 'utf8').trim()}` };
   }
   if (source === 'clear') {
-    const file = latest(place.dir, /-clear-[\w-]+\.md$/, CLEAR_WINDOW_MS, now);
+    const file = latestClear(place.dir, now)?.file;
     return file ? { kind: 'context', text: `There is a snapshot of the previous session before /clear: ${file}. Read it only if the user continues the same work.` } : { kind: 'pass' };
   }
   const manual = latest(place.dir, /-manual(-[\w-]+)?\.md$/, MANUAL_WINDOW_MS, now);
