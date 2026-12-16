@@ -1,6 +1,6 @@
 {
   "name": "af-controls",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "description": "Safety barriers and a hook library for AI Foundation",
   "author": {
     "name": "Ivan Ivakhnenko",
