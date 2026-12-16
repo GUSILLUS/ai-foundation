@@ -1,6 +1,6 @@
 {
   "name": "af-handoff",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Context handoff between sessions for AI Foundation",
   "author": {
     "name": "Ivan Ivakhnenko",

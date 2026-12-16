@@ -1,0 +1,406 @@
+import assert from 'node:assert/strict';
+import { describe, test } from 'node:test';
+import {
+  CONTINUE_PROMPT,
+  LIVE_WAIT_MS,
+  claudeProgram,
+  closeSteps,
+  decideParent,
+  detectPlace,
+  forkStep,
+  herdrRunArgs,
+  keptFlags,
+  mainCheckout,
+  manualLine,
+  paneSteps,
+  parseTerminal,
+  pickLead,
+  relay,
+  relayEnv,
+  relayName,
+  sessionCommand,
+  type Job,
+  type RelayDeps,
+  type Run,
+  type Terminal,
+} from '../lib/relay.ts';
+
+// Synthetic data only: terminal ids, paths and names are made up.
+
+describe('place', () => {
+  test('herdr wins, then tmux, then kitty, else other', () => {
+    assert.equal(detectPlace({ HC_TERMINAL_ID: 't9', TMUX: '/tmp/x', TMUX_PANE: '%1' }), 'herdr');
+    assert.equal(detectPlace({ TMUX: '/tmp/x', TMUX_PANE: '%1', KITTY_WINDOW_ID: '3' }), 'tmux');
+    assert.equal(detectPlace({ TMUX: '/tmp/x' }), 'other', 'tmux without a pane id cannot be typed into');
+    assert.equal(detectPlace({ KITTY_WINDOW_ID: '3' }), 'kitty');
+    assert.equal(detectPlace({}), 'other');
+  });
+});
+
+describe('kept flags', () => {
+  test('every allow-listed flag is kept, in both spellings of a value', () => {
+    const args = [
+      '--model', 'opus',
+      '--settings', '{"a":1}',
+      '--setting-sources', 'user,project',
+      '--plugin-dir', '/repo/plugins',
+      '--permission-mode', 'acceptEdits',
+      '--add-dir', '/a', '/b',
+      '--mcp-config', 'm.json',
+      '--agent', 'reviewer',
+      '--effort', 'high',
+      '--append-system-prompt', 'be brief',
+      '--allowedTools', 'Read', 'Grep',
+      '--disallowedTools', 'Agent',
+      '--fallback-model', 'sonnet',
+      '--verbose',
+      '--strict-mcp-config',
+      '--model=haiku',
+      '--allowed-tools=Bash',
+      '--disallowed-tools', 'Write',
+    ];
+    assert.deepEqual(keptFlags(args), [
+      '--model', 'opus',
+      '--settings', '{"a":1}',
+      '--setting-sources', 'user,project',
+      '--plugin-dir', '/repo/plugins',
+      '--permission-mode', 'acceptEdits',
+      '--add-dir', '/a', '/b',
+      '--mcp-config', 'm.json',
+      '--agent', 'reviewer',
+      '--effort', 'high',
+      '--append-system-prompt', 'be brief',
+      '--allowedTools', 'Read', 'Grep',
+      '--disallowedTools', 'Agent',
+      '--fallback-model', 'sonnet',
+      '--verbose',
+      '--strict-mcp-config',
+      '--model', 'haiku',
+      '--allowed-tools', 'Bash',
+      '--disallowed-tools', 'Write',
+    ]);
+  });
+
+  test('unknown flags with their values, positional prompts and -p are dropped', () => {
+    assert.deepEqual(keptFlags(['--resume', 'abc', '-p', 'do it', '--model', 'opus', 'a prompt', '--debug']), ['--model', 'opus']);
+  });
+
+  test('never a bypass: --dangerously-skip-permissions and --permission-mode bypassPermissions are dropped', () => {
+    assert.deepEqual(keptFlags(['--dangerously-skip-permissions', '--permission-mode', 'bypassPermissions', '--verbose']), ['--verbose']);
+    assert.deepEqual(keptFlags(['--permission-mode=bypassPermissions', '--allow-dangerously-skip-permissions']), []);
+    assert.deepEqual(keptFlags(['--permission-mode', 'plan']), ['--permission-mode', 'plan']);
+  });
+
+  test('a value flag with no value is dropped, not given the next flag', () => {
+    assert.deepEqual(keptFlags(['--model', '--verbose']), ['--verbose']);
+    assert.deepEqual(keptFlags(['--add-dir']), []);
+  });
+
+  test('program: claude, node + a claude script, or plain claude for anything else', () => {
+    assert.deepEqual(claudeProgram(['claude', '--verbose']), { program: ['claude'], args: ['--verbose'] });
+    assert.deepEqual(claudeProgram(['/home/u/.local/bin/claude.exe', '--verbose']), { program: ['/home/u/.local/bin/claude.exe'], args: ['--verbose'] });
+    assert.deepEqual(claudeProgram(['/usr/bin/node', '/x/@anthropic-ai/claude-code/cli.js', '--model', 'opus']), { program: ['/usr/bin/node', '/x/@anthropic-ai/claude-code/cli.js'], args: ['--model', 'opus'] });
+    assert.deepEqual(claudeProgram(['/usr/bin/node', '/x/other/cli.js', '--model', 'opus']), { program: ['claude'], args: [] }, 'node running something else');
+    assert.deepEqual(claudeProgram(['sh', '-c', 'claude --model opus']), { program: ['claude'], args: [] }, 'a wrapper');
+    assert.deepEqual(claudeProgram(['herdr', '--model', 'opus']), { program: ['claude'], args: [] });
+    assert.deepEqual(claudeProgram([]), { program: ['claude'], args: [] });
+  });
+
+  test('session command: env pins the file, the continue prompt before the kept flags', () => {
+    assert.deepEqual(sessionCommand('/d/h/a-12345678.md', ['claude', '--plugin-dir', '/r/plugins', '--dangerously-skip-permissions', 'old task'], 'restart'), [
+      'env', 'AF_HANDOFF_FILE=/d/h/a-12345678.md', 'claude', CONTINUE_PROMPT.restart, '--plugin-dir', '/r/plugins',
+    ]);
+    assert.deepEqual(sessionCommand('/d/h/f.md', undefined, 'fork'), ['env', 'AF_HANDOFF_FILE=/d/h/f.md', 'claude', CONTINUE_PROMPT.fork]);
+  });
+
+  test('a list flag last never swallows the prompt: the prompt is no value of --add-dir', () => {
+    const cmd = sessionCommand('/f.md', ['claude', '--model', 'opus', '--add-dir', '/a'], 'restart');
+    assert.deepEqual(cmd.slice(2), ['claude', CONTINUE_PROMPT.restart, '--model', 'opus', '--add-dir', '/a']);
+    assert.deepEqual(keptFlags(cmd.slice(3)), ['--model', 'opus', '--add-dir', '/a'], 'the prompt is not among the list values');
+  });
+});
+
+const terminal = (over: Partial<Terminal> = {}): Terminal => ({
+  address: 't5',
+  name: 'login-redirect',
+  cwd: '/wt/shop/fix-login-redirect',
+  parent: 't1',
+  labels: { 'herdr.space': 'wt-shop-fix-login-redirect', 'herdr.tab': 'tb-login-redirect', 'harness.role': 'worker', where: 'x / 1' },
+  dieWithParent: false,
+  ...over,
+});
+
+describe('herdr decisions', () => {
+  test('parent: none for a lead, same while live, the repo lead when gone, else a parentless worker', () => {
+    assert.deepEqual(decideParent(terminal({ parent: undefined }), false, 't2'), { kind: 'none' });
+    assert.deepEqual(decideParent(terminal(), true, 't2'), { kind: 'same', parent: 't1' });
+    assert.deepEqual(decideParent(terminal(), false, 't2'), { kind: 'lead', parent: 't2' });
+    assert.deepEqual(decideParent(terminal(), false, undefined), { kind: 'orphan' });
+  });
+
+  test('lead: live, no parent, not a worker or scout, same main checkout, not the old terminal', () => {
+    const cands = [
+      { address: 't5', root: '/repo', live: true },
+      { address: 't6', root: '/repo', live: true, parent: 't1' },
+      { address: 't7', root: '/repo', live: true, role: 'worker' },
+      { address: 't8', root: '/other', live: true },
+      { address: 't9', root: '/repo', live: false },
+      { address: 't10', root: '/repo', live: true },
+    ];
+    assert.equal(pickLead('/repo', cands, 't5'), 't10');
+    assert.equal(pickLead('/repo', cands.slice(0, 5), 't5'), undefined);
+    assert.equal(pickLead(undefined, cands, 't5'), undefined);
+  });
+
+  test('main checkout is the first worktree line', () => {
+    assert.equal(mainCheckout('worktree /repo\nHEAD abc\n\nworktree /wt/x\n'), '/repo');
+    assert.equal(mainCheckout(''), undefined);
+  });
+
+  test('name: <name>-r<N>, the generation counts up, at most 32 characters; forks get none', () => {
+    assert.equal(relayName(terminal(), 'restart'), 'login-redirect-r2');
+    assert.equal(relayName(terminal({ name: 'login-redirect-r2' }), 'restart'), 'login-redirect-r3');
+    const long = relayName(terminal({ name: 'a'.repeat(32) }), 'restart');
+    assert.equal(long, `${'a'.repeat(29)}-r2`);
+    assert.equal(long?.length, 32);
+    assert.equal(relayName(terminal({ name: undefined }), 'restart'), undefined);
+    assert.equal(relayName(terminal(), 'fork'), undefined);
+  });
+
+  const cmd = ['env', 'AF_HANDOFF_FILE=/f.md', 'claude', 'go'];
+  test('run args, normal worker: same cwd, labels (not herdr-own ones), parent, outlive-parent, then the command', () => {
+    assert.deepEqual(herdrRunArgs({ old: terminal(), mode: 'restart', parent: { kind: 'same', parent: 't1' }, command: cmd }), [
+      'run', '--bg', '--keep', '--rm', '--json',
+      '--name', 'login-redirect-r2',
+      '--cwd', '/wt/shop/fix-login-redirect',
+      '--label', 'herdr.space=wt-shop-fix-login-redirect',
+      '--label', 'herdr.tab=tb-login-redirect',
+      '--label', 'harness.role=worker',
+      '--parent', 't1', '--outlive-parent',
+      '--', ...cmd,
+    ]);
+  });
+
+  test('run args: set to die with its parent → no --outlive-parent; a new lead parent always outlives', () => {
+    const dying = herdrRunArgs({ old: terminal({ dieWithParent: true }), mode: 'restart', parent: { kind: 'same', parent: 't1' }, command: cmd });
+    assert.ok(dying.includes('--parent') && !dying.includes('--outlive-parent'));
+    const adopted = herdrRunArgs({ old: terminal({ dieWithParent: true }), mode: 'restart', parent: { kind: 'lead', parent: 't2' }, command: cmd });
+    assert.deepEqual(adopted.slice(adopted.indexOf('--parent'), adopted.indexOf('--')), ['--parent', 't2', '--outlive-parent']);
+  });
+
+  test('run args: a lead has no parent and no parent flags; an orphan becomes a parentless worker', () => {
+    const lead = herdrRunArgs({ old: terminal({ parent: undefined, labels: { 'herdr.space': 's', 'herdr.tab': 't' } }), mode: 'restart', parent: { kind: 'none' }, command: cmd });
+    assert.ok(!lead.includes('--parent') && !lead.includes('--outlive-parent') && lead.includes('--no-parent'), 'explicitly parentless');
+    assert.ok(!lead.includes('harness.role=worker'));
+    const orphan = herdrRunArgs({ old: terminal({ labels: { 'herdr.space': 's', 'herdr.tab': 't' } }), mode: 'restart', parent: { kind: 'orphan' }, command: cmd });
+    assert.ok(orphan.includes('harness.role=worker') && !orphan.includes('--parent') && orphan.includes('--no-parent'));
+    const worker = herdrRunArgs({ old: terminal(), mode: 'restart', parent: { kind: 'same', parent: 't1' }, command: cmd });
+    assert.ok(!worker.includes('--no-parent'));
+  });
+
+  test('run args, fork: no name, its own tab label', () => {
+    const fork = herdrRunArgs({ old: terminal(), mode: 'fork', parent: { kind: 'same', parent: 't1' }, command: cmd, focus: 'Payment retries!' });
+    assert.ok(!fork.includes('--name'));
+    assert.ok(fork.includes('herdr.tab=tb-fork-payment-retries'));
+  });
+
+  test('close: keep --off, kill, rm', () => {
+    assert.deepEqual(closeSteps('t5').map((a) => a.slice(0, 2)), [['keep', 't5'], ['kill', 't5'], ['rm', 't5']]);
+    assert.ok(closeSteps('t5')[0]?.includes('--off'));
+  });
+
+  test('parseTerminal reads the hc get shape', () => {
+    const t = parseTerminal({ address: 't5', name: 'n', cwd: '/c', parent: 't1', die_with_parent: true, labels: { a: 'b', n: 1 }, state: 'live', status: { app: 'claude-code' } });
+    assert.deepEqual(t, { address: 't5', name: 'n', cwd: '/c', parent: 't1', labels: { a: 'b' }, dieWithParent: true, state: 'live', app: 'claude-code' });
+    assert.equal(parseTerminal({ error: {} }), undefined);
+  });
+});
+
+describe('tmux, kitty and other', () => {
+  test('tmux: /clear then the prompt into the own pane, with pauses', () => {
+    const s = paneSteps('tmux', { TMUX_PANE: '%3' }, 'go on');
+    assert.deepEqual(s.map((x) => x.args), [
+      ['send-keys', '-t', '%3', '-l', '/clear'],
+      ['send-keys', '-t', '%3', 'Enter'],
+      ['send-keys', '-t', '%3', '-l', 'go on'],
+      ['send-keys', '-t', '%3', 'Enter'],
+    ]);
+    assert.ok((s[0]?.pauseMs ?? 0) >= 1000 && (s[2]?.pauseMs ?? 0) >= 3000, 'waits for the turn to end and for /clear to finish');
+  });
+
+  test('kitty: send-text to its own window, through the listen socket when known', () => {
+    const s = paneSteps('kitty', { KITTY_WINDOW_ID: '4', KITTY_LISTEN_ON: 'unix:/tmp/k' }, 'go on');
+    assert.deepEqual(s.map((x) => x.args), [
+      ['@', '--to', 'unix:/tmp/k', 'send-text', '--match', 'id:4', '/clear\\r'],
+      ['@', '--to', 'unix:/tmp/k', 'send-text', '--match', 'id:4', 'go on\\r'],
+    ]);
+  });
+
+  test('fork outside herdr: a new tmux window or kitty tab in the same folder', () => {
+    assert.deepEqual(forkStep('tmux', {}, '/c', ['env', 'X=1', 'claude']), { cmd: 'tmux', args: ['new-window', '-c', '/c', '--', 'env', 'X=1', 'claude'] });
+    assert.deepEqual(forkStep('kitty', {}, '/c', ['claude']), { cmd: 'kitty', args: ['@', 'launch', '--type=tab', '--cwd', '/c', 'claude'] });
+  });
+
+  test('other: one line naming the folder', () => {
+    assert.match(manualLine('restart', '/c', '/f.md'), /fresh Claude session in \/c/);
+    assert.match(manualLine('fork', '/c', '/f.md'), /AF_HANDOFF_FILE=\/f\.md/);
+  });
+
+  test('the detached relay inherits no herdr identity or Claude markers', () => {
+    const e = relayEnv({ HC_TERMINAL_ID: 't1', HC_SCOPE: 's', CLAUDECODE: '1', CLAUDE_CODE_ENTRYPOINT: 'cli', PATH: '/bin', TMUX: 'x' });
+    assert.deepEqual(e, { PATH: '/bin', TMUX: 'x' });
+  });
+});
+
+// ---------- the whole relay with a fake hc ----------
+
+interface Fake {
+  calls: string[][];
+  deps: RelayDeps;
+}
+
+/** A fake world: `terminals` answers `hc get`, `run` result and failures configurable; time advances with sleep. */
+function fake(o: { terminals: Record<string, object>; ls?: object[]; started?: object; failRun?: boolean; never?: boolean; failKill?: boolean; roots?: Record<string, string> }): Fake {
+  const calls: string[][] = [];
+  let clock = 0;
+  let gets = 0;
+  const ok = (v: unknown) => ({ ok: true as const, stdout: JSON.stringify(v) });
+  const run: Run = (cmd, args) => {
+    calls.push([cmd, ...args]);
+    if (cmd === 'git') {
+      const root = o.roots?.[args[1] ?? ''];
+      return root ? { ok: true, stdout: `worktree ${root}\nHEAD a\n` } : { ok: false };
+    }
+    const [verb, target] = args;
+    if (verb === 'get') {
+      if (target === 't99') {
+        gets++;
+        return ok({ address: 't99', state: 'live', status: o.never || gets < 2 ? {} : { app: 'claude-code' } });
+      }
+      const known = target === undefined ? undefined : o.terminals[target];
+      return known ? ok(known) : { ok: false };
+    }
+    if (verb === 'ls') return ok({ terminals: o.ls ?? [] });
+    if (verb === 'run') return o.failRun ? { ok: false } : ok(o.started ?? { address: 't99', state: 'live' });
+    if (verb === 'kill' && o.failKill) return { ok: false };
+    return ok({});
+  };
+  return {
+    calls,
+    deps: { run, sleep: async (ms) => void (clock += ms), now: () => clock, env: {}, cmdline: () => ['claude', '--model', 'opus', '--dangerously-skip-permissions'] },
+  };
+}
+
+const oldWorker = { address: 't5', name: 'login-redirect', cwd: '/wt/x', parent: 't1', die_with_parent: false, labels: { 'herdr.space': 's', 'herdr.tab': 'tb-x', 'harness.role': 'worker' }, state: 'live' };
+const job = (over: Partial<Job> = {}): Job => ({ mode: 'restart', place: 'herdr', file: '/d/h/a-12345678.md', cwd: '/wt/x', session: 's1', owner: 42, terminal: 't5', ...over });
+const hcVerbs = (f: Fake) => f.calls.filter((c) => c[0] === 'hc').map((c) => `${c[1]} ${c[2] ?? ''}`.trim());
+
+describe('relay (herdr)', () => {
+  test('restart: get old → get parent → run → wait for Claude → close old → tell the parent the new name', async () => {
+    const f = fake({ terminals: { t5: oldWorker, t1: { address: 't1', state: 'live' } } });
+    const r = await relay(job(), f.deps);
+    assert.deepEqual(r, { ok: true, detail: 'restarted in t99' });
+    assert.deepEqual(hcVerbs(f), ['get t5', 'get t1', 'run --bg', 'get t99', 'get t99', 'keep t5', 'kill t5', 'rm t5', 'send t1']);
+    const run = f.calls.find((c) => c[1] === 'run')!;
+    assert.deepEqual(run.slice(run.indexOf('--')), ['--', 'env', 'AF_HANDOFF_FILE=/d/h/a-12345678.md', 'claude', CONTINUE_PROMPT.restart, '--model', 'opus']);
+    assert.ok(run.includes('login-redirect-r2') && run.includes('--outlive-parent'));
+    const send = f.calls.find((c) => c[1] === 'send')!;
+    assert.match(send[3] ?? '', /login-redirect \(t5\).*t99/);
+  });
+
+  test('a lead (no parent): no parent lookup, no message', async () => {
+    const f = fake({ terminals: { t5: { ...oldWorker, parent: undefined, labels: { 'herdr.space': 's', 'herdr.tab': 't' } } } });
+    assert.equal((await relay(job(), f.deps)).ok, true);
+    assert.deepEqual(hcVerbs(f), ['get t5', 'run --bg', 'get t99', 'get t99', 'keep t5', 'kill t5', 'rm t5']);
+  });
+
+  test('orphan with a live lead of the same repo: attach to it and tell it', async () => {
+    const f = fake({
+      terminals: { t5: oldWorker, t2: { address: 't2', cwd: '/repo', state: 'live', labels: {} }, t3: { address: 't3', cwd: '/other', state: 'live', labels: {} } },
+      ls: [{ address: 't2', agent: 'claude-code', state: 'live' }, { address: 't3', agent: 'claude-code', state: 'live' }, { address: 't5', agent: 'claude-code', state: 'live', parent: 't1' }],
+      roots: { '/wt/x': '/repo', '/repo': '/repo', '/other': '/other' },
+    });
+    const r = await relay(job(), f.deps);
+    assert.deepEqual(r, { ok: true, detail: 'restarted in t99, now a worker of lead t2' });
+    const run = f.calls.find((c) => c[1] === 'run')!;
+    assert.deepEqual(run.slice(run.indexOf('--parent'), run.indexOf('--parent') + 3), ['--parent', 't2', '--outlive-parent']);
+    assert.equal(f.calls.find((c) => c[1] === 'send')?.[2], 't2');
+  });
+
+  test('orphan with no lead: a parentless worker, nobody told', async () => {
+    const f = fake({ terminals: { t5: { ...oldWorker, labels: { 'herdr.space': 's', 'herdr.tab': 't' } } }, roots: { '/wt/x': '/repo' } });
+    const r = await relay(job(), f.deps);
+    assert.deepEqual(r, { ok: true, detail: 'restarted in t99, a parentless worker' });
+    const run = f.calls.find((c) => c[1] === 'run')!;
+    assert.ok(run.includes('harness.role=worker') && !run.includes('--parent') && run.includes('--no-parent'));
+    assert.ok(!f.calls.some((c) => c[1] === 'send'));
+  });
+
+  test('fork: starts the second terminal, never closes the old one, tells the parent', async () => {
+    const f = fake({ terminals: { t5: oldWorker, t1: { address: 't1', state: 'live' } } });
+    const r = await relay(job({ mode: 'fork', focus: 'retries' }), f.deps);
+    assert.deepEqual(r, { ok: true, detail: 'fork started in t99' });
+    assert.ok(!f.calls.some((c) => ['keep', 'kill', 'rm'].includes(c[1] ?? '')));
+    const run = f.calls.find((c) => c[1] === 'run')!;
+    assert.ok(run.includes(CONTINUE_PROMPT.fork));
+    assert.ok(f.calls.some((c) => c[1] === 'send' && c[2] === 't1'));
+  });
+
+  test('failures degrade and keep the old terminal', async () => {
+    const noOld = fake({ terminals: {} });
+    assert.deepEqual(await relay(job(), noOld.deps), { ok: false, rule: 'relay-hc-get', reason: 'herdr did not describe terminal t5' });
+
+    const runFails = fake({ terminals: { t5: oldWorker, t1: { address: 't1', state: 'live' } }, failRun: true });
+    assert.equal((await relay(job(), runFails.deps)).ok, false);
+    assert.ok(!runFails.calls.some((c) => c[1] === 'kill'));
+
+    const never = fake({ terminals: { t5: oldWorker, t1: { address: 't1', state: 'live' } }, never: true });
+    const r = await relay(job(), never.deps);
+    assert.equal(r.ok === false && r.rule, 'relay-not-live');
+    assert.ok(!never.calls.some((c) => c[1] === 'kill'), 'the old terminal is kept when the new Claude never came up');
+    assert.ok(never.deps.now() >= LIVE_WAIT_MS);
+
+    const ended = fake({ terminals: { t5: oldWorker, t1: { address: 't1', state: 'live' }, t98: { address: 't98', state: 'finished' } }, started: { address: 't98', state: 'live' } });
+    const e = await relay(job(), ended.deps);
+    assert.equal(e.ok === false && e.rule, 'relay-new-ended');
+
+    const killFails = fake({ terminals: { t5: oldWorker, t1: { address: 't1', state: 'live' } }, failKill: true });
+    const k = await relay(job(), killFails.deps);
+    assert.equal(k.ok === false && k.rule, 'relay-close-old');
+
+    assert.deepEqual(await relay(job({ terminal: undefined }), noOld.deps), { ok: false, rule: 'relay-no-terminal', reason: 'no hc terminal id' });
+  });
+
+  test('a throwing dependency is an internal error, never an exception', async () => {
+    const f = fake({ terminals: {} });
+    const r = await relay(job(), { ...f.deps, run: () => { throw new Error('boom'); } });
+    assert.deepEqual(r, { ok: false, rule: 'relay-internal-error', reason: 'internal error (Error)' });
+  });
+});
+
+describe('relay (tmux, kitty, other)', () => {
+  test('tmux restart types into the pane; a failed tmux degrades', async () => {
+    const f = fake({ terminals: {} });
+    const calls: string[][] = [];
+    const ok = await relay(job({ place: 'tmux', terminal: undefined }), { ...f.deps, env: { TMUX_PANE: '%1' }, run: (c, a) => (calls.push([c, ...a]), { ok: true, stdout: '' }) });
+    assert.deepEqual(ok, { ok: true, detail: '/clear typed into the tmux pane' });
+    assert.equal(calls.length, 4);
+    const bad = await relay(job({ place: 'kitty', terminal: undefined }), { ...f.deps, run: () => ({ ok: false }) });
+    assert.equal(bad.ok === false && bad.rule, 'relay-pane');
+  });
+
+  test('tmux fork opens a window with the pinned command', async () => {
+    const f = fake({ terminals: {} });
+    const calls: string[][] = [];
+    const r = await relay(job({ place: 'tmux', mode: 'fork' }), { ...f.deps, run: (c, a) => (calls.push([c, ...a]), { ok: true, stdout: '' }) });
+    assert.equal(r.ok, true);
+    assert.deepEqual(calls[0]?.slice(0, 5), ['tmux', 'new-window', '-c', '/wt/x', '--']);
+    assert.ok(calls[0]?.includes('AF_HANDOFF_FILE=/d/h/a-12345678.md'));
+  });
+
+  test('other: unsupported, with the manual line', async () => {
+    const f = fake({ terminals: {} });
+    const r = await relay(job({ place: 'other' }), f.deps);
+    assert.equal(r.ok === false && r.rule, 'relay-unsupported');
+  });
+});

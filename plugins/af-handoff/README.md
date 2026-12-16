@@ -23,6 +23,8 @@ claude plugin install af-handoff@ai-foundation
 
 Handoffs live in `handoff/handoffs/<title-slug>-<session8>.md` in the project's data folder; thresholds in `~/ai-foundation-data/config/harness.json` (`handoff`). Removed after 30 days.
 
+**Relay** — with `handoff.restart: true` (default `false`), once the Stop gate sees the handoff written, a detached process continues without `/clear`: in herdr a new terminal (same folder, labels and parent, named `<name>-r<N>` because herdr names are unique among live terminals) runs `env AF_HANDOFF_FILE=<file> claude "<continue prompt>" <kept flags>`; once its Claude is up the old terminal is closed and a parent lead gets one line with the new name. A worker whose lead is gone attaches to the live lead of the same repository, else runs as a parentless worker. In tmux or kitty `/clear` and the continue prompt are typed into the same pane; anywhere else one line asks you to start a fresh session in the same folder. Kept flags are an allow-list (`--model`, `--settings`, `--setting-sources`, `--plugin-dir`, `--permission-mode` except `bypassPermissions`, `--add-dir`, `--mcp-config`, `--agent`, `--effort`, `--append-system-prompt`, `--allowedTools`, `--disallowedTools`, `--fallback-model`, `--verbose`, `--strict-mcp-config`); never `--dangerously-skip-permissions`. Any relay failure is logged as degraded and the handoff stays on disk.
+
 **Automatic snapshots** — from the transcript, no model and no file contents:
 
 | Event | What happens |
@@ -35,6 +37,6 @@ Handoffs live in `handoff/handoffs/<title-slug>-<session8>.md` in the project's 
 
 Snapshots live in `~/ai-foundation-data/projects/<client>/<project>/handoff/` (the project — by the `projects.json` registry, as in `af-core`); unregistered folders — separately, in `~/ai-foundation-data/unregistered/`. The last 20 automatic snapshots are kept; manual ones are never deleted.
 
-**`handoff` skill** (`/af-handoff:handoff`) — a handoff you ask for before the budget, written to the same per-session path (so `/clear` restores it), from the template `templates/handoff.md`: state, decisions with reasons, open questions, one next step, what was already studied, knowledge candidates. Session facts come from `scripts/handoff.ts snapshot`. Before writing it shows the next step and open questions and asks "Save / Change / Do not save" — this is the user's decision.
+**`handoff` skill** (`/af-handoff:handoff`) — a handoff you ask for before the budget, written to the same per-session path (so `/clear` restores it), from the template `templates/handoff.md`: state, decisions with reasons, open questions, one next step, what was already studied, knowledge candidates. Session facts come from `scripts/handoff.ts snapshot`. Before writing it shows the next step and open questions and asks "Save / Change / Do not save" — this is the user's decision. `/af-handoff:handoff fork <focus>` writes a separate `fork-<focus>-<session8>-<time>.md` and starts a second session from it (a new herdr terminal, tmux window or kitty tab); this session keeps running.
 
 The plugin depends on nothing: project identification is a shared copy, `lib/shared/project-registry.ts`. Every change comes with a test and an entry in the root `CHANGELOG.md`.

@@ -3,7 +3,8 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSyn
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, test } from 'node:test';
-import { CLAIM_WINDOW_MS, GC_DAYS, HANDOFF_NOTICES, check, claim, gc, handoffPath, ownerPid, places, readUsage, register, restoreHandoff, stop, titleSlug } from '../lib/auto.ts';
+import { CLAIM_WINDOW_MS, GC_DAYS, HANDOFF_NOTICES, check, claim, forkPath, gc, handoffPath, isForkFile, ownerPid, places, readUsage, register, restoreHandoff, stop, titleSlug, type StartRelay } from '../lib/auto.ts';
+import type { Job } from '../lib/relay.ts';
 import type { HookInput, HookOutcome } from '../lib/shared/hook-runtime.ts';
 import type { Notice } from '../lib/shared/notify.ts';
 
@@ -116,6 +117,88 @@ describe('stop gate', () => {
     assert.match(text(stop(input('Stop'), env)), /\|handoff saved \(fix-the-checkout-flow-abcdef12\.md\)\. Run \/clear/);
     assert.equal(stop(input('Stop'), env).kind, 'pass');
     assert.equal(readFileSync(path.join(p.owners, String(ownerPid())), 'utf8'), file);
+  });
+});
+
+describe('relay at the stop gate (handoff.restart)', () => {
+  let jobs: Job[];
+  const start: StartRelay = (job) => (jobs.push(job), true);
+  const writeHandoff = () => {
+    appendFileSync(transcript, `${asst(155_000)}\n`);
+    const p = places(repo, env);
+    const file = handoffPath(p, SESSION, readUsage(transcript, undefined));
+    mkdirSync(p.handoffs, { recursive: true });
+    writeFileSync(file, '# Handoff\n');
+    return file;
+  };
+  const restartOn = (e: NodeJS.ProcessEnv) => {
+    mkdirSync(path.join(e.AF_DATA_DIR!, 'config'), { recursive: true });
+    writeFileSync(path.join(e.AF_DATA_DIR!, 'config', 'harness.json'), JSON.stringify({ handoff: { restart: true } }));
+  };
+  beforeEach(() => {
+    jobs = [];
+  });
+
+  test('restart off (default): identical to before — /clear notice, no relay, even in herdr', () => {
+    writeHandoff();
+    assert.match(text(stop(input('Stop'), { ...env, HC_TERMINAL_ID: 't5' }, () => 'sent', start)), /Run \/clear/);
+    assert.equal(jobs.length, 0);
+  });
+
+  test('restart on in herdr: one detached relay with the file, terminal and owner; the notice says a terminal takes over', () => {
+    restartOn(env);
+    const file = writeHandoff();
+    const e = { ...env, HC_TERMINAL_ID: 't5' };
+    assert.match(text(stop(input('Stop'), e, () => 'sent', start)), /fresh herdr terminal takes over/);
+    assert.equal(stop(input('Stop'), e, () => 'sent', start).kind, 'pass', 'once per session');
+    assert.equal(jobs.length, 1);
+    assert.deepEqual(jobs[0], { mode: 'restart', place: 'herdr', file, cwd: repo, session: SESSION, owner: ownerPid(), terminal: 't5' });
+  });
+
+  test('restart on in tmux: relay into the pane', () => {
+    restartOn(env);
+    writeHandoff();
+    assert.match(text(stop(input('Stop'), { ...env, TMUX: '/tmp/t', TMUX_PANE: '%2' }, () => 'sent', start)), /typed into this tmux pane/);
+    assert.equal(jobs[0]?.place, 'tmux');
+  });
+
+  test('restart on anywhere else: one line asking for a fresh session in the same folder, no relay', () => {
+    restartOn(env);
+    writeHandoff();
+    const o = text(stop(input('Stop'), env, () => 'sent', start));
+    assert.ok(o.includes(`fresh Claude session in ${repo}`));
+    assert.equal(jobs.length, 0);
+  });
+
+  test('a relay that cannot start degrades, never blocks', () => {
+    restartOn(env);
+    writeHandoff();
+    const o = stop(input('Stop'), { ...env, HC_TERMINAL_ID: 't5' }, () => 'sent', () => false);
+    assert.equal(o.kind, 'degrade');
+    assert.equal(o.kind === 'degrade' && o.rule, 'relay-spawn');
+  });
+});
+
+describe('fork files', () => {
+  test('a separate file that the session handoff, Stop gate and /clear never mistake for their own', () => {
+    const p = places(repo, env);
+    const f = forkPath(p, SESSION, 'Payment retries', new Date('2026-12-16T10:20:30Z'));
+    assert.equal(path.basename(f), 'fork-payment-retries-abcdef12-20261216102030.md');
+    mkdirSync(p.handoffs, { recursive: true });
+    assert.equal(isForkFile(p, f), false, 'not written yet');
+    writeFileSync(f, '# Fork\n');
+    assert.equal(isForkFile(p, f), true);
+    assert.equal(path.basename(handoffPath(p, SESSION, { offset: 0, context: 0, tools: 0, title: 'Fix it' })), 'fix-it-abcdef12.md');
+    assert.equal(isForkFile(p, path.join(tmp, path.basename(f))), false, 'outside the project folder');
+  });
+
+  test('a relay-pinned fork file is restored by the new session', () => {
+    const p = places(repo, env);
+    const f = forkPath(p, SESSION, 'retries');
+    mkdirSync(p.handoffs, { recursive: true });
+    writeFileSync(f, '# Fork\n\n## Next step\n\nDo it.\n');
+    assert.match(text(restoreHandoff(input('SessionStart', { source: 'startup' }), { ...env, AF_HANDOFF_FILE: f })), /Continuing from a handoff/);
+    assert.ok(existsSync(`${f}.done`));
   });
 });
 
