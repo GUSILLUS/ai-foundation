@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { add, open, pass, show, start, touchedFindings, verdict, type Ctx } from '../lib/review/session.ts';
-import { parseDrops, verify, verifyPrompt } from '../lib/review/verify.ts';
+import { parseVerdicts, verify, verifyPrompt } from '../lib/review/verify.ts';
 import { stagedTree } from '../lib/shared/review-git.ts';
 import { readRecord, treePassed, type RecordedFinding } from '../lib/shared/review-record.ts';
 
@@ -83,13 +83,31 @@ describe('review session on a repository', () => {
     let seen = '';
     const fail = verify(ctx(), () => ({ ok: false, why: 'no claude' }));
     assert.match(fail.ok ? fail.lines[0]! : '', /Verify skipped \(no claude\)\. All findings stay\./);
+    const open2 = () => ctx().record.findings.find((x) => x.id === 'r1-2')?.verdict;
+    // r20-1 / r22-2: an entry whose decision is keep, with a reason, is not a drop
+    const kept = verify(ctx(), () => ({ ok: true, stdout: JSON.stringify({ result: '{"verdicts":[{"id":"r1-2","decision":"keep","why":"the diff does read a.y without a check"}]}' }) }));
+    assert.deepEqual(kept.ok ? kept.lines : [], ['Verifier (haiku): dropped 0, kept 1 of 1.', 'Kept: r1-2']);
+    assert.equal(open2(), 'open');
+    const bad = verify(ctx(), () => ({ ok: true, stdout: JSON.stringify({ result: '{"verdicts":[{"id":"r1-2","decision":"drop",}]}' }) }));
+    assert.match(bad.ok ? bad.lines[0]! : '', /no usable answer\)\. All findings stay/);
+    assert.equal(open2(), 'open');
+    const legacy = verify(ctx(), () => ({ ok: true, stdout: '{"drop":[{"id":"r1-2","why":"kept: the diff reads a.y unchecked"}]}' }));
+    assert.match(legacy.ok ? legacy.lines[0]! : '', /no usable answer\)\. All findings stay/);
+    assert.equal(open2(), 'open');
+    const both = verify(ctx(), () => ({ ok: true, stdout: '{"verdicts":[{"id":"r1-2","decision":"drop","why":"x"},{"id":"r1-2","decision":"keep","why":"y"}]}' }));
+    assert.match(both.ok ? both.lines[0]! : '', /dropped 0, kept 1 of 1/);
+    assert.equal(open2(), 'open');
     const r = verify(ctx(), (prompt, args) => {
       seen = prompt;
       assert.ok(args.includes('--model') && args.includes('haiku'));
       assert.ok(args.includes('--max-budget-usd'));
-      return { ok: true, stdout: JSON.stringify({ result: 'Sure: {"drop":[{"id":"r1-2","why":"a is always set by the caller"},{"id":"zz","why":"x"}]}' }) };
+      return {
+        ok: true,
+        stdout: JSON.stringify({ result: 'Sure: {"verdicts":[{"id":"r1-2","decision":"drop","why":"a is always set by the caller"},{"id":"zz","decision":"drop","why":"x"}]}' }),
+      };
     });
     assert.ok(r.ok);
+    assert.deepEqual(r.lines, ['Verifier (haiku): dropped 1, kept 0 of 1.', 'Dropped:', 'r1-2 — a is always set by the caller']);
     assert.match(seen, /r1-2 \[code\/null-check\]/);
     assert.doesNotMatch(seen, /r1-1 /); // residue is not sent
     const f = ctx().record.findings.find((x) => x.id === 'r1-2');
@@ -176,10 +194,40 @@ describe('review session on a repository', () => {
 
 describe('verify parsing', () => {
   test('bare answer, CLI envelope, error envelope, junk', () => {
-    assert.deepEqual(parseDrops('{"drop":[{"id":"r1-1","why":"w"}]}'), [{ id: 'r1-1', why: 'w' }]);
-    assert.deepEqual(parseDrops(JSON.stringify({ result: 'text {"drop":[]} text' })), []);
-    assert.equal(parseDrops(JSON.stringify({ is_error: true, result: '{"drop":[]}' })), undefined);
-    assert.equal(parseDrops('no json here'), undefined);
+    assert.deepEqual(parseVerdicts('{"verdicts":[{"id":"r1-1","decision":"drop","why":"w"}]}'), [{ id: 'r1-1', decision: 'drop', why: 'w' }]);
+    assert.deepEqual(parseVerdicts(JSON.stringify({ result: 'text {"verdicts":[]} text' })), []);
+    assert.equal(parseVerdicts(JSON.stringify({ is_error: true, result: '{"verdicts":[]}' })), undefined);
+    assert.equal(parseVerdicts('no json here'), undefined);
+  });
+  test('mixed drop and keep; missing, unknown or non-string decision is keep', () => {
+    const answer = {
+      verdicts: [
+        { id: 'r1-1', decision: 'drop', why: 'cannot happen' },
+        { id: 'r1-2', decision: 'keep', why: 'holds' },
+        { id: 'r1-3', why: 'no decision' },
+        { id: 'r1-4', decision: 'DROP' },
+        { id: 'r1-5', decision: true },
+        { decision: 'drop' },
+      ],
+    };
+    assert.deepEqual(
+      parseVerdicts(JSON.stringify(answer))?.map((v) => [v.id, v.decision]),
+      [['r1-1', 'drop'], ['r1-2', 'keep'], ['r1-3', 'keep'], ['r1-4', 'keep'], ['r1-5', 'keep']],
+    );
+  });
+  test('malformed answers give nothing to apply', () => {
+    assert.equal(parseVerdicts('{"verdicts":[{"id":"r1-1","decision":"drop"'), undefined);
+    assert.equal(parseVerdicts('{"verdicts":{"r1-1":"drop"}}'), undefined);
+    assert.equal(parseVerdicts('{"verdicts":[{"id":"r1-1","decision":"drop",}]}'), undefined);
+  });
+  test('the older {"drop":[…]} answer is no usable answer: it drops nothing', () => {
+    assert.equal(parseVerdicts('{"drop":[{"id":"r1-1","why":"w"},{"id":"r1-2","why":"kept: the finding holds"}]}'), undefined);
+    assert.equal(parseVerdicts(JSON.stringify({ result: 'Sure: {"drop":[{"id":"r1-1","why":"w"}]}' })), undefined);
+  });
+  test('prompt asks for an explicit decision per finding', () => {
+    const p = verifyPrompt('d', [{ ...finding(), id: 'r1-1', verdict: 'open', round: 1 }]);
+    assert.match(p, /\{"verdicts":\[\{"id":"<id>","decision":"drop"\|"keep","why":"<one sentence>"\}\]\}/);
+    assert.doesNotMatch(p, /\{"drop":/);
   });
   test('prompt lists findings and cuts a huge diff', () => {
     const p = verifyPrompt('x'.repeat(130_000), [{ ...finding(), id: 'r1-1', verdict: 'open', round: 1 }]);
