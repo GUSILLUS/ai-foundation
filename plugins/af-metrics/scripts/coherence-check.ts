@@ -3,9 +3,10 @@
  * Start-of-session coherence check (ADR 0007 G9, Stage 3 plan §11a gap 4). Started in the background by
  * the digest hook when the plugin set changes; can be run by hand. Runs other enabled plugins'
  * SessionStart hooks in a sandbox, compares their text with af-core's rules and output style by topic,
- * writes `metrics/coherence-<date>.md` and the state the next session start reads.
+ * writes `metrics/coherence-<date>-<fingerprint>.md` and the state the next session start reads.
  *
  *   --fingerprint <fp>  the plugin set the hook saw (default: computed now)
+ *   --cwd <dir>         project whose .claude settings enable plugins too (the hook input's cwd)
  *   --print             print the report, write nothing
  */
 import { existsSync } from 'node:fs';
@@ -25,9 +26,9 @@ import {
   type PluginEntry,
 } from '../lib/coherence.ts';
 
-const { values } = parseArgs({ options: { fingerprint: { type: 'string' }, print: { type: 'boolean' } } });
+const { values } = parseArgs({ options: { fingerprint: { type: 'string' }, cwd: { type: 'string' }, print: { type: 'boolean' } } });
 const now = new Date();
-const set = readPluginSet(configDirOf(process.env)) ?? [];
+const set = readPluginSet(configDirOf(process.env), values.cwd) ?? [];
 const fp = values.fingerprint ?? fingerprint(set);
 
 try {
@@ -38,7 +39,7 @@ try {
   if (values.print) {
     process.stdout.write(md);
   } else {
-    const file = reportPath(now);
+    const file = reportPath(now, process.env, fp);
     writeAtomic(file, md);
     writeState({ fingerprint: fp, status: 'done', at: new Date().toISOString(), file, topics: matches.length });
     console.log(`${matches.length} shared topic(s) → ${file}`);

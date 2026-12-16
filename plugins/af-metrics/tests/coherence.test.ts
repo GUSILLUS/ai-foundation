@@ -14,7 +14,9 @@ import {
   matchTopics,
   readPluginSet,
   readState,
+  reportPath,
   sentences,
+  statePath,
   writeState,
 } from '../lib/coherence.ts';
 
@@ -69,6 +71,56 @@ describe('plugin set', () => {
 
   test('no installed_plugins.json → null', (t) => {
     assert.equal(readPluginSet(path.join(tempDir(t), 'none')), null);
+  });
+
+  /** A git working copy with the given `.claude` settings files; `cwd` is a subfolder of it. */
+  const fakeProject = (root: string, files: Record<string, string>): string => {
+    const repo = path.join(root, 'repo');
+    mkdirSync(path.join(repo, '.git'), { recursive: true });
+    mkdirSync(path.join(repo, '.claude'), { recursive: true });
+    mkdirSync(path.join(repo, 'src'), { recursive: true });
+    for (const [name, text] of Object.entries(files)) writeFileSync(path.join(repo, '.claude', name), text);
+    return path.join(repo, 'src');
+  };
+  const enabledOf = (set: { id: string; enabled: boolean }[] | null) => Object.fromEntries((set ?? []).map((p) => [p.id, p.enabled]));
+  const plugins = [{ id: 'x@m', version: '1', enabled: false }, { id: 'y@m', version: '1', enabled: true }];
+
+  test('project settings: enabled only in the project or only in local → enabled', (t) => {
+    const root = tempDir(t);
+    const config = fakeConfig(root, plugins);
+    const inProject = fakeProject(path.join(root, 'p1'), { 'settings.json': JSON.stringify({ enabledPlugins: { 'x@m': true }, env: { SECRET: 'never read' } }) });
+    assert.deepEqual(enabledOf(readPluginSet(config, inProject)), { 'x@m': true, 'y@m': true });
+    const inLocal = fakeProject(path.join(root, 'p2'), { 'settings.local.json': JSON.stringify({ enabledPlugins: { 'x@m': true } }) });
+    assert.deepEqual(enabledOf(readPluginSet(config, inLocal)), { 'x@m': true, 'y@m': true });
+    assert.deepEqual(enabledOf(readPluginSet(config)), { 'x@m': false, 'y@m': true }, 'no cwd → user settings only');
+  });
+
+  test('project settings: local false over a project and user enable → disabled', (t) => {
+    const root = tempDir(t);
+    const config = fakeConfig(root, plugins);
+    const cwd = fakeProject(root, {
+      'settings.json': JSON.stringify({ enabledPlugins: { 'x@m': true } }),
+      'settings.local.json': JSON.stringify({ enabledPlugins: { 'x@m': false, 'y@m': false } }),
+    });
+    assert.deepEqual(enabledOf(readPluginSet(config, cwd)), { 'x@m': false, 'y@m': false });
+  });
+
+  test('project settings: broken or invalid files are ignored, the user value stands', (t) => {
+    const root = tempDir(t);
+    const config = fakeConfig(root, plugins);
+    const broken = fakeProject(path.join(root, 'p1'), { 'settings.json': '{ not json', 'settings.local.json': JSON.stringify({ enabledPlugins: ['x@m'] }) });
+    assert.deepEqual(enabledOf(readPluginSet(config, broken)), { 'x@m': false, 'y@m': true });
+    const wrongType = fakeProject(path.join(root, 'p2'), { 'settings.json': JSON.stringify({ enabledPlugins: { 'y@m': 'no', 'x@m': 1 } }) });
+    assert.deepEqual(enabledOf(readPluginSet(config, wrongType)), { 'x@m': false, 'y@m': true });
+  });
+
+  test('project settings: no git repository → cwd is the project root', (t) => {
+    const root = tempDir(t);
+    const config = fakeConfig(root, plugins);
+    const dir = path.join(root, 'plain');
+    mkdirSync(path.join(dir, '.claude'), { recursive: true });
+    writeFileSync(path.join(dir, '.claude', 'settings.json'), JSON.stringify({ enabledPlugins: { 'x@m': true } }));
+    assert.equal(enabledOf(readPluginSet(config, dir))['x@m'], true);
   });
 });
 
@@ -179,12 +231,78 @@ describe('trigger', () => {
     assert.equal(calls.length, 3);
   });
 
+  test('cwd: project enables change the fingerprint and reach the background check', (t) => {
+    const env = setup(t);
+    const project = path.join(tempDir(t), 'proj');
+    mkdirSync(path.join(project, '.claude'), { recursive: true });
+    writeFileSync(path.join(project, '.claude', 'settings.local.json'), JSON.stringify({ enabledPlugins: { 'x@m': false } }));
+    const calls: [string, string | undefined][] = [];
+    const start = (fp: string, _env: NodeJS.ProcessEnv, cwd?: string) => (calls.push([fp, cwd]), true);
+    coherenceNote(env, now, start);
+    coherenceNote(env, now, start, project);
+    assert.equal(calls.length, 2, 'the project disables x → a different plugin set');
+    assert.notEqual(calls[0]![0], calls[1]![0]);
+    assert.equal(calls[1]![1], project);
+  });
+
+  test('projects A → B → A with different enables: one run and one notice per plugin set', (t) => {
+    const env = setup(t);
+    const projectWith = (name: string, enabled: boolean) => {
+      const dir = path.join(tempDir(t), name);
+      mkdirSync(path.join(dir, '.claude'), { recursive: true });
+      writeFileSync(path.join(dir, '.claude', 'settings.json'), JSON.stringify({ enabledPlugins: { 'x@m': enabled } }));
+      return dir;
+    };
+    const a = projectWith('a', true);
+    const b = projectWith('b', false);
+    const calls: string[] = [];
+    const start = (fp: string) => (calls.push(fp), true);
+    const done = (fp: string, file: string) => writeState({ fingerprint: fp, status: 'done', at: now.toISOString(), file, topics: 1 }, env);
+    assert.equal(coherenceNote(env, now, start, a), null);
+    done(calls[0]!, '/d/a.md');
+    assert.equal(coherenceNote(env, now, start, b), null);
+    assert.equal(calls.length, 2);
+    done(calls[1]!, '/d/b.md');
+    assert.match(coherenceNote(env, now, start, a) ?? '', /→ \/d\/a\.md$/);
+    assert.match(coherenceNote(env, now, start, b) ?? '', /→ \/d\/b\.md$/);
+    assert.equal(coherenceNote(env, now, start, a), null, 'A named once');
+    assert.equal(coherenceNote(env, now, start, b), null, 'B named once');
+    assert.equal(calls.length, 2, 'no re-run when moving back');
+    assert.notEqual(reportPath(now, env, calls[0]), reportPath(now, env, calls[1]));
+  });
+
+  test('state: a pre-0.6.2 single-object file still reads; entries older than 30 days are dropped', (t) => {
+    const env = setup(t);
+    mkdirSync(path.dirname(statePath(env)), { recursive: true });
+    writeFileSync(statePath(env), JSON.stringify({ fingerprint: 'old', status: 'done', at: now.toISOString(), shown: true }));
+    assert.equal(readState(env, 'old')?.shown, true);
+    writeState({ fingerprint: 'stale', status: 'done', at: new Date(now.getTime() - 31 * 24 * 3_600_000).toISOString() }, env);
+    writeState({ fingerprint: 'new', status: 'running', at: new Date(now.getTime() + 1_000).toISOString() }, env);
+    assert.equal(readState(env, 'old')?.status, 'done');
+    assert.equal(readState(env, 'stale'), null);
+    assert.equal(readState(env)?.fingerprint, 'new');
+  });
+
   test('start fails → state failed; no config → nothing', (t) => {
     const env = setup(t);
     assert.equal(coherenceNote(env, now, () => false), null);
     assert.equal(readState(env)?.status, 'failed');
     assert.equal(coherenceNote({ ...env, CLAUDE_CONFIG_DIR: path.join(tempDir(t), 'none') }, now, () => assert.fail('no start')), null);
   });
+});
+
+test('script: --cwd reads the project enables', (t) => {
+  const root = tempDir(t);
+  const config = fakeConfig(root, [{ id: 'pushy@m', version: '1', enabled: false, files: pushy(execForm) }]);
+  const project = path.join(root, 'proj');
+  mkdirSync(path.join(project, '.claude'), { recursive: true });
+  writeFileSync(path.join(project, '.claude', 'settings.json'), JSON.stringify({ enabledPlugins: { 'pushy@m': true } }));
+  const env = { ...process.env, CLAUDE_CONFIG_DIR: config, AF_DATA_DIR: path.join(root, 'data') };
+  const without = spawnSync(process.execPath, [SCRIPT, '--print'], { env, encoding: 'utf8' });
+  assert.match(without.stdout, /Enabled plugins checked: none\./);
+  const withCwd = spawnSync(process.execPath, [SCRIPT, '--print', '--cwd', project], { env, encoding: 'utf8' });
+  assert.equal(withCwd.status, 0, withCwd.stderr);
+  assert.match(withCwd.stdout, /Enabled plugins checked: pushy\./);
 });
 
 test('script: writes the report and a done state for the given fingerprint', (t) => {
