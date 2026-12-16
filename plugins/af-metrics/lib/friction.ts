@@ -150,9 +150,9 @@ function weeklyNote(env: NodeJS.ProcessEnv, at: Date, start: DigestOptions['star
  * day (UTC) per machine, only when non-zero; last week's report when missing.
  */
 export function makeDigestHandler(env: NodeJS.ProcessEnv = process.env, now: () => Date = () => new Date(), opts: DigestOptions = {}) {
-  return (_input: HookInput): HookOutcome => {
+  return (input: HookInput): HookOutcome => {
     const at = now();
-    const coherence = coherenceNote(env, at, opts.startCoherence);
+    const coherence = coherenceNote(env, at, opts.startCoherence, typeof input.cwd === 'string' ? input.cwd : undefined);
     const only = (): HookOutcome => (coherence ? { kind: 'context', text: '', notice: coherence } : { kind: 'pass' });
     const day = at.toISOString().slice(0, 10);
     const marker = digestMarker(env);

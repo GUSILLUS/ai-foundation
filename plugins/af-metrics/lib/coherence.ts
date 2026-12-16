@@ -13,7 +13,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { dataDir } from './shared/project-registry.ts';
+import { dataDir, findRepoRoot } from './shared/project-registry.ts';
 
 const HOUR = 3_600_000;
 /** A check still "running" after this long is taken as crashed and started again. */
@@ -40,8 +40,36 @@ export function configDirOf(env: NodeJS.ProcessEnv): string {
   return env.CLAUDE_CONFIG_DIR ? path.resolve(env.CLAUDE_CONFIG_DIR) : path.join(os.homedir(), '.claude');
 }
 
-/** Installed plugins with their enabled flag; `null` when `installed_plugins.json` is missing or unreadable. */
-export function readPluginSet(configDir: string): PluginEntry[] | null {
+/**
+ * `enabledPlugins` as Claude Code applies it: user `settings.json`, then the project's
+ * `.claude/settings.json`, then `.claude/settings.local.json`; a boolean at a later level wins, so a
+ * `false` there disables. Project root — the git working copy root above `cwd`, else `cwd`. An
+ * unreadable or invalid file is skipped and the earlier value stands. Nothing else is read from them.
+ */
+export function enabledPluginsMap(configDir: string, cwd?: string): Record<string, boolean> {
+  const files = [path.join(configDir, 'settings.json')];
+  if (cwd) {
+    const root = findRepoRoot(cwd) ?? path.resolve(cwd);
+    files.push(path.join(root, '.claude', 'settings.json'), path.join(root, '.claude', 'settings.local.json'));
+  }
+  const out: Record<string, boolean> = {};
+  for (const f of files) {
+    try {
+      const s = JSON.parse(readFileSync(f, 'utf8')) as unknown;
+      if (!isObj(s) || !isObj(s.enabledPlugins)) continue;
+      for (const [id, v] of Object.entries(s.enabledPlugins)) if (typeof v === 'boolean') out[id] = v;
+    } catch {
+      // missing or broken settings — this level adds nothing
+    }
+  }
+  return out;
+}
+
+/**
+ * Installed plugins with their enabled flag (`enabledPluginsMap`: user, then the project at `cwd`);
+ * `null` when `installed_plugins.json` is missing or unreadable.
+ */
+export function readPluginSet(configDir: string, cwd?: string): PluginEntry[] | null {
   let installed: unknown;
   try {
     installed = JSON.parse(readFileSync(path.join(configDir, 'plugins', 'installed_plugins.json'), 'utf8'));
@@ -49,13 +77,7 @@ export function readPluginSet(configDir: string): PluginEntry[] | null {
     return null;
   }
   if (!isObj(installed) || !isObj(installed.plugins)) return null;
-  let enabledMap: Record<string, unknown> = {};
-  try {
-    const s = JSON.parse(readFileSync(path.join(configDir, 'settings.json'), 'utf8')) as unknown;
-    if (isObj(s) && isObj(s.enabledPlugins)) enabledMap = s.enabledPlugins;
-  } catch {
-    // no settings — every plugin counts as not enabled
-  }
+  const enabledMap = enabledPluginsMap(configDir, cwd);
   const out: PluginEntry[] = [];
   for (const [id, raw] of Object.entries(installed.plugins)) {
     if (!SAFE.test(id)) continue;
@@ -376,17 +398,40 @@ export function statePath(env: NodeJS.ProcessEnv = process.env): string {
   return path.join(dataDir(env), 'metrics', 'coherence-state.json');
 }
 
-export function reportPath(at: Date, env: NodeJS.ProcessEnv = process.env): string {
-  return path.join(dataDir(env), 'metrics', `coherence-${at.toISOString().slice(0, 10)}.md`);
+/** One report per plugin set and day: projects with different enables never overwrite each other's. */
+export function reportPath(at: Date, env: NodeJS.ProcessEnv = process.env, fp?: string): string {
+  return path.join(dataDir(env), 'metrics', `coherence-${at.toISOString().slice(0, 10)}${fp ? `-${fp.slice(0, 8)}` : ''}.md`);
 }
 
-export function readState(env: NodeJS.ProcessEnv = process.env): CoherenceState | null {
+/** Entries older than this are dropped on write. */
+const STATE_KEEP = 30 * 24 * HOUR;
+
+function isState(v: unknown): v is CoherenceState {
+  return isObj(v) && typeof v.fingerprint === 'string' && typeof v.status === 'string' && typeof v.at === 'string';
+}
+
+/**
+ * Every plugin set's state, keyed by fingerprint: the set differs per project (project-level enables),
+ * so sessions moving between projects keep each set's run and "shown" apart. A pre-0.6.2 file (one
+ * state object) reads as a single entry.
+ */
+function readStates(env: NodeJS.ProcessEnv): Record<string, CoherenceState> {
   try {
     const s = JSON.parse(readFileSync(statePath(env), 'utf8')) as unknown;
-    return isObj(s) && typeof s.fingerprint === 'string' && typeof s.status === 'string' && typeof s.at === 'string' ? (s as unknown as CoherenceState) : null;
+    if (isState(s)) return { [s.fingerprint]: s };
+    const out: Record<string, CoherenceState> = {};
+    if (isObj(s) && isObj(s.sets)) for (const [fp, v] of Object.entries(s.sets)) if (isState(v) && v.fingerprint === fp) out[fp] = v;
+    return out;
   } catch {
-    return null;
+    return {};
   }
+}
+
+/** The state of plugin set `fp`; without `fp`, the most recently changed one. */
+export function readState(env: NodeJS.ProcessEnv = process.env, fp?: string): CoherenceState | null {
+  const all = readStates(env);
+  if (fp) return all[fp] ?? null;
+  return Object.values(all).sort((a, b) => b.at.localeCompare(a.at))[0] ?? null;
 }
 
 /** Written through a temporary file and a rename, so a reader never sees half a file. */
@@ -397,17 +442,25 @@ export function writeAtomic(file: string, text: string): void {
   renameSync(tmp, file);
 }
 
+/** Sets this entry, keeps the other sets' entries younger than 30 days. */
 export function writeState(s: CoherenceState, env: NodeJS.ProcessEnv = process.env): void {
-  writeAtomic(statePath(env), JSON.stringify(s) + '\n');
+  const now = Date.parse(s.at);
+  const sets: Record<string, CoherenceState> = {};
+  for (const [fp, v] of Object.entries(readStates(env))) if (fp !== s.fingerprint && now - Date.parse(v.at) < STATE_KEEP) sets[fp] = v;
+  sets[s.fingerprint] = s;
+  writeAtomic(statePath(env), JSON.stringify({ sets }) + '\n');
 }
 
-export type StartCheck = (fp: string, env: NodeJS.ProcessEnv) => boolean;
+export type StartCheck = (fp: string, env: NodeJS.ProcessEnv, cwd?: string) => boolean;
 
-/** Start scripts/coherence-check.ts detached: the hook never waits for it. Returns false when it could not start. */
-export function startCoherenceCheck(fp: string, env: NodeJS.ProcessEnv = process.env): boolean {
+/**
+ * Start scripts/coherence-check.ts detached: the hook never waits for it. `cwd` — the project whose
+ * enables the hook saw. Returns false when it could not start.
+ */
+export function startCoherenceCheck(fp: string, env: NodeJS.ProcessEnv = process.env, cwd?: string): boolean {
   try {
     const script = path.join(import.meta.dirname, '..', 'scripts', 'coherence-check.ts');
-    const child = spawn(process.execPath, [script, '--fingerprint', fp], { detached: true, stdio: 'ignore', windowsHide: true, env });
+    const child = spawn(process.execPath, [script, '--fingerprint', fp, ...(cwd ? ['--cwd', cwd] : [])], { detached: true, stdio: 'ignore', windowsHide: true, env });
     child.on('error', () => {});
     child.unref();
     return true;
@@ -418,19 +471,20 @@ export function startCoherenceCheck(fp: string, env: NodeJS.ProcessEnv = process
 
 /**
  * SessionStart, every start: a changed plugin set starts the check in the background; a finished check
- * with shared topics is named once. `null` — nothing to say. Never throws.
+ * with shared topics is named once. `cwd` — the hook input's, for project-level enables. `null` —
+ * nothing to say. Never throws.
  */
-export function coherenceNote(env: NodeJS.ProcessEnv, now: Date, start: StartCheck = startCoherenceCheck): string | null {
+export function coherenceNote(env: NodeJS.ProcessEnv, now: Date, start: StartCheck = startCoherenceCheck, cwd?: string): string | null {
   try {
-    const set = readPluginSet(configDirOf(env));
+    const set = readPluginSet(configDirOf(env), cwd);
     if (!set) return null;
     const fp = fingerprint(set);
-    const state = readState(env);
+    const state = readState(env, fp);
     const age = state ? now.getTime() - Date.parse(state.at) : Infinity;
-    const rerun = !state || state.fingerprint !== fp || (state.status === 'running' && !(age < RUNNING_STALE)) || (state.status === 'failed' && !(age < FAILED_RETRY));
+    const rerun = !state || (state.status === 'running' && !(age < RUNNING_STALE)) || (state.status === 'failed' && !(age < FAILED_RETRY));
     if (rerun) {
       writeState({ fingerprint: fp, status: 'running', at: now.toISOString() }, env);
-      if (!start(fp, env)) writeState({ fingerprint: fp, status: 'failed', at: now.toISOString() }, env);
+      if (!start(fp, env, cwd)) writeState({ fingerprint: fp, status: 'failed', at: now.toISOString() }, env);
       return null;
     }
     if (state.status !== 'done' || state.shown) return null;
