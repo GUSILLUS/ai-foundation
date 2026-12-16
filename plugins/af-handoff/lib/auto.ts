@@ -23,6 +23,7 @@ import { loadHarnessConfig } from './shared/harness-config.ts';
 import type { HookInput, HookOutcome } from './shared/hook-runtime.ts';
 import { logEvent, once, shortSession } from './shared/hook-runtime.ts';
 import { notify, type Notice } from './shared/notify.ts';
+import { detectPlace, manualLine, startRelay, type Job } from './relay.ts';
 import { handoffPlace, latestClear } from './snapshot.ts';
 
 export const CLAIM_WINDOW_MS = 12 * 3_600_000;
@@ -122,6 +123,21 @@ export function handoffPath(p: Places, session: string, u: Usage | undefined): s
   const existing = existsSync(p.handoffs) ? readdirSync(p.handoffs).find((n) => n.endsWith(suffix)) : undefined;
   if (existing) return path.join(p.handoffs, existing);
   return path.join(p.handoffs, `${titleSlug(u?.customTitle ?? u?.title ?? '') || 'session'}${suffix}`);
+}
+
+/**
+ * A fork's handoff (`/af-handoff:handoff fork <focus>`): `fork-<focus-slug>-<session8>-<yyyymmddhhmmss>.md`.
+ * It never ends in `-<session8>.md`, so this session's own handoff, its Stop gate and /clear restore ignore it.
+ */
+export function forkPath(p: Places, session: string, focus: string, now: Date = new Date()): string {
+  const stamp = now.toISOString().slice(0, 19).replace(/\D/g, '');
+  return path.join(p.handoffs, `fork-${titleSlug(focus).slice(0, 40).replace(/-+$/, '') || 'focus'}-${short(session)}-${stamp}.md`);
+}
+
+/** A fork file this project's relay may start from: in the handoff folder, named by forkPath, present. */
+export function isForkFile(p: Places, file: string): boolean {
+  const f = path.resolve(file);
+  return path.dirname(f) === path.resolve(p.handoffs) && /^fork-.+-\d{14}\.md$/.test(path.basename(f)) && existsSync(f);
 }
 
 function stateFile(p: Places, session: string): string {
@@ -259,6 +275,7 @@ export const HANDOFF_NOTICES = {
   warn: { event: 'handoff soon', body: 'Context budget reached. A handoff is requested when this turn ends.' },
   strong: { event: 'handoff required', body: 'Context is near its limit. The session must stop and write the handoff.' },
   saved: { event: 'handoff saved', body: 'Handoff saved. Run /clear to continue.' },
+  relay: { event: 'handoff relay', body: 'Handoff saved. A fresh session continues from it.' },
   missed: { event: 'handoff missed', body: 'A handoff was requested but not written.' },
 } as const;
 
@@ -294,13 +311,36 @@ export function check(input: HookInput, env: NodeJS.ProcessEnv = process.env, se
   return notes.length ? { kind: 'context', text: notes.join('\n\n') } : { kind: 'pass' };
 }
 
-export function stop(input: HookInput, env: NodeJS.ProcessEnv = process.env, send?: Send): HookOutcome {
+/** Starts the detached relay (lib/relay.ts); tests pass a stub. */
+export type StartRelay = (job: Job, env: NodeJS.ProcessEnv) => boolean;
+
+/**
+ * `handoff.restart` on (§11 relay): herdr, tmux and kitty get a detached relay, any other place one line for the user.
+ * A relay that cannot start degrades: the handoff stays on disk and /clear still continues from it.
+ */
+function restartAfterHandoff(c: Ctx, input: HookInput, env: NodeJS.ProcessEnv, send: Send | undefined, start: StartRelay): HookOutcome {
+  const cwd = str(input.cwd) ?? '';
+  const place = detectPlace(env);
+  const name = path.basename(c.file);
+  if (place === 'other') {
+    handoffNotice(send, 'saved', input, c.session, env);
+    return { kind: 'context', text: '', notice: `handoff saved (${name}). To continue, ${manualLine('restart', cwd, c.file)}` };
+  }
+  const job: Job = { mode: 'restart', place, file: c.file, cwd, session: c.session, owner: ownerPid(), terminal: env.HC_TERMINAL_ID };
+  if (!start(job, env)) return { kind: 'degrade', reason: `the handoff relay could not start; ${name} is saved, run /clear to continue from it`, rule: 'relay-spawn' };
+  handoffNotice(send, 'relay', input, c.session, env);
+  const how = place === 'herdr' ? 'a fresh herdr terminal takes over and this one closes' : `/clear and the continue prompt are typed into this ${place} pane`;
+  return { kind: 'context', text: '', notice: `handoff saved (${name}); ${how}.` };
+}
+
+export function stop(input: HookInput, env: NodeJS.ProcessEnv = process.env, send?: Send, start: StartRelay = startRelay): HookOutcome {
   const c = context(input, env);
   if (!c) return { kind: 'pass' };
   const cfg = loadHarnessConfig(env).handoff;
   if (c.written) {
     register(c.p, c.file);
     if (c.usage.context >= cfg.warnTokens && once(c.session, 'handoff-saved', env)) {
+      if (cfg.restart) return restartAfterHandoff(c, input, env, send, start);
       handoffNotice(send, 'saved', input, c.session, env);
       return { kind: 'context', text: '', notice: `handoff saved (${path.basename(c.file)}). Run /clear: the next session continues from it automatically.` };
     }
