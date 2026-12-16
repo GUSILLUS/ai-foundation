@@ -1,7 +1,7 @@
 import { after, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { makeReviewStop } from '../lib/review-stop.ts';
@@ -44,6 +44,25 @@ describe('worktreeTree', () => {
     git('reset', '-q');
   });
   test('from a subfolder too', () => assert.equal(worktreeTree(path.join(root, 'src')), worktreeTree(root)));
+  test('sees a same-size rewrite made in the same clock tick as the last index write (racy git)', () => {
+    // The race, made deterministic: the file and the index share one timestamp, the rewrite keeps size, inode
+    // and mtime; ctime is ignored so only git's racy-git check can catch it.
+    git('config', 'core.trustctime', 'false');
+    const file = path.join(root, 'src', 'a.ts');
+    const index = path.join(root, '.git', 'index');
+    const tick = Math.floor(Date.now() / 1000) - 60; // whole seconds: no sub-second rounding in utimes
+    utimesSync(file, tick, tick);
+    git('update-index', '--refresh'); // index entry now records mtime = tick
+    const before = worktreeTree(root);
+    writeFileSync(file, 'export const a = 2;\n'); // same size, same inode
+    utimesSync(file, tick, tick);
+    utimesSync(index, tick, tick); // the index was written in the same tick
+    const after = worktreeTree(root);
+    assert.ok(before && after);
+    assert.notEqual(after, before, 'the rewrite must change the tree');
+    git('checkout', '--', 'src/a.ts');
+    git('config', '--unset', 'core.trustctime');
+  });
 });
 
 describe('review trigger on Stop', () => {
