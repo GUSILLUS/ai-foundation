@@ -36,9 +36,26 @@ describe('shell parser', () => {
     assert.equal(stripHeredocs('cat <<< "x"'), 'cat <<< "x"');
   });
   test('path candidates', () => {
-    assert.deepEqual(pathCandidates(['grep', '--exclude=.env', '-r', 'x', '.']), ['x', '.']);
+    assert.deepEqual(pathCandidates(['grep', '--exclude=.env', '-r', 'x', '.']), ['.']);
     assert.deepEqual(pathCandidates(['jq', '.a', 'f.json']), ['f.json']);
     assert.deepEqual(pathCandidates(['cmd', 'OUT=.env', '<in.txt']), ['.env', 'in.txt']);
+  });
+  test('grep family: the pattern is not a path, files and includes are', () => {
+    assert.deepEqual(pathCandidates(['grep', '\\.env', 'CHANGELOG.md']), ['CHANGELOG.md']);
+    assert.deepEqual(pathCandidates(['grep', '-n', '-A', '3', '.env', 'a.ts']), ['a.ts']);
+    assert.deepEqual(pathCandidates(['grep', '-rne', '.env', 'src', '.env']), ['src', '.env']);
+    assert.deepEqual(pathCandidates(['grep', '-e.env', 'f']), ['f']);
+    assert.deepEqual(pathCandidates(['grep', 'x', '-e', 'y', 'f']), ['x', 'f']);
+    assert.deepEqual(pathCandidates(['grep', '--regexp', '.env', '--', '-f']), ['-f']);
+    assert.deepEqual(pathCandidates(['grep', '-f', 'pats.txt', 'f']), ['pats.txt', 'f']);
+    assert.deepEqual(pathCandidates(['grep', '-r', 'x', '--include', '.env', '--exclude=.env.local', '.']), ['.env', '.']);
+    assert.deepEqual(pathCandidates(['grep', 'x', '<', '.env']), ['.env']);
+    assert.deepEqual(pathCandidates(['rg', '-g', '!.env', '-g', '*.ts', '.env', 'src']), ['*.ts', 'src']);
+    assert.deepEqual(pathCandidates(['rg', '--files', 'src']), ['src']);
+    assert.deepEqual(pathCandidates(['ag', '-G', '.env', 'TOKEN']), ['.env']);
+    assert.deepEqual(pathCandidates(['/usr/bin/egrep', '.env', 'f']), ['f']);
+    assert.deepEqual(pathCandidates(['git', '-C', 'repo', 'grep', '-n', '.env', '--', 'src']), ['src']);
+    assert.deepEqual(pathCandidates(['git', 'log', '.env']), ['log', '.env']);
   });
 });
 
