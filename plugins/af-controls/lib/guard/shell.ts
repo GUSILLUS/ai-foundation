@@ -183,12 +183,137 @@ export const programName = (w: string | undefined) => (w ?? '').replace(/\\/g, '
 const PATTERN_FLAGS = new Set(['--exclude', '--exclude-dir', '--ignore', '--ignore-dir', '--include', '--glob', '-g', '-name', '-iname', '-path', '-ipath', '-regex']);
 
 /**
+ * What an option's value is in a grep-family program: `pattern` (not a path, and no positional pattern follows),
+ * `file` (a file the program reads; `patterns` — also replaces the positional pattern), `include` (a file glob the
+ * search reads, checked like a path unless it is a negation `!x`), `skip` (any other value).
+ */
+type GrepValue = 'pattern' | 'patterns' | 'file' | 'include' | 'skip';
+interface GrepSpec {
+  short: Record<string, GrepValue>;
+  long: Record<string, GrepValue>;
+  /** Flags after which every positional word is a path (`rg --files`). */
+  noPattern?: Set<string>;
+}
+
+const GREP_SPEC: GrepSpec = {
+  short: { e: 'pattern', f: 'patterns', m: 'skip', A: 'skip', B: 'skip', C: 'skip', d: 'skip', D: 'skip' },
+  long: {
+    regexp: 'pattern', file: 'patterns', 'max-count': 'skip', 'after-context': 'skip', 'before-context': 'skip', context: 'skip',
+    directories: 'skip', devices: 'skip', label: 'skip', 'binary-files': 'skip', include: 'include', exclude: 'skip', 'exclude-dir': 'skip', 'exclude-from': 'file',
+  },
+};
+const GREP_PROGRAMS: Record<string, GrepSpec> = {
+  grep: GREP_SPEC,
+  egrep: GREP_SPEC,
+  fgrep: GREP_SPEC,
+  rg: {
+    short: { e: 'pattern', f: 'patterns', g: 'include', t: 'skip', T: 'skip', m: 'skip', A: 'skip', B: 'skip', C: 'skip', j: 'skip', M: 'skip', r: 'skip', E: 'skip', d: 'skip' },
+    long: {
+      regexp: 'pattern', file: 'patterns', glob: 'include', iglob: 'include', type: 'skip', 'type-not': 'skip', 'type-add': 'skip', 'type-clear': 'skip',
+      'max-count': 'skip', 'after-context': 'skip', 'before-context': 'skip', context: 'skip', threads: 'skip', 'max-columns': 'skip', replace: 'skip',
+      encoding: 'skip', 'max-depth': 'skip', pre: 'skip', 'pre-glob': 'skip', sort: 'skip', sortr: 'skip', 'max-filesize': 'skip', 'path-separator': 'skip',
+      colors: 'skip', color: 'skip', engine: 'skip', 'ignore-file': 'file', 'context-separator': 'skip', 'field-match-separator': 'skip', 'field-context-separator': 'skip',
+    },
+    noPattern: new Set(['--files', '--type-list']),
+  },
+  ag: {
+    short: { G: 'include', g: 'pattern', p: 'file', A: 'skip', B: 'skip', C: 'skip', m: 'skip', W: 'skip' },
+    long: {
+      'file-search-regex': 'include', ignore: 'skip', 'ignore-dir': 'skip', 'path-to-ignore': 'file', after: 'skip', before: 'skip', context: 'skip',
+      'max-count': 'skip', depth: 'skip', pager: 'skip', workers: 'skip', width: 'skip',
+    },
+  },
+  'git grep': {
+    short: { e: 'pattern', f: 'patterns', A: 'skip', B: 'skip', C: 'skip', m: 'skip', O: 'skip' },
+    long: {
+      file: 'patterns', 'max-depth': 'skip', threads: 'skip', 'open-files-in-pager': 'skip', 'after-context': 'skip', 'before-context': 'skip', context: 'skip', 'max-count': 'skip',
+    },
+  },
+};
+const GIT_VALUE_FLAGS = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace']);
+
+/** The grep-family program of a command and its arguments: `grep`, `egrep`, `fgrep`, `rg`, `ag`, `git [opts] grep`. */
+function grepArgs(words: string[]): { prog: string; args: string[] } | undefined {
+  const prog = programName(words[0]);
+  if (prog !== 'git') return GREP_PROGRAMS[prog] ? { prog, args: words.slice(1) } : undefined;
+  let i = 1;
+  while (i < words.length && words[i]!.startsWith('-')) i += GIT_VALUE_FLAGS.has(words[i]!) ? 2 : 1;
+  return words[i] === 'grep' ? { prog: 'git grep', args: words.slice(i + 1) } : undefined;
+}
+
+const REDIRECT = /^\d*[<>]+&?/;
+
+/**
+ * Path candidates of a grep-family command. The search pattern — the first positional word, or the value of
+ * `-e` / `--regexp` — is not a path (`grep "\.env" CHANGELOG.md`); with `-e` or `-f` every positional word is a file.
+ * Files the program reads (`-f`, `--exclude-from`, `--ignore-file`) and include globs (`--include=.env`, `rg -g .env`)
+ * are candidates; exclude globs are not. Redirection targets are always candidates.
+ */
+function grepPathCandidates(prog: string, args: string[]): string[] {
+  const spec = GREP_PROGRAMS[prog]!;
+  const out: string[] = [];
+  const positional: string[] = [];
+  let explicitPattern = false;
+  const take = (kind: GrepValue, value: string | undefined) => {
+    if (value === undefined) return;
+    if (kind === 'pattern' || kind === 'patterns') explicitPattern = true;
+    if (kind === 'file' || kind === 'patterns') out.push(value);
+    if (kind === 'include' && !value.startsWith('!')) out.push(value);
+  };
+  let endOfOptions = false;
+  for (let i = 0; i < args.length; i++) {
+    const w = args[i]!;
+    const redirect = REDIRECT.exec(w);
+    if (redirect) {
+      const target = w.slice(redirect[0].length) || args[++i];
+      if (target && !target.startsWith('&')) out.push(target);
+      continue;
+    }
+    if (endOfOptions || !w.startsWith('-') || w === '-') {
+      positional.push(w);
+      continue;
+    }
+    if (w === '--') {
+      endOfOptions = true;
+      continue;
+    }
+    if (spec.noPattern?.has(w)) {
+      explicitPattern = true;
+      continue;
+    }
+    if (w.startsWith('--')) {
+      const eq = w.indexOf('=');
+      const name = w.slice(2, eq < 0 ? undefined : eq);
+      const kind = spec.long[name];
+      if (kind) take(kind, eq < 0 ? args[++i] : w.slice(eq + 1));
+      continue;
+    }
+    // a cluster of short flags: `-rn`, `-rne PATTERN`, `-e.env`, `-A3`
+    for (let k = 1; k < w.length; k++) {
+      const kind = spec.short[w[k]!];
+      if (!kind) continue;
+      take(kind, k + 1 < w.length ? w.slice(k + 1) : args[++i]);
+      break;
+    }
+  }
+  const files = explicitPattern ? positional : positional.slice(1);
+  for (const f of files) {
+    const eq = ASSIGNMENT.exec(f);
+    const v = eq ? f.slice(eq[0].length) : f;
+    if (v) out.push(v);
+  }
+  return out;
+}
+
+/**
  * Words of a command that may name files: flags dropped, `key=value` split into its value,
  * `jq`'s filter dropped (its `-f <file>` kept), values of pattern flags dropped, redirection marks removed.
  */
 export function pathCandidates(words: string[]): string[] {
   const out: string[] = [];
   const prog = programName(words[0]);
+  const grep = grepArgs(words);
+  if (grep) return grepPathCandidates(grep.prog, grep.args);
   let jqFilterSeen = false;
   for (let i = 1; i < words.length; i++) {
     let w = words[i]!;
