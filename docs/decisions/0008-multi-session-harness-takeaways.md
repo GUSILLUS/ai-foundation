@@ -162,6 +162,8 @@ Today handoff is reactive (`PreCompact`, `/clear`). Add:
 
 7. **Notification (opt-in, low priority).** A desktop notification when the warn or strong level is reached, or when a restart happened — for sessions I am not watching. In herdr the sidebar state (working / blocked / done) covers most of it, so this comes last and only if friction (T1) shows missed handoffs.
 
+   **Pulled forward 2026-12-15 on the user's word** (before friction data, together with "needs input" and an optional "turn finished"). Built: shared `notify.ts` — one notifier for WSL and native Windows (`powershell.exe` silent WinRT toast, then the Windows notify wav via `Media.SoundPlayer` — the toast's own sound was not heard in the live test; no modules), macOS (`osascript` with a sound) and Linux (`notify-send`, sound via `paplay` / `canberra-gtk-play`); a missing tool is a silent skip; inside herdr a toast without our sound (herdr beeps itself); one notification per event and session within 60 s; a detached child, never awaited. `af-handoff` notifies at warn, strong (once per session), handoff saved and handoff requested but not written; `af-core` hook `notify` on `Notification` (needs permission / input; fixed text by `notification_type`, never the payload message) and on `Stop` (turn finished, off by default). Config `notify` (`enabled` false; `events.handoff`, `events.attention` on, `events.stop` off; `sound` on). Restart notifications wait for the restart (part 2).
+
 The start budget stays ~4,100 characters (ADR 0004).
 
 ### T12. Roles with model tiers

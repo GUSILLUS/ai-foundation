@@ -21,7 +21,8 @@ import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, rea
 import path from 'node:path';
 import { loadHarnessConfig } from './shared/harness-config.ts';
 import type { HookInput, HookOutcome } from './shared/hook-runtime.ts';
-import { once } from './shared/hook-runtime.ts';
+import { logEvent, once, shortSession } from './shared/hook-runtime.ts';
+import { notify, type Notice } from './shared/notify.ts';
 import { handoffPlace, latestClear } from './snapshot.ts';
 
 export const CLAIM_WINDOW_MS = 12 * 3_600_000;
@@ -250,7 +251,25 @@ function context(input: HookInput, env: NodeJS.ProcessEnv): Ctx | undefined {
 
 const k = (n: number) => `${Math.round(n / 1000)}k`;
 
-export function check(input: HookInput, env: NodeJS.ProcessEnv = process.env): HookOutcome {
+/** Sends a desktop notification (shared notify.ts); tests pass a stub. */
+export type Send = (n: Notice) => unknown;
+
+/** Fixed texts of the handoff notifications: never transcript or prompt content. */
+export const HANDOFF_NOTICES = {
+  warn: { event: 'handoff soon', body: 'Context budget reached. A handoff is requested when this turn ends.' },
+  strong: { event: 'handoff required', body: 'Context is near its limit. The session must stop and write the handoff.' },
+  saved: { event: 'handoff saved', body: 'Handoff saved. Run /clear to continue.' },
+  missed: { event: 'handoff missed', body: 'A handoff was requested but not written.' },
+} as const;
+
+/** A notification never changes the hook's outcome; a tool that could not start is logged as degraded. */
+function handoffNotice(send: Send | undefined, which: keyof typeof HANDOFF_NOTICES, input: HookInput, session: string, env: NodeJS.ProcessEnv): void {
+  const n: Notice = { group: 'handoff', ...HANDOFF_NOTICES[which], session, cwd: str(input.cwd) };
+  const result = send ? send(n) : notify(n, { env });
+  if (result === 'failed') logEvent({ session: shortSession(session), plugin: 'af-handoff', hook: 'notify', kind: 'degraded', rule: 'notify-failed' }, str(input.cwd), env);
+}
+
+export function check(input: HookInput, env: NodeJS.ProcessEnv = process.env, send?: Send): HookOutcome {
   const c = context(input, env);
   if (!c) return { kind: 'pass' };
   const cfg = loadHarnessConfig(env).handoff;
@@ -263,7 +282,10 @@ export function check(input: HookInput, env: NodeJS.ProcessEnv = process.env): H
     if (input.hook_event_name === 'UserPromptSubmit' || once(c.session, 'handoff-strong', env)) {
       notes.push(`CONTEXT LIMIT: this session is at ${usage}. Stop the current work now.\n${instructions(c.file, env)}`);
     }
+    // The note repeats; the desktop notification comes once per session.
+    if (once(c.session, 'notify-handoff-strong', env)) handoffNotice(send, 'strong', input, c.session, env);
   } else if (c.usage.context >= cfg.warnTokens && once(c.session, 'handoff-warn', env)) {
+    handoffNotice(send, 'warn', input, c.session, env);
     notes.push(`Context budget reached: ${usage}. Keep working on the current task; when you end your turn a handoff is requested, then the user runs /clear and the next session continues from it automatically.`);
   }
   if (c.usage.tools >= cfg.toolOutputTokens && once(c.session, 'handoff-tools', env)) {
@@ -272,20 +294,23 @@ export function check(input: HookInput, env: NodeJS.ProcessEnv = process.env): H
   return notes.length ? { kind: 'context', text: notes.join('\n\n') } : { kind: 'pass' };
 }
 
-export function stop(input: HookInput, env: NodeJS.ProcessEnv = process.env): HookOutcome {
+export function stop(input: HookInput, env: NodeJS.ProcessEnv = process.env, send?: Send): HookOutcome {
   const c = context(input, env);
   if (!c) return { kind: 'pass' };
   const cfg = loadHarnessConfig(env).handoff;
   if (c.written) {
     register(c.p, c.file);
     if (c.usage.context >= cfg.warnTokens && once(c.session, 'handoff-saved', env)) {
+      handoffNotice(send, 'saved', input, c.session, env);
       return { kind: 'context', text: '', notice: `handoff saved (${path.basename(c.file)}). Run /clear: the next session continues from it automatically.` };
     }
     return { kind: 'pass' };
   }
   if (c.usage.context < cfg.warnTokens) return { kind: 'pass' };
   if (input.stop_hook_active === true) {
-    return once(c.session, 'handoff-missed', env) ? { kind: 'degrade', reason: 'a handoff was requested but not written', rule: 'handoff-missed' } : { kind: 'pass' };
+    if (!once(c.session, 'handoff-missed', env)) return { kind: 'pass' };
+    handoffNotice(send, 'missed', input, c.session, env);
+    return { kind: 'degrade', reason: 'a handoff was requested but not written', rule: 'handoff-missed' };
   }
   return { kind: 'block', reason: `Context budget reached: ${k(c.usage.context)} context tokens (handoff at ${k(cfg.warnTokens)}).\n${instructions(c.file, env)}` };
 }
