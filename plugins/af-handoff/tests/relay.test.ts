@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import {
   CONTINUE_PROMPT,
   LIVE_WAIT_MS,
+  addDirPrompt,
+  addDirValues,
   claudeProgram,
   closeSteps,
   decideParent,
@@ -59,7 +64,7 @@ describe('kept flags', () => {
       '--allowed-tools=Bash',
       '--disallowed-tools', 'Write',
     ];
-    assert.deepEqual(keptFlags(args), [
+    assert.deepEqual(keptFlags(args, () => true), [
       '--model', 'opus',
       '--settings', '{"a":1}',
       '--setting-sources', 'user,project',
@@ -114,9 +119,23 @@ describe('kept flags', () => {
   });
 
   test('a list flag last never swallows the prompt: the prompt is no value of --add-dir', () => {
-    const cmd = sessionCommand('/f.md', ['claude', '--model', 'opus', '--add-dir', '/a'], 'restart');
+    const cmd = sessionCommand('/f.md', ['claude', '--model', 'opus', '--add-dir', '/a'], 'restart', () => true);
     assert.deepEqual(cmd.slice(2), ['claude', CONTINUE_PROMPT.restart, '--model', 'opus', '--add-dir', '/a']);
-    assert.deepEqual(keptFlags(cmd.slice(3)), ['--model', 'opus', '--add-dir', '/a'], 'the prompt is not among the list values');
+    assert.deepEqual(keptFlags(cmd.slice(3), (p) => p === '/a'), ['--model', 'opus', '--add-dir', '/a'], 'the prompt is not among the list values');
+  });
+
+  test('--add-dir keeps only existing directories: a prompt Claude read as a directory is dropped', () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'af-relay-'));
+    try {
+      const file = path.join(root, 'notes.txt');
+      const args = ['--add-dir', root, 'Say hi in one line.', file, '--add-dir=Say hi', '--model', 'opus'];
+      assert.deepEqual(keptFlags(args), ['--add-dir', root, '--model', 'opus'], 'a prompt and a missing path are no directories');
+      assert.deepEqual(keptFlags(['--add-dir', 'Say hi in one line.']), [], 'no directory left → no flag');
+      assert.deepEqual(keptFlags(['--mcp-config', 'a.json', 'b.json']), ['--mcp-config', 'a.json', 'b.json'], 'other list flags are not checked');
+      assert.deepEqual(addDirValues(['--model', 'opus', '--add-dir', '/a', '/b', '--verbose', '--mcp-config', 'm.json']), ['/a', '/b']);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 
@@ -252,6 +271,62 @@ describe('tmux, kitty and other', () => {
   });
 });
 
+// ---------- the add-dir trust prompt ----------
+
+/** Claude Code v2.1.348's add-dir prompt as `hc read` showed it (2026-12-16), with a synthetic path. */
+const addDirScreen = (dir: string, cursor: 'no' | 'yes' | 'none' = 'no') => [
+  '',
+  '────────────────────────────────────────',
+  ' Adding a new directory:',
+  '',
+  ` ${dir}`,
+  '',
+  " This session hasn't worked here before. Is this a directory you created or one you trust?",
+  " Claude Code'll be able to read, edit, and execute files here. Its skills, commands, and agents load and can run commands, and so can the git settings of its repository. Your answer holds for this",
+  ' session. Starting Claude Code in this directory and trusting it there lasts, and covers its whole repository or everything below it.',
+  '',
+  ' Security guide',
+  '',
+  ` ${cursor === 'no' ? '❯' : ' '} No, exit`,
+  ` ${cursor === 'yes' ? '❯' : ' '} Yes, add it`,
+  '',
+  ' enter to confirm · esc to exit',
+].join('\n');
+
+/** Claude's folder-trust prompt (a different prompt): never answered by the relay. */
+const folderTrustScreen = [
+  ' Accessing workspace:',
+  '',
+  ' /wt/x',
+  '',
+  ' Quick safety check: Is this a project you created or one you trust?',
+  '',
+  ' ❯ No, exit',
+  '   Yes, I trust this folder',
+  '',
+  ' enter to confirm · esc to cancel',
+].join('\n');
+
+describe('add-dir prompt', () => {
+  test('a kept directory: cursor moved from "No, exit" to "Yes, add it", then enter', () => {
+    assert.deepEqual(addDirPrompt(addDirScreen('/data/d'), ['/data/d'], '/wt/x'), { dir: '/data/d', allowed: true, keys: ['down', 'enter'] });
+    assert.deepEqual(addDirPrompt(addDirScreen('/data/d', 'yes'), ['/data/d'], '/wt/x')?.keys, ['enter']);
+    assert.deepEqual(addDirPrompt(addDirScreen('/wt/x/sub'), ['sub'], '/wt/x')?.keys, ['down', 'enter'], 'a relative value resolves against the cwd');
+  });
+
+  test('a long path wrapped over two lines is read whole', () => {
+    const screen = addDirScreen('/data/very/long/path/that/wra').replace('/wra', '/wra\n ps/here');
+    assert.deepEqual(addDirPrompt(screen, ['/data/very/long/path/that/wraps/here'], '/'), { dir: '/data/very/long/path/that/wraps/here', allowed: true, keys: ['down', 'enter'] });
+  });
+
+  test('no keys: another directory, no cursor yet, a different prompt or a plain screen', () => {
+    assert.deepEqual(addDirPrompt(addDirScreen('/home/u/secrets'), ['/data/d'], '/wt/x'), { dir: '/home/u/secrets', allowed: false });
+    assert.deepEqual(addDirPrompt(addDirScreen('/data/d', 'none'), ['/data/d'], '/wt/x'), { dir: '/data/d', allowed: true });
+    assert.equal(addDirPrompt(folderTrustScreen, ['/data/d', '/wt/x'], '/wt/x'), undefined);
+    assert.equal(addDirPrompt('❯ Try "how does <filepath> work?"', ['/data/d'], '/wt/x'), undefined);
+  });
+});
+
 // ---------- the whole relay with a fake hc ----------
 
 interface Fake {
@@ -260,10 +335,22 @@ interface Fake {
 }
 
 /** A fake world: `terminals` answers `hc get`, `run` result and failures configurable; time advances with sleep. */
-function fake(o: { terminals: Record<string, object>; ls?: object[]; started?: object; failRun?: boolean; never?: boolean; failKill?: boolean; roots?: Record<string, string> }): Fake {
+function fake(o: {
+  terminals: Record<string, object>;
+  ls?: object[];
+  started?: object;
+  failRun?: boolean;
+  never?: boolean;
+  failKill?: boolean;
+  roots?: Record<string, string>;
+  /** The new terminal shows this screen and stays down until `hc keys` is sent to it. */
+  screen?: string;
+  cmdline?: string[];
+}): Fake {
   const calls: string[][] = [];
   let clock = 0;
   let gets = 0;
+  let keys = 0;
   const ok = (v: unknown) => ({ ok: true as const, stdout: JSON.stringify(v) });
   const run: Run = (cmd, args) => {
     calls.push([cmd, ...args]);
@@ -275,19 +362,22 @@ function fake(o: { terminals: Record<string, object>; ls?: object[]; started?: o
     if (verb === 'get') {
       if (target === 't99') {
         gets++;
-        return ok({ address: 't99', state: 'live', status: o.never || gets < 2 ? {} : { app: 'claude-code' } });
+        const blocked = o.screen !== undefined && keys === 0;
+        return ok({ address: 't99', state: 'live', status: o.never || blocked || gets < 2 ? {} : { app: 'claude-code' } });
       }
       const known = target === undefined ? undefined : o.terminals[target];
       return known ? ok(known) : { ok: false };
     }
     if (verb === 'ls') return ok({ terminals: o.ls ?? [] });
+    if (verb === 'read') return { ok: true, stdout: keys === 0 ? (o.screen ?? '') : '' };
+    if (verb === 'keys') keys++;
     if (verb === 'run') return o.failRun ? { ok: false } : ok(o.started ?? { address: 't99', state: 'live' });
     if (verb === 'kill' && o.failKill) return { ok: false };
     return ok({});
   };
   return {
     calls,
-    deps: { run, sleep: async (ms) => void (clock += ms), now: () => clock, env: {}, cmdline: () => ['claude', '--model', 'opus', '--dangerously-skip-permissions'] },
+    deps: { run, sleep: async (ms) => void (clock += ms), now: () => clock, env: {}, cmdline: () => o.cmdline ?? ['claude', '--model', 'opus', '--dangerously-skip-permissions'], isDir: (p) => p.startsWith('/data/') },
   };
 }
 
@@ -369,6 +459,42 @@ describe('relay (herdr)', () => {
     assert.equal(k.ok === false && k.rule, 'relay-close-old');
 
     assert.deepEqual(await relay(job({ terminal: undefined }), noOld.deps), { ok: false, rule: 'relay-no-terminal', reason: 'no hc terminal id' });
+  });
+
+  test('add-dir prompt naming a kept directory: answered once, then the restart goes on', async () => {
+    const f = fake({ terminals: { t5: oldWorker, t1: { address: 't1', state: 'live' } }, screen: addDirScreen('/data/d'), cmdline: ['claude', '--add-dir', '/data/d', 'Say hi in one line.'] });
+    const r = await relay(job(), f.deps);
+    assert.deepEqual(r, { ok: true, detail: 'restarted in t99; answered the add-dir prompt for /data/d' });
+    const keys = f.calls.filter((c) => c[1] === 'keys');
+    assert.deepEqual(keys, [['hc', 'keys', 't99', 'down', 'enter']]);
+    const run = f.calls.find((c) => c[1] === 'run')!;
+    assert.deepEqual(run.slice(run.indexOf('--') + 4), [CONTINUE_PROMPT.restart, '--add-dir', '/data/d'], 'the swallowed prompt is not passed as a directory');
+    assert.ok(f.calls.some((c) => c[1] === 'kill' && c[2] === 't5'));
+    const send = f.calls.find((c) => c[1] === 'send')!;
+    assert.equal(send[2], 't1');
+    assert.match(send[3] ?? '', /The relay answered its add-dir prompt for \/data\/d\.$/, 'the parent learns the prompt was answered');
+  });
+
+  test('add-dir prompt naming another directory: no keys, the old terminal kept', async () => {
+    const f = fake({ terminals: { t5: oldWorker, t1: { address: 't1', state: 'live' } }, screen: addDirScreen('/home/u/other'), cmdline: ['claude', '--add-dir', '/data/d'] });
+    const r = await relay(job(), f.deps);
+    assert.equal(r.ok === false && r.rule, 'relay-not-live');
+    assert.match(r.ok === false ? r.reason : '', /left the add-dir prompt for \/home\/u\/other unanswered/);
+    assert.ok(!f.calls.some((c) => c[1] === 'keys'));
+    assert.ok(!f.calls.some((c) => c[1] === 'kill'));
+  });
+
+  test('a different blocking prompt: no keys', async () => {
+    const f = fake({ terminals: { t5: oldWorker, t1: { address: 't1', state: 'live' } }, screen: folderTrustScreen, cmdline: ['claude', '--add-dir', '/data/d'] });
+    const r = await relay(job(), f.deps);
+    assert.equal(r.ok === false && r.rule, 'relay-not-live');
+    assert.ok(!f.calls.some((c) => c[1] === 'keys'));
+  });
+
+  test('no kept --add-dir: the screen is never read', async () => {
+    const f = fake({ terminals: { t5: oldWorker, t1: { address: 't1', state: 'live' } } });
+    await relay(job(), f.deps);
+    assert.ok(!f.calls.some((c) => c[1] === 'read'));
   });
 
   test('a throwing dependency is an internal error, never an exception', async () => {
