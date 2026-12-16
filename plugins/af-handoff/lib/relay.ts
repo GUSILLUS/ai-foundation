@@ -6,7 +6,8 @@
  * | -------- | ------------------------------------------------------------------------------------------- | ---------------------------- |
  * | herdr    | `hc get` the old terminal → `hc run --bg --keep --rm --json` with its cwd, labels, parent,   | the same `hc run`, the old   |
  * |          | running `env AF_HANDOFF_FILE=<file> claude <kept flags> "<prompt>"` → wait until its Claude  | terminal stays               |
- * |          | is up → `hc keep --off`, `hc kill`, `hc rm` the old one                                      |                              |
+ * |          | is up (answering its add-dir prompt for kept `--add-dir` directories only) → `hc keep --off`,|                              |
+ * |          | `hc kill`, `hc rm` the old one                                                              |                              |
  * | tmux     | type `/clear`, then the continue prompt, into the same pane                                 | a new window with the command|
  * | kitty    | the same through `kitty @ send-text`                                                        | a new tab with the command   |
  * | other    | one line: start a fresh session in the same folder                                         | the same line                |
@@ -15,7 +16,7 @@
  * herdr identity), so tests drive the whole sequence with a fake. Nothing here reads transcript content.
  */
 import { spawn } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -52,11 +53,22 @@ const BOOL_FLAGS = new Set(['--verbose', '--strict-mcp-config']);
 /** A restart must not widen what the session may do. */
 const BYPASS_MODES = new Set(['bypassPermissions']);
 
+/** Whether a path is an existing directory; relative paths resolve against the process's working folder. */
+export function isDirectory(p: string): boolean {
+  try {
+    return statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 /**
  * The §11 allow-list taken from a Claude command line (argv without the program). Everything else — unknown flags,
  * their values, positional prompts, `--dangerously-skip-permissions`, `--permission-mode bypassPermissions` — is dropped.
+ * `--add-dir` keeps only values that are existing directories (`isDir`): Claude's variadic parsing reads a prompt
+ * after `--add-dir` as one more directory (`--add-dir /d "Say hi"`), and that prompt must not travel as a directory.
  */
-export function keptFlags(args: string[]): string[] {
+export function keptFlags(args: string[], isDir: (p: string) => boolean = isDirectory): string[] {
   const out: string[] = [];
   let i = 0;
   /** The next argument when it is a value (not a flag), consumed. */
@@ -82,7 +94,8 @@ export function keptFlags(args: string[]): string[] {
     } else if (LIST_FLAGS.has(flag)) {
       const values = inline !== undefined ? [inline] : [];
       for (let v = inline === undefined ? value() : undefined; v !== undefined; v = value()) values.push(v);
-      if (values.length) out.push(flag, ...values);
+      const kept = flag === '--add-dir' ? values.filter((v) => isDir(v)) : values;
+      if (kept.length) out.push(flag, ...kept);
     }
   }
   return out;
@@ -123,9 +136,52 @@ export const CONTINUE_PROMPT = {
  * `env AF_HANDOFF_FILE=<file> <claude> "<prompt>" <kept flags>` — argv, no shell. The prompt comes before the flags:
  * list flags (`--add-dir <directories...>`) take every value after them, so a prompt after them would become a value.
  */
-export function sessionCommand(file: string, argv: string[] | undefined, mode: Mode): string[] {
+export function sessionCommand(file: string, argv: string[] | undefined, mode: Mode, isDir?: (p: string) => boolean): string[] {
   const { program, args } = claudeProgram(argv ?? []);
-  return ['env', `AF_HANDOFF_FILE=${file}`, ...program, CONTINUE_PROMPT[mode], ...keptFlags(args)];
+  return ['env', `AF_HANDOFF_FILE=${file}`, ...program, CONTINUE_PROMPT[mode], ...keptFlags(args, isDir)];
+}
+
+/** The `--add-dir` values of kept flags (as `keptFlags` writes them: a flag, then its values up to the next flag). */
+export function addDirValues(flags: string[]): string[] {
+  const out: string[] = [];
+  let inside = false;
+  for (const a of flags) {
+    if (a.startsWith('--')) inside = a === '--add-dir';
+    else if (inside) out.push(a);
+  }
+  return out;
+}
+
+export const ADD_DIR_HEADER = 'Adding a new directory:';
+export const ADD_DIR_YES = 'Yes, add it';
+
+/**
+ * Claude's per-session `--add-dir` trust prompt on this screen: the directory it names and, when that directory is one
+ * of `allowed` (relative ones resolve against `cwd`), the keys that answer "Yes, add it". The cursor (`❯`) starts on
+ * "No, exit"; the keys move it to the "Yes" option by position, then press enter. Undefined when the screen does not
+ * show the prompt; no keys when the directory is not allowed or the options are not recognised (no cursor yet).
+ * Claude asks once per directory, so the relay answers one screen at a time.
+ */
+export function addDirPrompt(screen: string, allowed: string[], cwd: string): { dir: string; allowed: boolean; keys?: string[] } | undefined {
+  const lines = screen.split(/\r?\n/);
+  const head = lines.findIndex((l) => l.trim() === ADD_DIR_HEADER);
+  if (head < 0) return undefined;
+  // The directory: the first block of non-empty lines after the header (a long path may wrap over several lines).
+  let i = head + 1;
+  while (i < lines.length && lines[i]?.trim() === '') i++;
+  const parts: string[] = [];
+  for (; i < lines.length && lines[i]?.trim() !== ''; i++) parts.push(lines[i]?.trim() ?? '');
+  const dir = parts.join('');
+  if (!dir) return undefined;
+  if (!allowed.some((a) => path.resolve(cwd, a) === path.resolve(cwd, dir))) return { dir, allowed: false };
+  const yes = lines.findIndex((l, n) => n > head && l.includes(ADD_DIR_YES));
+  if (yes < 0) return { dir, allowed: true };
+  const from = Math.max(head + 1, yes - 3);
+  const cur = lines.slice(from, yes + 4).findIndex((l) => /^\s*❯/.test(l));
+  if (cur < 0) return { dir, allowed: true };
+  const offset = from + cur - yes;
+  const move = offset < 0 ? Array<string>(-offset).fill('down') : Array<string>(offset).fill('up');
+  return { dir, allowed: true, keys: [...move, 'enter'] };
 }
 
 // ---------- herdr ----------
@@ -297,6 +353,8 @@ export interface RelayDeps {
   now: () => number;
   env: NodeJS.ProcessEnv;
   cmdline: (pid: number) => string[] | undefined;
+  /** Whether a kept `--add-dir` value is an existing directory; default: the file system, relative to the old cwd. */
+  isDir?: (p: string) => boolean;
 }
 
 export type RelayResult = { ok: true; detail: string } | { ok: false; rule: string; reason: string };
@@ -340,13 +398,19 @@ async function herdr(job: Job, d: RelayDeps): Promise<RelayResult> {
   if (!old) return { ok: false, rule: 'relay-hc-get', reason: `herdr did not describe terminal ${job.terminal}` };
   const parentLive = old.parent ? parseTerminal(parse(d.run('hc', ['get', old.parent, '--json'])))?.state === 'live' : false;
   const plan = decideParent(old, parentLive, old.parent && !parentLive ? findLead(old, d.run) : undefined);
-  const command = sessionCommand(job.file, d.cmdline(job.owner), job.mode);
+  const base = old.cwd ?? job.cwd;
+  const command = sessionCommand(job.file, d.cmdline(job.owner), job.mode, d.isDir ?? ((p) => isDirectory(path.resolve(base, p))));
+  // The old session already accepted these directories: only they may be answered "yes" on the new one.
+  const dirs = addDirValues(command);
   const started = parseTerminal(parse(d.run('hc', herdrRunArgs({ old: { ...old, cwd: old.cwd ?? job.cwd }, mode: job.mode, parent: plan, command, focus: job.focus }), { timeoutMs: 30_000 })));
   if (!started) return { ok: false, rule: 'relay-hc-run', reason: 'hc run did not start the new terminal' };
 
   // The new terminal is live at once; wait until its Claude reports itself.
+  // Claude asks once per --add-dir directory before it comes up; a prompt naming a kept directory is answered once.
   const deadline = d.now() + LIVE_WAIT_MS;
   let up = false;
+  const answered: string[] = [];
+  let refused: string | undefined;
   while (d.now() < deadline) {
     const t = parseTerminal(parse(d.run('hc', ['get', started.address, '--json'])));
     if (t && t.state !== 'live') return { ok: false, rule: 'relay-new-ended', reason: `new terminal ${started.address} ended before its Claude came up; ${old.address} kept` };
@@ -354,33 +418,43 @@ async function herdr(job: Job, d: RelayDeps): Promise<RelayResult> {
       up = true;
       break;
     }
+    if (dirs.length) {
+      const screen = d.run('hc', ['read', started.address], { timeoutMs: 10_000 });
+      const prompt = screen.ok ? addDirPrompt(screen.stdout, dirs, base) : undefined;
+      if (prompt && !prompt.allowed) refused = prompt.dir;
+      if (prompt?.keys && !answered.includes(prompt.dir) && d.run('hc', ['keys', started.address, ...prompt.keys], { timeoutMs: 10_000 }).ok) answered.push(prompt.dir);
+    }
     await d.sleep(1000);
   }
-  if (!up) return { ok: false, rule: 'relay-not-live', reason: `new terminal ${started.address} did not bring Claude up in ${LIVE_WAIT_MS / 1000}s; ${old.address} kept` };
+  const note = `${answered.length ? `; answered the add-dir prompt for ${answered.join(', ')}` : ''}${refused ? `; left the add-dir prompt for ${refused} unanswered: not a kept --add-dir` : ''}`;
+  if (!up) return { ok: false, rule: 'relay-not-live', reason: `new terminal ${started.address} did not bring Claude up in ${LIVE_WAIT_MS / 1000}s; ${old.address} kept${note}` };
   const parentNote = plan.kind === 'lead' ? `, now a worker of lead ${plan.parent}` : plan.kind === 'orphan' ? ', a parentless worker' : '';
   const tell = (text: string) => {
     if (plan.kind === 'same' || plan.kind === 'lead') d.run('hc', parentMessageArgs(plan.parent, text));
   };
   if (job.mode === 'fork') {
-    tell(forkMessage(old, started));
-    return { ok: true, detail: `fork started in ${started.address}${parentNote}` };
+    tell(forkMessage(old, started, answered));
+    return { ok: true, detail: `fork started in ${started.address}${parentNote}${note}` };
   }
 
   const failed = closeSteps(old.address).filter((a) => !d.run('hc', a).ok && a[0] !== 'rm'); // --rm may have removed it already
-  tell(restartMessage(old, started));
+  tell(restartMessage(old, started, answered));
   if (failed.length) return { ok: false, rule: 'relay-close-old', reason: `new session in ${started.address}, but closing ${old.address} failed at hc ${failed[0]?.[0] ?? '?'}` };
-  return { ok: true, detail: `restarted in ${started.address}${parentNote}` };
+  return { ok: true, detail: `restarted in ${started.address}${parentNote}${note}` };
 }
 
 const label = (t: Terminal) => (t.name ? `${t.name} (${t.address})` : t.address);
 
 /** The one line a parent lead gets, so it can update its ledger. */
-export function restartMessage(old: Terminal, started: Terminal): string {
-  return `af-handoff relay: worker ${label(old)} restarted from its handoff as ${label(started)}; address it by the new name.`;
+/** The add-dir prompts the relay answered, for the parent's line: the only trace of them after a success. */
+const answeredNote = (answered: string[]) => (answered.length ? ` The relay answered its add-dir prompt for ${answered.join(', ')}.` : '');
+
+export function restartMessage(old: Terminal, started: Terminal, answered: string[] = []): string {
+  return `af-handoff relay: worker ${label(old)} restarted from its handoff as ${label(started)}; address it by the new name.${answeredNote(answered)}`;
 }
 
-export function forkMessage(old: Terminal, started: Terminal): string {
-  return `af-handoff relay: worker ${label(old)} forked a second session ${label(started)} from a handoff; the first keeps running.`;
+export function forkMessage(old: Terminal, started: Terminal, answered: string[] = []): string {
+  return `af-handoff relay: worker ${label(old)} forked a second session ${label(started)} from a handoff; the first keeps running.${answeredNote(answered)}`;
 }
 
 export function parentMessageArgs(parent: string, text: string): string[] {
