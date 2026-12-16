@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
-import { closeWorker, removeWorker, transcriptDir, transcriptVerdict, fromAgent, hcInner, isReviewPassed, worktreeOf } from '../lib/worker-close.ts';
+import { closeWorker, removeWorker, RELAY_RESTART_PROMPT, transcriptDir, transcriptVerdict, fromAgent, hcInner, isReviewPassed, worktreeOf } from '../lib/worker-close.ts';
 import { runTool } from '../lib/shared/hook-runtime.ts';
 import type { Run } from '../lib/worker.ts';
 
@@ -136,6 +136,50 @@ describe('transcriptVerdict', () => {
   test('refuses when Claude was started again after it', () => {
     const v = transcriptVerdict(transcripts({ a: passed, b: [{ role: 'user', text: 'hi', at: T(20) }] }));
     assert.match((v as { reason: string }).reason, /started again/);
+  });
+  describe('a relay restart after it', () => {
+    const CLEAR = '<command-name>/clear</command-name>\n            <command-message>clear</command-message>\n            <command-args></command-args>';
+    const restart = (extra: Line[] = [], at = 20): Line[] => [
+      { role: 'user', text: '<x>', at: T(at), meta: true },
+      { role: 'user', text: RELAY_RESTART_PROMPT, at: T(at) },
+      { role: 'assistant', at: T(at + 1) },
+      ...extra,
+    ];
+    const moved: Line = { role: 'user', text: '<hc from="t1m">The lead moved: report to t2.</hc>', at: T(25) };
+    test('with only the restart prompt and agent messages closes (herdr: a new terminal <name>-rN)', () => {
+      assert.deepEqual(transcriptVerdict(transcripts({ a: passed, b: restart([moved, { role: 'tool', at: T(26) }]) })), { ok: true });
+    });
+    test('after /clear in the same pane closes (tmux, kitty)', () => {
+      assert.deepEqual(transcriptVerdict(transcripts({ a: passed, b: [{ role: 'user', text: CLEAR, at: T(20) }, ...restart()] })), { ok: true });
+    });
+    test('restarted twice closes', () => {
+      assert.deepEqual(transcriptVerdict(transcripts({ a: passed, b: restart([], 20), c: restart([moved], 22) })), { ok: true });
+    });
+    test('with a prompt typed by a person refuses and names it', () => {
+      const v = transcriptVerdict(transcripts({ a: passed, b: restart([{ role: 'user', text: 'also fix X', at: T(25) }, { role: 'queued', text: 'and Y', at: T(26) }]) }));
+      assert.deepEqual(v, { ok: false, reason: 'Claude was started again in it after "Review passed" and 2 message(s) went into the new session (typed by a person)' });
+    });
+    test('a queued prompt that later also shows up as a user prompt counts once', () => {
+      const v = transcriptVerdict(transcripts({ a: passed, b: restart([{ role: 'queued', text: 'also fix X', at: T(25) }, { role: 'user', text: 'also fix X', at: T(26) }]) }));
+      assert.match((v as { reason: string }).reason, /and 1 message\(s\) went into the new session/);
+    });
+    test('/clear with arguments is a typed prompt', () => {
+      const v = transcriptVerdict(transcripts({ a: passed, b: [{ role: 'user', text: CLEAR.replace('<command-args></command-args>', '<command-args>x</command-args>'), at: T(20) }, ...restart()] }));
+      assert.equal(v.ok, false);
+    });
+    test('a new session with no prompt at all refuses', () => {
+      const v = transcriptVerdict(transcripts({ a: passed, b: [{ role: 'user', text: '<x>', at: T(20), meta: true }, { role: 'assistant', at: T(21) }] }));
+      assert.deepEqual(v, { ok: false, reason: 'Claude was started again in it after "Review passed"' });
+    });
+    test('a fork refuses: it is another worker', () => {
+      const fork = 'This is a forked session. Continue the focus named in the handoff loaded at session start: begin with its next step. The session that forked you keeps running; do not touch its work.';
+      const v = transcriptVerdict(transcripts({ a: passed, b: [{ role: 'user', text: fork, at: T(20) }] }));
+      assert.match((v as { reason: string }).reason, /started again/);
+    });
+    test('the restart prompt is relay.ts CONTINUE_PROMPT.restart', () => {
+      const relay = readFileSync(path.join(import.meta.dirname, '../../af-handoff/lib/relay.ts'), 'utf8');
+      assert.ok(relay.includes(`restart: '${RELAY_RESTART_PROMPT}',`));
+    });
   });
   test('an older session in the same folder does not matter', () => {
     assert.deepEqual(transcriptVerdict(transcripts({ a: passed, old: [{ role: 'user', text: 'x', at: T(-30) }] })), { ok: true });

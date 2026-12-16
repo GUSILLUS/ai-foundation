@@ -14,6 +14,10 @@ import { mainCheckout, type Run } from './worker.ts';
  * an agent message whose first hc message starts with "Review passed" anchors (the worker template's own first
  * message mentions the words); a prompt that is not an agent message after the anchor means a person typed into it.
  * A prompt sent while Claude was busy may reach the transcript only as a queued command; it counts the same way.
+ *
+ * The af-handoff relay may restart the worker after "Review passed": a new session in the same folder that opens with
+ * its fixed restart prompt (after `/clear` in tmux and kitty). Such a session with no other prompt typed by a person
+ * does not block the close; any other newer session does.
  */
 
 export const REVIEW_PASSED = 'Review passed';
@@ -110,6 +114,40 @@ function queuedText(e: Entry): string | undefined {
   return a.type === 'queued_command' && a.isMeta !== true ? contentText(a.prompt) : undefined;
 }
 
+/**
+ * The relay's restart prompt — a copy of `CONTINUE_PROMPT.restart` in plugins/af-handoff/lib/relay.ts (core depends on
+ * nothing, so it cannot import it); a test reads relay.ts to keep the two in step. The fork prompt is not accepted: a
+ * fork is another worker.
+ */
+export const RELAY_RESTART_PROMPT = 'Continue the work from the handoff loaded at session start: begin with its next step.';
+/** The `/clear` without arguments the relay types before its restart prompt in tmux and kitty. */
+const CLEAR_COMMAND = /^<command-name>\/clear<\/command-name>\s*<command-message>clear<\/command-message>\s*<command-args><\/command-args>\s*$/;
+
+/**
+ * Prompts typed by a person among `list`: neither an agent message nor one that `skip` accepts. A queued prompt that
+ * later also shows up as a user entry is one prompt, not two.
+ */
+function typedPrompts(list: Entry[], skip: (text: string) => boolean = () => false): number {
+  const queued: string[] = [];
+  let typed = 0;
+  for (const e of list) {
+    const q = queuedText(e);
+    if (q !== undefined) {
+      if (!fromAgent(q) && !skip(q)) {
+        typed++;
+        queued.push(q);
+      }
+      continue;
+    }
+    const t = promptText(e);
+    if (t === undefined || fromAgent(t) || skip(t)) continue;
+    const i = queued.indexOf(t);
+    if (i >= 0) queued.splice(i, 1);
+    else typed++;
+  }
+  return typed;
+}
+
 function entries(file: string): Entry[] {
   const out: Entry[] = [];
   for (const line of readFileSync(file, 'utf8').split(/\r?\n/)) {
@@ -127,7 +165,8 @@ export type TranscriptVerdict = { ok: true } | { ok: false; reason: string };
 
 /**
  * Whether the Claude that worked in `cwd` may be closed: its last "Review passed" from an agent is followed by no
- * prompt a person typed, and no newer session started there after it. Only counts and timestamps are used, never the text itself.
+ * prompt a person typed, and no newer session started there after it other than a relay restart with no prompt typed
+ * by a person. Only counts, timestamps and the relay's fixed prompts are compared; no text is printed or kept.
  */
 export function transcriptVerdict(dir: string): TranscriptVerdict {
   let files: { file: string; first: number; list: Entry[] }[];
@@ -157,26 +196,15 @@ export function transcriptVerdict(dir: string): TranscriptVerdict {
   if (!anchor) return { ok: false, reason: `no "${REVIEW_PASSED}" message reached it; close it by hand (\`hc kill\`) if it is abandoned` };
   const a = anchor;
   const own = files.find((f) => f.file === a.file)!;
-  // A queued prompt that later also shows up as a user entry is one prompt, not two.
-  const queued: string[] = [];
-  let later = 0;
-  for (const e of own.list.slice(a.index + 1)) {
-    const q = queuedText(e);
-    if (q !== undefined) {
-      if (!fromAgent(q)) {
-        later++;
-        queued.push(q);
-      }
-      continue;
-    }
-    const t = promptText(e);
-    if (t === undefined || fromAgent(t)) continue;
-    const i = queued.indexOf(t);
-    if (i >= 0) queued.splice(i, 1);
-    else later++;
-  }
+  const later = typedPrompts(own.list.slice(a.index + 1));
   if (later > 0) return { ok: false, reason: `${later} message(s) went into it after "${REVIEW_PASSED}" (typed by a person)` };
-  if (files.some((f) => f.file !== a.file && f.first > a.at)) return { ok: false, reason: `Claude was started again in it after "${REVIEW_PASSED}"` };
+  const restarted = `Claude was started again in it after "${REVIEW_PASSED}"`;
+  const relay = (t: string) => t.trim() === RELAY_RESTART_PROMPT || CLEAR_COMMAND.test(t);
+  for (const f of files.filter((f) => f.file !== a.file && f.first > a.at)) {
+    if (!f.list.some((e) => (promptText(e) ?? queuedText(e))?.trim() === RELAY_RESTART_PROMPT)) return { ok: false, reason: restarted };
+    const typed = typedPrompts(f.list, relay);
+    if (typed > 0) return { ok: false, reason: `${restarted} and ${typed} message(s) went into the new session (typed by a person)` };
+  }
   return { ok: true };
 }
 
