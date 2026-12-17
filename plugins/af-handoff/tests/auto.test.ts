@@ -3,7 +3,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSyn
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, test } from 'node:test';
-import { CLAIM_WINDOW_MS, GC_DAYS, HANDOFF_NOTICES, check, claim, forkPath, gc, handoffPath, isForkFile, ownerPid, places, readUsage, register, restoreHandoff, stop, titleSlug, type StartRelay } from '../lib/auto.ts';
+import { CLAIM_WINDOW_MS, GC_DAYS, HANDOFF_NOTICES, RESTORED_MIN_WORK_TOKENS, check, claim, forkPath, gc, handoffAt, handoffPath, isForkFile, ownerPid, places, readUsage, register, restoreHandoff, stop, titleSlug, type StartRelay } from '../lib/auto.ts';
 import type { Job } from '../lib/relay.ts';
 import type { HookInput, HookOutcome } from '../lib/shared/hook-runtime.ts';
 import type { Notice } from '../lib/shared/notify.ts';
@@ -168,6 +168,38 @@ describe('relay at the stop gate (handoff.restart)', () => {
     const o = text(stop(input('Stop'), env, () => 'sent', start));
     assert.ok(o.includes(`fresh Claude session in ${repo}`));
     assert.equal(jobs.length, 0);
+  });
+
+  test('a relayed session over warnTokens after two turns of re-reading does not relay again (the 2026-12-17 loop)', () => {
+    // The user's config then: warn 80k, restart on. A relayed session starts at ~47k and is at ~91k two minutes later.
+    mkdirSync(path.join(env.AF_DATA_DIR!, 'config'), { recursive: true });
+    writeFileSync(path.join(env.AF_DATA_DIR!, 'config', 'harness.json'), JSON.stringify({ handoff: { restart: true, warnTokens: 80_000 } }));
+    const p = places(repo, env);
+    mkdirSync(p.handoffs, { recursive: true });
+    const pinned = path.join(p.handoffs, 'old-work-99999999.md');
+    writeFileSync(pinned, '# Handoff\n');
+    const next = { session_id: 'fedcba98-7654', transcript_path: path.join(tmp, 'relayed.jsonl') };
+    const e = { ...env, HC_TERMINAL_ID: 't6', AF_HANDOFF_FILE: pinned };
+    assert.match(text(restoreHandoff(input('SessionStart', { source: 'startup', ...next }), e)), /Continuing from a handoff/);
+    writeFileSync(next.transcript_path, `${asst(47_000)}\n${asst(61_000)}\n${asst(91_000)}\n`);
+    assert.equal(check(input('PostToolUse', next), e, () => 'sent').kind, 'pass', 'no handoff note yet');
+    assert.equal(stop(input('Stop', next), e, () => 'sent', start).kind, 'pass', 'the gate lets the fresh session stop');
+    assert.equal(jobs.length, 0, 'no relay');
+
+    // After real work (start + RESTORED_MIN_WORK_TOKENS) the gate asks for the handoff as usual.
+    appendFileSync(next.transcript_path, `${asst(47_000 + RESTORED_MIN_WORK_TOKENS)}\n`);
+    const o = stop(input('Stop', next), e, () => 'sent', start);
+    assert.equal(o.kind, 'block');
+    assert.match(text(o), /107k context tokens \(handoff at 107k\)/);
+  });
+
+  test('handoffAt: warnTokens unless restored; restored waits for real work, capped at strongTokens', () => {
+    const cfg = { warnTokens: 150_000, strongTokens: 230_000 };
+    assert.equal(handoffAt(cfg, { offset: 0, context: 0, tools: 0, start: 47_000 }), 150_000);
+    assert.equal(handoffAt(cfg, { offset: 0, context: 0, tools: 0, start: 47_000, restored: true }), 150_000, 'the default leaves enough room');
+    assert.equal(handoffAt({ ...cfg, warnTokens: 80_000 }, { offset: 0, context: 0, tools: 0, start: 47_000, restored: true }), 107_000);
+    assert.equal(handoffAt(cfg, { offset: 0, context: 0, tools: 0, start: 200_000, restored: true }), 230_000);
+    assert.equal(handoffAt({ ...cfg, warnTokens: 80_000 }, { offset: 0, context: 0, tools: 0, restored: true }), 80_000, 'no measurement yet');
   });
 
   test('a relay that cannot start degrades, never blocks', () => {
