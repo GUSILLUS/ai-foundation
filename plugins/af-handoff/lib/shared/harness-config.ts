@@ -37,6 +37,12 @@ export interface HarnessConfig {
   worker: {
     /** Program line of the herdr `worker` template that `setup` writes (`claude`; `claude --plugin-dir <repo>/plugins` before a release). */
     command: string;
+    /**
+     * Git-ignored files `worker.ts start` copies from the main checkout into a worker's worktree when the main checkout
+     * has no `.worktreeinclude` (gitignore syntax, so `.env` matches at any depth). A list from the file replaces this one;
+     * `[]` copies nothing.
+     */
+    include: string[];
   };
   roles: {
     /** Read-only lookup helper started by the lead (`worker.ts scout`); `setup` writes `<worker.command> --model <model>` into its template. ADR 0008 T12: smallest tier. */
@@ -125,7 +131,7 @@ export const DEFAULT_CONFIG: HarnessConfig = {
     agentInHerdr: false,
   },
   review: { gate: true, verifyModel: 'haiku', verifyBudgetUsd: 0.5 },
-  worker: { command: 'claude' },
+  worker: { command: 'claude', include: ['.env', '.env.*'] },
   roles: { scout: { model: 'haiku' } },
   latency: { hotMs: 50, otherMs: 200 },
   events: { maxBytes: 1_048_576 },
@@ -156,6 +162,8 @@ function merge<T>(def: T, raw: unknown): T {
   }
   if (Array.isArray(def)) {
     if (!Array.isArray(raw)) return def;
+    // A list of patterns (`worker.include`) is replaced as a whole: the file says exactly which patterns apply.
+    if (def.every((x) => typeof x === 'string')) return (raw.every((x) => typeof x === 'string' && x.trim() !== '') ? raw : def) as T;
     const ok = raw.every((x) => Array.isArray(x) && x.length > 0 && x.every((w) => typeof w === 'string' && w !== ''));
     if (!ok) return def;
     // Lists from the file extend the shipped ones: a config cannot drop a default by accident (exceptions go in `…Allow`).

@@ -1,6 +1,6 @@
-import { existsSync, realpathSync, statSync } from 'node:fs';
+import { constants, copyFileSync, existsSync, mkdirSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { expandHome } from './shared/harness-config.ts';
+import { DEFAULT_CONFIG, expandHome } from './shared/harness-config.ts';
 import { worktreeOf } from './worker-close.ts';
 
 /**
@@ -98,10 +98,23 @@ export interface StartOptions {
    * swallows that message, so after answering the prompt it is sent again. Missing → the task line alone.
    */
   standingPrompt?: string;
+  /** Config `worker.include`: patterns for git-ignored files to copy when the main checkout has no `.worktreeinclude`. */
+  include?: string[];
 }
 
 export type StartResult =
-  | { ok: true; piece: Piece; terminal: string; cwd: string; brief: string; worktree: 'created' | 'reused'; trust: 'answered' | 'not-asked'; notes: string[] }
+  | {
+      ok: true;
+      piece: Piece;
+      terminal: string;
+      cwd: string;
+      brief: string;
+      worktree: 'created' | 'reused';
+      trust: 'answered' | 'not-asked';
+      /** Git-ignored files copied from the main checkout, relative paths. */
+      copied: string[];
+      notes: string[];
+    }
   | { ok: false; reason: string };
 
 const json = (r: ReturnType<Run>): unknown => {
@@ -175,6 +188,79 @@ function answerTrust(name: string, task: string, standingPrompt: string | undefi
   return trust;
 }
 
+export type CopyFile = (src: string, dest: string) => void;
+
+/** Copies one file; refuses to overwrite (a file that appeared meanwhile stays). Follows a symlink: the copy is a file. */
+const copyNew: CopyFile = (src, dest) => {
+  mkdirSync(path.dirname(dest), { recursive: true });
+  copyFileSync(src, dest, constants.COPYFILE_EXCL);
+};
+
+/** Pathspec arguments per `git ls-files` call: well under the Windows command-line limit. */
+const ARG_CHARS = 8_000;
+
+/**
+ * Git-ignored files of the main checkout that a worktree needs (`.env`): Claude Code's `.worktreeinclude` convention
+ * (gitignore syntax, ADR 0001). Patterns come from `<root>/.worktreeinclude` when it exists, else from `include`
+ * (config `worker.include`). Candidates are the ignored files git lists with `--directory`, so an ignored folder
+ * (`node_modules/`) is one entry and is never walked or copied; tracked and non-ignored files are never candidates.
+ * Each candidate that matches the patterns and is missing in the worktree is copied; an existing file is never
+ * overwritten. Only names are handled here, never content. Anything that fails becomes a note.
+ */
+export function copyIgnored(
+  root: string,
+  worktree: string,
+  include: readonly string[],
+  run: Run,
+  notes: string[],
+  copy: CopyFile = copyNew,
+): string[] {
+  const own = path.join(root, '.worktreeinclude');
+  const fromFile = existsSync(own);
+  const patterns = fromFile ? [`--exclude-from=${own}`] : include.flatMap((x) => ['-x', x]);
+  if (!patterns.length) return [];
+  const ignored = run('git', ['-C', root, 'ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory'], { timeoutMs: 30_000 });
+  if (!ignored.ok) {
+    notes.push('ignored files were not copied: git could not list them');
+    return [];
+  }
+  const files = ignored.stdout.split('\0').filter((f) => f && !f.endsWith('/'));
+  // The same listing with only the patterns, limited to the candidates (literal pathspecs), keeps those that match.
+  const matched: string[] = [];
+  const batches: string[][] = [];
+  let size = ARG_CHARS;
+  for (const f of files) {
+    if (size + f.length > ARG_CHARS) {
+      batches.push([]);
+      size = 0;
+    }
+    batches.at(-1)!.push(f);
+    size += f.length + 1;
+  }
+  for (const batch of batches) {
+    const m = run('git', ['--literal-pathspecs', '-C', root, 'ls-files', '-z', '--others', '--ignored', ...patterns, '--', ...batch], { timeoutMs: 30_000 });
+    if (!m.ok) {
+      notes.push(`ignored files were not copied: git could not match them against ${fromFile ? '.worktreeinclude' : 'worker.include'}`);
+      return [];
+    }
+    matched.push(...m.stdout.split('\0').filter(Boolean));
+  }
+  const copied: string[] = [];
+  const failed: string[] = [];
+  for (const rel of matched) {
+    const dest = path.join(worktree, rel);
+    if (existsSync(dest)) continue;
+    try {
+      copy(path.join(root, rel), dest);
+      copied.push(rel);
+    } catch {
+      failed.push(rel);
+    }
+  }
+  if (failed.length) notes.push(`could not copy ignored files: ${failed.join(', ')}`);
+  return copied;
+}
+
 export function startWorker(o: StartOptions, run: Run): StartResult {
   if (!(TYPES as readonly string[]).includes(o.type)) return { ok: false, reason: `type "${o.type}": use one of ${TYPES.join(', ')}` };
   const bad = nameProblem(o.name);
@@ -214,6 +300,14 @@ export function startWorker(o: StartOptions, run: Run): StartResult {
   } else if (!run('git', ['-C', root, 'worktree', 'add', '-b', p.branch, p.worktree], { timeoutMs: 60_000 }).ok)
     return { ok: false, reason: `git worktree add -b ${p.branch} ${p.worktree} failed` };
 
+  // Before `hc run`: the worker's Claude starts with `.env` and the like in place. Never fails the start (principle 6).
+  let copied: string[] = [];
+  try {
+    copied = copyIgnored(root, p.worktree, o.include ?? DEFAULT_CONFIG.worker.include, run, notes);
+  } catch {
+    notes.push('ignored files were not copied: unexpected error');
+  }
+
   // Same subfolder as the lead, when the worktree has it.
   const top = run('git', ['-C', o.cwd, 'rev-parse', '--show-toplevel']);
   const rel = top.ok ? path.relative(top.stdout.trim(), o.cwd) : '';
@@ -250,7 +344,7 @@ export function startWorker(o: StartOptions, run: Run): StartResult {
   }
 
   const trust = answerTrust(p.name, task, o.standingPrompt, notes, run);
-  return { ok: true, piece: p, terminal, cwd, brief, worktree: reused ? 'reused' : 'created', trust, notes };
+  return { ok: true, piece: p, terminal, cwd, brief, worktree: reused ? 'reused' : 'created', trust, copied, notes };
 }
 
 export function formatStart(r: StartResult): string {
@@ -263,6 +357,7 @@ export function formatStart(r: StartResult): string {
     `- brief: ${r.brief}`,
     `- herdr: space ${p.space}, tab ${p.tab}`,
     `- trust prompt: ${r.trust === 'answered' ? 'answered' : 'not asked'}`,
+    ...(r.copied.length ? [`- copied ignored files: ${r.copied.join(', ')}`] : []),
     ...r.notes.map((n) => `- note: ${n}`),
     `Wait for its report with \`hc wait --children any\`.`,
   ];

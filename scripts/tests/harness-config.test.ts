@@ -72,3 +72,11 @@ test('notify: valid values override; invalid ones and unknown keys fall back to 
   assert.equal(c.notify.sound, true);
   assert.deepEqual(loadHarnessConfig(withFile(JSON.stringify({ notify: 'on' }))).notify, DEFAULT_CONFIG.notify);
 });
+
+test('worker.include — .env patterns by default; a list from the file replaces it, [] allowed, a malformed one keeps the default', () => {
+  assert.deepEqual(DEFAULT_CONFIG.worker.include, ['.env', '.env.*']);
+  assert.deepEqual(loadHarnessConfig(withFile(JSON.stringify({ worker: { include: ['*.key', 'config/local.json'] } }))).worker.include, ['*.key', 'config/local.json']);
+  assert.deepEqual(loadHarnessConfig(withFile(JSON.stringify({ worker: { include: [] } }))).worker.include, []);
+  for (const bad of [['.env', 3], ['.env', ' '], '.env'])
+    assert.deepEqual(loadHarnessConfig(withFile(JSON.stringify({ worker: { include: bad } }))).worker.include, DEFAULT_CONFIG.worker.include);
+});

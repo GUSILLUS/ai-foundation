@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { applyRoles, checkRoles, renderRole, roleCommands, ROLES, templatesDir } from '../lib/roles.ts';
 import { runTool } from '../lib/shared/hook-runtime.ts';
-import { formatScout, formatStart, mainCheckout, nameProblem, piece, type Run, startScout, startWorker, templateBody, trustKeys } from '../lib/worker.ts';
+import { copyIgnored, formatScout, formatStart, mainCheckout, nameProblem, piece, type Run, startScout, startWorker, templateBody, trustKeys } from '../lib/worker.ts';
 import { DEFAULT_CONFIG } from '../lib/shared/harness-config.ts';
 
 const tmp = realpathSync(mkdtempSync(path.join(tmpdir(), 'af-worker-')));
@@ -296,6 +296,101 @@ describe('start on a closed piece', () => {
   });
 });
 
+describe('ignored files copied into the worktree', () => {
+  /** Synthetic local files in the main checkout: a `.gitignore`, the given files, the given tracked ones committed. */
+  function local(s: ReturnType<typeof setup>, gitignore: string, files: string[], tracked: string[] = []) {
+    writeFileSync(path.join(s.root, '.gitignore'), gitignore);
+    for (const f of [...files, ...tracked]) {
+      mkdirSync(path.dirname(path.join(s.root, f)), { recursive: true });
+      writeFileSync(path.join(s.root, f), 'SYNTHETIC=1\n');
+    }
+    const git = (...a: string[]) => execFileSync('git', ['-C', s.root, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', ...a]);
+    git('add', '.gitignore');
+    if (tracked.length) git('add', '-f', ...tracked);
+    git('commit', '-q', '-m', 'local');
+  }
+  const start = (s: ReturnType<typeof setup>, name: string, extra: { include?: string[] } = {}, run: Run = s.run) =>
+    startWorker({ type: 'feat', name, brief: s.brief, cwd: s.root, lead: 't3', worktreeDir: s.worktreeDir, ...extra }, run);
+  const wtOf = (s: ReturnType<typeof setup>, name: string) => path.join(s.worktreeDir, 'shop', `feat-${name}`);
+
+  test('ignored and matching → copied at the same path; tracked, non-ignored and ignored-folder files are not', () => {
+    const s = setup();
+    local(s, '.env\n.env.local\nnode_modules/\n*.log\n', ['.env', 'api/.env.local', 'node_modules/pkg/.env', 'web/.env.test', 'debug.log'], ['.env.example']);
+    const r = start(s, 'copy');
+    assert.ok(r.ok, JSON.stringify(r));
+    const wt = wtOf(s, 'copy');
+    assert.deepEqual([...r.copied].sort(), ['.env', 'api/.env.local']);
+    assert.ok(existsSync(path.join(wt, '.env')));
+    assert.ok(existsSync(path.join(wt, 'api', '.env.local')));
+    assert.ok(!existsSync(path.join(wt, 'node_modules')), 'an ignored folder is neither walked nor copied');
+    assert.ok(!existsSync(path.join(wt, 'web', '.env.test')), 'matches the pattern but is not ignored');
+    assert.ok(!existsSync(path.join(wt, 'debug.log')), 'ignored but does not match');
+    assert.match(formatStart(r), /^- copied ignored files: (\.env, api\/\.env\.local|api\/\.env\.local, \.env)$/m);
+    // The copy happens before the worker's terminal starts.
+    assert.ok(s.calls.some((c) => c[0] === 'run'));
+  });
+
+  test('nothing to copy → no line', () => {
+    const s = setup();
+    const r = start(s, 'none');
+    assert.ok(r.ok);
+    assert.deepEqual(r.copied, []);
+    assert.doesNotMatch(formatStart(r), /copied/);
+  });
+
+  test('.worktreeinclude in the main checkout overrides the default', () => {
+    const s = setup();
+    local(s, '.env\nconfig/local.json\n', ['.env', 'config/local.json']);
+    writeFileSync(path.join(s.root, '.worktreeinclude'), '# local config only\nconfig/local.json\n');
+    const r = start(s, 'own');
+    assert.ok(r.ok, JSON.stringify(r));
+    assert.deepEqual(r.copied, ['config/local.json']);
+    assert.ok(!existsSync(path.join(wtOf(s, 'own'), '.env')));
+  });
+
+  test('worker.include from the config overrides the default', () => {
+    const s = setup();
+    local(s, '.env\n*.key\n', ['.env', 'certs/dev.key']);
+    const r = start(s, 'cfg', { include: ['*.key'] });
+    assert.ok(r.ok, JSON.stringify(r));
+    assert.deepEqual(r.copied, ['certs/dev.key']);
+    const none = start(s, 'cfg2', { include: [] });
+    assert.ok(none.ok);
+    assert.deepEqual(none.copied, []);
+  });
+
+  test('a reused worktree gets only missing files; an existing one is never overwritten', () => {
+    const s = setup({ terminals: () => [] });
+    local(s, '.env\n.env.*\n', ['.env', 'api/.env.dev']);
+    const wt = path.join(s.worktreeDir, 'shop', 'fix-again');
+    execFileSync('git', ['-C', s.root, 'worktree', 'add', '-q', '-b', 'fix/again', wt]);
+    writeFileSync(path.join(wt, '.env'), 'WORKER_OWN=1\n');
+    const r = startWorker({ type: 'fix', name: 'again', brief: s.brief, cwd: s.root, lead: 't3', worktreeDir: s.worktreeDir }, s.run);
+    assert.ok(r.ok, JSON.stringify(r));
+    assert.equal(r.worktree, 'reused');
+    assert.deepEqual(r.copied, ['api/.env.dev']);
+    assert.equal(readFileSync(path.join(wt, '.env'), 'utf8'), 'WORKER_OWN=1\n');
+  });
+
+  test('a failed copy is a note, not a failed start', () => {
+    const s = setup();
+    local(s, '.env\n', ['.env']);
+    const notes: string[] = [];
+    const copied = copyIgnored(s.root, path.join(s.base, 'elsewhere'), ['.env'], s.run, notes, () => {
+      throw new Error('EACCES');
+    });
+    assert.deepEqual(copied, []);
+    assert.deepEqual(notes, ['could not copy ignored files: .env']);
+
+    // git failing to list them: the worker still starts, with a note.
+    const run: Run = (cmd, args, o) => (cmd === 'git' && args.includes('ls-files') ? { ok: false } : s.run(cmd, args, o));
+    const r = start(s, 'fail', {}, run);
+    assert.ok(r.ok, JSON.stringify(r));
+    assert.deepEqual(r.copied, []);
+    assert.match(formatStart(r), /- note: ignored files were not copied: git could not list them/);
+  });
+});
+
 describe('role templates', () => {
   test('render fills the program line; a multi-line command falls back to claude', () => {
     assert.equal(renderRole('command: {{command}}', 'claude --plugin-dir /r/plugins'), 'command: claude --plugin-dir /r/plugins');
@@ -338,7 +433,7 @@ describe('role templates', () => {
 
   test('program per role: worker.command, scout adds roles.scout.model; a bad model falls back to haiku', () => {
     assert.deepEqual([...ROLES], ['worker', 'scout']);
-    const cfg = (command: string, model: string) => ({ worker: { command }, roles: { scout: { model } } });
+    const cfg = (command: string, model: string) => ({ worker: { command, include: [] }, roles: { scout: { model } } });
     assert.deepEqual(roleCommands(cfg('claude --plugin-dir /r/plugins', 'sonnet')), { worker: 'claude --plugin-dir /r/plugins', scout: 'claude --plugin-dir /r/plugins --model sonnet --disallowedTools Edit Write NotebookEdit Agent' });
     assert.deepEqual(roleCommands(cfg('claude', 'haiku; rm -rf x')), { worker: 'claude', scout: 'claude --model haiku --disallowedTools Edit Write NotebookEdit Agent' });
     const dest = path.join(tmp, 'tpl-per-role');
