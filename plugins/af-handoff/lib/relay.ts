@@ -7,7 +7,7 @@
  * | herdr    | `hc get` the old terminal → `hc run --bg --keep --rm --json` with its cwd, labels, parent,   | the same `hc run`, the old   |
  * |          | running `env AF_HANDOFF_FILE=<file> claude <kept flags> "<prompt>"` → wait until its Claude  | terminal stays               |
  * |          | is up (answering its add-dir prompt for kept `--add-dir` directories only) → `hc keep --off`,|                              |
- * |          | `hc kill`, `hc rm` the old one                                                              |                              |
+ * |          | `hc kill`, `hc rm` the old one (a step that fails because the terminal is gone is no failure)|                              |
  * | tmux     | type `/clear`, then the continue prompt, into the same pane                                 | a new window with the command|
  * | kitty    | the same through `kitty @ send-text`                                                        | a new tab with the command   |
  * | other    | one line: start a fresh session in the same folder                                         | the same line                |
@@ -299,6 +299,22 @@ export function closeSteps(address: string): string[][] {
   ];
 }
 
+/**
+ * Runs the close steps; returns the first step that failed while the terminal still exists, undefined once it is gone.
+ * A terminal started with `--rm` (every relayed one) is removed the moment its program ends, so `hc kill` itself exits
+ * non-zero (`not_found`, "tN was removed") although it did its job, and `hc rm` finds nothing: after a failed step
+ * `hc get` decides — a terminal herdr no longer describes is closed, and the remaining steps are skipped.
+ */
+export function closeOld(address: string, run: Run): string | undefined {
+  let failed: string | undefined;
+  for (const a of closeSteps(address)) {
+    if (run('hc', a).ok) continue;
+    if (!parseTerminal(parse(run('hc', ['get', address, '--json'])))) return undefined;
+    failed ??= a[0];
+  }
+  return failed;
+}
+
 // ---------- tmux / kitty ----------
 
 /** Typing `/clear`, then the prompt, into the session's own pane. Each entry: program, args, pause before it in ms. */
@@ -361,7 +377,8 @@ export interface RelayDeps {
   isDir?: (p: string) => boolean;
 }
 
-export type RelayResult = { ok: true; detail: string } | { ok: false; rule: string; reason: string };
+/** `tool` names the failing step (`hc kill`) when the rule alone does not. */
+export type RelayResult = { ok: true; detail: string } | { ok: false; rule: string; reason: string; tool?: string };
 
 const parse = (r: ReturnType<Run>): unknown => {
   if (!r.ok) return undefined;
@@ -441,9 +458,9 @@ async function herdr(job: Job, d: RelayDeps): Promise<RelayResult> {
     return { ok: true, detail: `fork started in ${started.address}${parentNote}${note}` };
   }
 
-  const failed = closeSteps(old.address).filter((a) => !d.run('hc', a).ok && a[0] !== 'rm'); // --rm may have removed it already
+  const failed = closeOld(old.address, d.run);
   tell(restartMessage(old, started, answered));
-  if (failed.length) return { ok: false, rule: 'relay-close-old', reason: `new session in ${started.address}, but closing ${old.address} failed at hc ${failed[0]?.[0] ?? '?'}` };
+  if (failed) return { ok: false, rule: 'relay-close-old', tool: `hc ${failed}`, reason: `new session in ${started.address}, but closing ${old.address} failed at hc ${failed}` };
   return { ok: true, detail: `restarted in ${started.address}${parentNote}${note}` };
 }
 

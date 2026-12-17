@@ -9,6 +9,7 @@ import {
   addDirPrompt,
   addDirValues,
   claudeProgram,
+  closeOld,
   closeSteps,
   decideParent,
   detectPlace,
@@ -238,6 +239,28 @@ describe('herdr decisions', () => {
     assert.ok(closeSteps('t5')[0]?.includes('--off'));
   });
 
+  test('closeOld: the first failing step while the terminal still exists; nothing once it is gone', () => {
+    const world = (fail: string[], removedBy?: string) => {
+      let present = true;
+      const calls: string[] = [];
+      const run: Run = (_cmd, args) => {
+        calls.push(args[0] ?? '');
+        if (args[0] === 'get') return present ? { ok: true, stdout: JSON.stringify({ address: 't5', state: 'live' }) } : { ok: false };
+        if (args[0] === removedBy) present = false;
+        return fail.includes(args[0] ?? '') ? { ok: false } : { ok: true, stdout: '{}' };
+      };
+      return { run, calls };
+    };
+    assert.equal(closeOld('t5', world([]).run), undefined);
+    const removed = world(['kill', 'rm'], 'kill');
+    assert.equal(closeOld('t5', removed.run), undefined, 'kill removed a --rm terminal: closed');
+    assert.deepEqual(removed.calls, ['keep', 'kill', 'get']);
+    const stuck = world(['keep']);
+    assert.equal(closeOld('t5', stuck.run), 'keep');
+    assert.deepEqual(stuck.calls, ['keep', 'get', 'kill', 'rm'], 'a failed step does not stop the close');
+    assert.equal(closeOld('t5', world(['kill', 'rm']).run), 'kill');
+  });
+
   test('parseTerminal reads the hc get shape', () => {
     const t = parseTerminal({ address: 't5', name: 'n', cwd: '/c', parent: 't1', die_with_parent: true, labels: { a: 'b', n: 1 }, state: 'live', status: { app: 'claude-code' } });
     assert.deepEqual(t, { address: 't5', name: 'n', cwd: '/c', parent: 't1', labels: { a: 'b' }, dieWithParent: true, state: 'live', app: 'claude-code' });
@@ -352,6 +375,8 @@ function fake(o: {
   failRun?: boolean;
   never?: boolean;
   failKill?: boolean;
+  /** Like a real `--rm` terminal: `hc kill` ends it, herdr removes it at once, and kill exits non-zero (not_found). */
+  killRemoves?: boolean;
   roots?: Record<string, string>;
   /** The new terminal shows this screen and stays down until `hc keys` is sent to it. */
   screen?: string;
@@ -383,6 +408,11 @@ function fake(o: {
     if (verb === 'keys') keys++;
     if (verb === 'run') return o.failRun ? { ok: false } : ok(o.started ?? { address: 't99', state: 'live' });
     if (verb === 'kill' && o.failKill) return { ok: false };
+    if (verb === 'kill' && o.killRemoves && target !== undefined) {
+      delete o.terminals[target];
+      return { ok: false };
+    }
+    if (verb === 'rm' && o.killRemoves && target !== undefined && !o.terminals[target]) return { ok: false };
     return ok({});
   };
   return {
@@ -491,8 +521,16 @@ describe('relay (herdr)', () => {
     const killFails = fake({ terminals: { t5: oldWorker, t1: { address: 't1', state: 'live' } }, failKill: true });
     const k = await relay(job(), killFails.deps);
     assert.equal(k.ok === false && k.rule, 'relay-close-old');
+    assert.equal(k.ok === false && k.tool, 'hc kill', 'the event names the failing step');
 
     assert.deepEqual(await relay(job({ terminal: undefined }), noOld.deps), { ok: false, rule: 'relay-no-terminal', reason: 'no hc terminal id' });
+  });
+
+  test('a --rm old terminal: kill exits non-zero because herdr removed it — closed, not degraded', async () => {
+    const f = fake({ terminals: { t5: { ...oldWorker }, t1: { address: 't1', state: 'live' } }, killRemoves: true });
+    const r = await relay(job(), f.deps);
+    assert.deepEqual(r, { ok: true, detail: 'restarted in t99' });
+    assert.deepEqual(hcVerbs(f).slice(-4), ['keep t5', 'kill t5', 'get t5', 'send t1'], 'rm is skipped once hc get no longer describes it');
   });
 
   test('add-dir prompt naming a kept directory: answered once, then the restart goes on', async () => {

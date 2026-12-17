@@ -20,7 +20,7 @@ try {
     cmdline: readCmdline,
   });
   if (!result.ok) {
-    logEvent({ session: shortSession(job.session ?? ''), plugin: 'af-handoff', hook: 'relay', kind: 'degraded', rule: result.rule }, job.cwd);
+    logEvent({ session: shortSession(job.session ?? ''), plugin: 'af-handoff', hook: 'relay', kind: 'degraded', rule: result.rule, ...(result.tool ? { tool: result.tool } : {}) }, job.cwd);
     notify({ group: 'handoff', event: 'handoff relay failed', body: 'The handoff is saved, but the fresh session did not start. Run /clear to continue.', session: job.session, cwd: job.cwd });
   }
 } catch {
