@@ -8,6 +8,8 @@
  *   --inventory          data description in aggregates (the report can be shared for schema analysis)
  *   --since <YYYY-MM-DD> only sessions that started on or after this date
  *   --anonymize          project names → project-1, project-2, …
+ *   --style             response style: replies before vs after a cutoff → style-<date>.json and .md
+ *   --style-since <YYYY-MM-DD>  with --style: the cutoff (default 2026-12-10, when the output style shipped)
  *   --compare-mcp <srv>  A/B: sessions with MCP server <srv> available vs without → compare-<srv>-<date>.json and .md
  *   --project <label>    with --compare-mcp: only sessions of this project (the last part of cwd)
  *   --config-dir <dir>   Claude Code folder (default CLAUDE_CONFIG_DIR or ~/.claude)
@@ -22,6 +24,7 @@ import { formatEventSummary, readEvents, summarizeEvents } from '../lib/friction
 import { buildInventory, formatInventory } from '../lib/inventory.ts';
 import { collectSessions } from '../lib/metrics.ts';
 import { buildReport, formatReport } from '../lib/report.ts';
+import { buildStyleReport, collectReplies, formatStyleReport } from '../lib/style.ts';
 import { dataDir, findTranscriptFiles, resolveConfigDir } from '../lib/transcripts.ts';
 
 const { values } = parseArgs({
@@ -29,6 +32,8 @@ const { values } = parseArgs({
     events: { type: 'boolean' },
     findings: { type: 'boolean' },
     inventory: { type: 'boolean' },
+    style: { type: 'boolean' },
+    'style-since': { type: 'string' },
     since: { type: 'string' },
     anonymize: { type: 'boolean' },
     'compare-mcp': { type: 'string' },
@@ -38,14 +43,20 @@ const { values } = parseArgs({
   },
 });
 
-let since: string | undefined;
-if (values.since !== undefined) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(values.since) || Number.isNaN(Date.parse(values.since))) {
-    console.error('--since expects a date in YYYY-MM-DD format');
+function parseDate(flag: string, value: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || Number.isNaN(Date.parse(value))) {
+    console.error(`${flag} expects a date in YYYY-MM-DD format`);
     process.exit(2);
   }
-  since = new Date(values.since).toISOString();
+  return new Date(value).toISOString();
 }
+
+const since = values.since === undefined ? undefined : parseDate('--since', values.since);
+if (values['style-since'] !== undefined && !values.style) {
+  console.error('--style-since works only with --style');
+  process.exit(2);
+}
+const styleCutoff = parseDate('--style-since', values['style-since'] ?? '2026-12-10');
 
 const compareServer = values['compare-mcp'];
 if (compareServer !== undefined && !isValidServer(compareServer)) {
@@ -99,6 +110,15 @@ if (values.inventory) {
   console.log(formatInventory(inv));
   console.log(`\nReport: ${outFile}`);
   console.log('The report contains no texts, paths or project names — it can be shared for schema analysis.');
+} else if (values.style) {
+  const replies = await collectReplies(files, projectsDir);
+  const report = buildStyleReport(replies, { cutoff: styleCutoff, since, anonymize: values.anonymize, analyzer: analyzerName() });
+  const base = path.join(outDir, `style-${today}${values.anonymize ? '-anon' : ''}`);
+  writeFileSync(`${base}.json`, JSON.stringify(report, null, 2) + '\n');
+  writeFileSync(`${base}.md`, formatStyleReport(report));
+  console.log(formatStyleReport(report));
+  console.log(`Report: ${base}.md and .json`);
+  if (!values.anonymize) console.log('The report contains project names. To share it, run with --anonymize.');
 } else if (compareServer !== undefined) {
   const sessions = await collectSessions(files, projectsDir, { since });
   const arms = await collectAvailability(files, compareServer, new Set(sessions.map((s) => s.sessionId)));
