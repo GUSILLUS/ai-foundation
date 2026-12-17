@@ -303,16 +303,24 @@ export function closeSteps(address: string): string[][] {
  * Runs the close steps; returns the first step that failed while the terminal still exists, undefined once it is gone.
  * A terminal started with `--rm` (every relayed one) is removed the moment its program ends, so `hc kill` itself exits
  * non-zero (`not_found`, "tN was removed") although it did its job, and `hc rm` finds nothing: after a failed step
- * `hc get` decides — a terminal herdr no longer describes is closed, and the remaining steps are skipped.
+ * `hc ls --all` decides — a terminal missing from a list herdr did return is closed, and the remaining steps are skipped.
+ * Only that proof counts: a failed or unreadable `hc ls` (a herdr hiccup) keeps the step failed, so it is logged.
+ * `hc ls`, not `hc get`: `Run` drops the output of a non-zero exit, so `hc get`'s `not_found` error cannot be read.
  */
 export function closeOld(address: string, run: Run): string | undefined {
   let failed: string | undefined;
   for (const a of closeSteps(address)) {
     if (run('hc', a).ok) continue;
-    if (!parseTerminal(parse(run('hc', ['get', address, '--json'])))) return undefined;
+    if (listedGone(address, run)) return undefined;
     failed ??= a[0];
   }
   return failed;
+}
+
+/** True only when `hc ls --all` answered with a terminals list that has no entry for the address. */
+function listedGone(address: string, run: Run): boolean {
+  const terminals = obj(parse(run('hc', ['ls', '--all', '--json']))).terminals;
+  return Array.isArray(terminals) && !terminals.some((t) => obj(t).address === address);
 }
 
 // ---------- tmux / kitty ----------

@@ -239,13 +239,19 @@ describe('herdr decisions', () => {
     assert.ok(closeSteps('t5')[0]?.includes('--off'));
   });
 
-  test('closeOld: the first failing step while the terminal still exists; nothing once it is gone', () => {
-    const world = (fail: string[], removedBy?: string) => {
+  test('closeOld: the first failing step while the terminal is still listed; nothing once hc ls proves it gone', () => {
+    type Ls = 'listed' | 'fails' | 'garbage';
+    const world = (fail: string[], removedBy?: string, ls: Ls = 'listed', state = 'live') => {
       let present = true;
       const calls: string[] = [];
       const run: Run = (_cmd, args) => {
         calls.push(args[0] ?? '');
-        if (args[0] === 'get') return present ? { ok: true, stdout: JSON.stringify({ address: 't5', state: 'live' }) } : { ok: false };
+        if (args[0] === 'ls') {
+          assert.deepEqual(args, ['ls', '--all', '--json']);
+          if (ls === 'fails') return { ok: false };
+          if (ls === 'garbage') return { ok: true, stdout: 'hc: server restarting' };
+          return { ok: true, stdout: JSON.stringify({ terminals: [{ address: 't6', state: 'live' }, ...(present ? [{ address: 't5', state }] : [])] }) };
+        }
         if (args[0] === removedBy) present = false;
         return fail.includes(args[0] ?? '') ? { ok: false } : { ok: true, stdout: '{}' };
       };
@@ -253,12 +259,18 @@ describe('herdr decisions', () => {
     };
     assert.equal(closeOld('t5', world([]).run), undefined);
     const removed = world(['kill', 'rm'], 'kill');
-    assert.equal(closeOld('t5', removed.run), undefined, 'kill removed a --rm terminal: closed');
-    assert.deepEqual(removed.calls, ['keep', 'kill', 'get']);
+    assert.equal(closeOld('t5', removed.run), undefined, 'kill removed a --rm terminal: absent from the list, closed');
+    assert.deepEqual(removed.calls, ['keep', 'kill', 'ls']);
     const stuck = world(['keep']);
     assert.equal(closeOld('t5', stuck.run), 'keep');
-    assert.deepEqual(stuck.calls, ['keep', 'get', 'kill', 'rm'], 'a failed step does not stop the close');
+    assert.deepEqual(stuck.calls, ['keep', 'ls', 'kill', 'rm'], 'a failed step does not stop the close');
     assert.equal(closeOld('t5', world(['kill', 'rm']).run), 'kill');
+    assert.equal(closeOld('t5', world(['kill', 'rm'], undefined, 'listed', 'finished').run), 'kill', 'listed in any state: not gone');
+    assert.equal(closeOld('t5', world(['kill', 'rm'], 'kill', 'fails').run), 'kill', 'hc ls failed: no proof it is gone');
+    assert.equal(closeOld('t5', world(['kill', 'rm'], 'kill', 'garbage').run), 'kill', 'hc ls output unreadable: no proof it is gone');
+    const noList = world(['kill', 'rm'], 'kill');
+    const noListRun: Run = (cmd, args) => (args[0] === 'ls' ? { ok: true, stdout: '{"error":{"kind":"internal","message":"x"}}' } : noList.run(cmd, args));
+    assert.equal(closeOld('t5', noListRun), 'kill', 'JSON without a terminals list: no proof it is gone');
   });
 
   test('parseTerminal reads the hc get shape', () => {
@@ -367,7 +379,7 @@ interface Fake {
   deps: RelayDeps;
 }
 
-/** A fake world: `terminals` answers `hc get`, `run` result and failures configurable; time advances with sleep. */
+/** A fake world: `terminals` answers `hc get` (and `hc ls` unless `ls` is given), `run` result and failures configurable; time advances with sleep. */
 function fake(o: {
   terminals: Record<string, object>;
   ls?: object[];
@@ -403,7 +415,7 @@ function fake(o: {
       const known = target === undefined ? undefined : o.terminals[target];
       return known ? ok(known) : { ok: false };
     }
-    if (verb === 'ls') return ok({ terminals: o.ls ?? [] });
+    if (verb === 'ls') return ok({ terminals: o.ls ?? Object.values(o.terminals) });
     if (verb === 'read') return { ok: true, stdout: keys === 0 ? (o.screen ?? '') : '' };
     if (verb === 'keys') keys++;
     if (verb === 'run') return o.failRun ? { ok: false } : ok(o.started ?? { address: 't99', state: 'live' });
@@ -530,7 +542,7 @@ describe('relay (herdr)', () => {
     const f = fake({ terminals: { t5: { ...oldWorker }, t1: { address: 't1', state: 'live' } }, killRemoves: true });
     const r = await relay(job(), f.deps);
     assert.deepEqual(r, { ok: true, detail: 'restarted in t99' });
-    assert.deepEqual(hcVerbs(f).slice(-4), ['keep t5', 'kill t5', 'get t5', 'send t1'], 'rm is skipped once hc get no longer describes it');
+    assert.deepEqual(hcVerbs(f).slice(-4), ['keep t5', 'kill t5', 'ls --all', 'send t1'], 'rm is skipped once hc ls --all no longer lists it');
   });
 
   test('add-dir prompt naming a kept directory: answered once, then the restart goes on', async () => {
