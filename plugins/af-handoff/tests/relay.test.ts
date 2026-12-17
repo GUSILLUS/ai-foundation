@@ -151,10 +151,20 @@ const terminal = (over: Partial<Terminal> = {}): Terminal => ({
 
 describe('herdr decisions', () => {
   test('parent: none for a lead, same while live, the repo lead when gone, else a parentless worker', () => {
-    assert.deepEqual(decideParent(terminal({ parent: undefined }), false, 't2'), { kind: 'none' });
+    assert.deepEqual(decideParent(terminal({ parent: undefined, labels: { 'herdr.space': 's', 'herdr.tab': 't' } }), false, 't2'), { kind: 'none' });
     assert.deepEqual(decideParent(terminal(), true, 't2'), { kind: 'same', parent: 't1' });
     assert.deepEqual(decideParent(terminal(), false, 't2'), { kind: 'lead', parent: 't2' });
     assert.deepEqual(decideParent(terminal(), false, undefined), { kind: 'orphan' });
+  });
+
+  test('parent: a parentless worker (orphaned by an earlier relay) joins a live lead, else stays an orphan', () => {
+    const orphaned = terminal({ parent: undefined });
+    assert.deepEqual(decideParent(orphaned, false, 't2'), { kind: 'lead', parent: 't2' });
+    assert.deepEqual(decideParent(orphaned, false, undefined), { kind: 'orphan' });
+    const plain = terminal({ parent: undefined, labels: { 'herdr.space': 's', 'herdr.tab': 't' } });
+    assert.deepEqual(decideParent(plain, false, 't2'), { kind: 'none' });
+    assert.deepEqual(decideParent(terminal({ parent: undefined, labels: { 'harness.role': 'lead' } }), false, 't2'), { kind: 'none' });
+    assert.deepEqual(decideParent(terminal({ parent: undefined, labels: { 'harness.role': 'scout' } }), false, 't2'), { kind: 'none' });
   });
 
   test('lead: live, no parent, not a worker or scout, same main checkout, not the old terminal', () => {
@@ -415,6 +425,30 @@ describe('relay (herdr)', () => {
     const run = f.calls.find((c) => c[1] === 'run')!;
     assert.deepEqual(run.slice(run.indexOf('--parent'), run.indexOf('--parent') + 3), ['--parent', 't2', '--outlive-parent']);
     assert.equal(f.calls.find((c) => c[1] === 'send')?.[2], 't2');
+  });
+
+  test('parentless worker with a live lead of the same repo: attach to it and tell it', async () => {
+    const f = fake({
+      terminals: { t5: { ...oldWorker, parent: undefined }, t2: { address: 't2', cwd: '/repo', state: 'live', labels: {} }, t3: { address: 't3', cwd: '/other', state: 'live', labels: {} } },
+      ls: [{ address: 't2', agent: 'claude-code', state: 'live' }, { address: 't3', agent: 'claude-code', state: 'live' }, { address: 't5', agent: 'claude-code', state: 'live' }],
+      roots: { '/wt/x': '/repo', '/repo': '/repo', '/other': '/other' },
+    });
+    const r = await relay(job(), f.deps);
+    assert.deepEqual(r, { ok: true, detail: 'restarted in t99, now a worker of lead t2' });
+    const run = f.calls.find((c) => c[1] === 'run')!;
+    assert.deepEqual(run.slice(run.indexOf('--parent'), run.indexOf('--parent') + 3), ['--parent', 't2', '--outlive-parent']);
+    assert.ok(!run.includes('--no-parent'));
+    assert.equal(f.calls.find((c) => c[1] === 'send')?.[2], 't2');
+  });
+
+  test('parentless worker with no lead: stays a parentless worker, nobody told', async () => {
+    const f = fake({ terminals: { t5: { ...oldWorker, parent: undefined } }, ls: [{ address: 't5', agent: 'claude-code', state: 'live' }], roots: { '/wt/x': '/repo' } });
+    const r = await relay(job(), f.deps);
+    assert.deepEqual(r, { ok: true, detail: 'restarted in t99, a parentless worker' });
+    const run = f.calls.find((c) => c[1] === 'run')!;
+    assert.ok(run.includes('harness.role=worker') && !run.includes('--parent') && run.includes('--no-parent'));
+    assert.ok(f.calls.some((c) => c[1] === 'ls'), 'looked for a lead');
+    assert.ok(!f.calls.some((c) => c[1] === 'send'));
   });
 
   test('orphan with no lead: a parentless worker, nobody told', async () => {
