@@ -217,16 +217,20 @@ export function parseTerminal(v: unknown): Terminal | undefined {
 
 /**
  * Who the new terminal reports to:
- * - `none` — the old one had no parent (a lead or a plain session): neither has the new one;
+ * - `none` — the old one had no parent and is no worker (a lead or a plain session): neither has the new one;
  * - `same` — the old parent is still live;
- * - `lead` — the old parent is gone and a live lead of the same repository exists: the new one becomes its worker;
+ * - `lead` — the old parent is gone, or the old one is a parentless worker (orphaned by an earlier relay), and a live lead
+ *   of the same repository exists: the new one becomes its worker;
  * - `orphan` — no parent left and no lead: a parentless worker (`harness.role=worker`), so it never acts as a lead.
  */
 export type ParentPlan = { kind: 'none' } | { kind: 'same'; parent: string } | { kind: 'lead'; parent: string } | { kind: 'orphan' };
 
+/** A parentless worker: an earlier relay found no lead for it. It looks for one again on every restart. */
+export const orphanedWorker = (t: Terminal): boolean => !t.parent && t.labels[ROLE_LABEL] === 'worker';
+
 export function decideParent(old: Terminal, parentLive: boolean, lead: string | undefined): ParentPlan {
-  if (!old.parent) return { kind: 'none' };
-  if (parentLive) return { kind: 'same', parent: old.parent };
+  if (!old.parent && !orphanedWorker(old)) return { kind: 'none' };
+  if (old.parent && parentLive) return { kind: 'same', parent: old.parent };
   if (lead) return { kind: 'lead', parent: lead };
   return { kind: 'orphan' };
 }
@@ -397,7 +401,7 @@ async function herdr(job: Job, d: RelayDeps): Promise<RelayResult> {
   const old = parseTerminal(parse(d.run('hc', ['get', job.terminal, '--json'])));
   if (!old) return { ok: false, rule: 'relay-hc-get', reason: `herdr did not describe terminal ${job.terminal}` };
   const parentLive = old.parent ? parseTerminal(parse(d.run('hc', ['get', old.parent, '--json'])))?.state === 'live' : false;
-  const plan = decideParent(old, parentLive, old.parent && !parentLive ? findLead(old, d.run) : undefined);
+  const plan = decideParent(old, parentLive, (old.parent && !parentLive) || orphanedWorker(old) ? findLead(old, d.run) : undefined);
   const base = old.cwd ?? job.cwd;
   const command = sessionCommand(job.file, d.cmdline(job.owner), job.mode, d.isDir ?? ((p) => isDirectory(path.resolve(base, p))));
   // The old session already accepted these directories: only they may be answered "yes" on the new one.
