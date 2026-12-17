@@ -83,6 +83,7 @@ if (!values.type || !values.name || !values.brief) {
   process.exit(2);
 }
 
+const config = loadHarnessConfig();
 const result = startWorker(
   {
     type: values.type,
@@ -90,7 +91,8 @@ const result = startWorker(
     brief: values.brief,
     cwd: process.cwd(),
     lead: herdrTerminal(),
-    worktreeDir: loadHarnessConfig().worktreeDir,
+    worktreeDir: config.worktreeDir,
+    include: config.worker.include,
     standingPrompt: standing('worker'),
   },
   runTool,

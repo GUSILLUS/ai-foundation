@@ -4,6 +4,13 @@ Format — [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), plugin vers
 
 ## [Unreleased]
 
+### Added
+
+- `af-core` 0.11.0 — worker worktrees get the main checkout's git-ignored local files such as `.env` (Stage 3 plan §8). Before `hc run`, `worker.ts start` copies every git-ignored file that matches the patterns of the main checkout's `.worktreeinclude` (Claude Code's convention, gitignore syntax) or, without one, the new config key `worker.include` (default `[".env", ".env.*"]`, any depth; a list from the file replaces it, `[]` copies nothing) to the same path in the new or reused worktree. Candidates come from `git ls-files --others --ignored --exclude-standard --directory`, so tracked and non-ignored files are never copied and ignored folders such as `node_modules/` are not walked; an existing file is never overwritten; files are copied, never read or linked. The output lists the copied names in one line; a failure is a note and the worker still starts. Shared `harness-config.ts` (copies in `af-controls`, `af-handoff`, `af-metrics`, no behaviour change there) gains `worker.include` and replaces a string list as a whole.
+- `af-controls` 0.3.5 — shared-config copy, no behaviour change (synced `harness-config.ts` with `worker.include`).
+- `af-handoff` 0.6.2 — shared-config copy, no behaviour change (synced `harness-config.ts` with `worker.include`).
+- `af-metrics` 0.6.3 — shared-config copy, no behaviour change (synced `harness-config.ts` with `worker.include`).
+
 ### Fixed
 
 - `af-core` 0.10.3 — `worker.ts close` accepts a worker the af-handoff relay restarted after "Review passed" (live case 2026-12-16: the worker committed, the relay restarted it as `<name>-r2`, close refused with "Claude was started again"). A session that starts after the anchor no longer blocks when it holds the relay's fixed restart prompt (`CONTINUE_PROMPT.restart`, copied as `RELAY_RESTART_PROMPT`; a test reads `relay.ts` to keep both in step) and no prompt typed by a person besides it and a bare `/clear` (tmux, kitty); agent messages (`hc`) are allowed as before. A newer session with a typed prompt refuses and names the count; one with no restart prompt (started by hand, a fork) refuses as before. Only counts, timestamps and the fixed strings are compared.
