@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, test } from 'node:test';
-import { housekeeping, leadContext, leadPaths, leadSessionTitle, renderLeadRules, sessionRole, type Housekeeping, type Role } from '../lib/lead.ts';
+import { housekeeping, leadContext, leadPaths, renderLeadRules, sessionRole, type Housekeeping, type Role } from '../lib/lead.ts';
 import { buildSessionContext, SESSION_START_LIMIT } from '../lib/session-context.ts';
 import { runTool } from '../lib/shared/hook-runtime.ts';
 import type { Run } from '../lib/worker.ts';
@@ -192,20 +192,6 @@ describe('lead context', () => {
     assert.ok(text.indexOf('LEAD') < text.indexOf('# Project acme/shop'));
     assert.ok(text.includes(lead.trim()), 'lead section is never cut');
     assert.match(text, /Knowledge base:/);
-  });
-});
-
-describe('leadSessionTitle', () => {
-  test('a title on startup, resume and fork; none after clear or compact', () => {
-    for (const source of ['startup', 'resume', 'fork']) assert.equal(leadSessionTitle('t61', { source }, {}), 'lead t61');
-    for (const source of ['clear', 'compact', undefined]) assert.equal(leadSessionTitle('t61', { source }, {}), undefined);
-  });
-  test('a custom title (rename, --name) is never overwritten', () => {
-    assert.equal(leadSessionTitle('t61', { source: 'startup', session_title: 'mine' }, {}), undefined);
-  });
-  test('a pinned handoff adds its title slug without the session suffix', () => {
-    const env = { AF_HANDOFF_FILE: '/d/handoff/handoffs/fix-login-flow-0a1b2c3d.md' };
-    assert.equal(leadSessionTitle('t7', { source: 'startup' }, env), 'lead t7 · fix login flow');
   });
 });
 
