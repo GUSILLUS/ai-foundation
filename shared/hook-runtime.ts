@@ -37,9 +37,10 @@ export type HookOutcome =
   | { kind: 'degrade'; reason: string; rule?: string }
   /**
    * Add text to the agent's context (SessionStart, UserPromptSubmit, PostToolUse); `notice` — one line for the user.
-   * Empty text without notice is the same as pass; notice alone works for any event.
+   * Empty text without notice is the same as pass; notice alone works for any event. `sessionTitle` renames the session
+   * (same as `/rename`); Claude Code reads it only from SessionStart and UserPromptSubmit, other events ignore it here.
    */
-  | { kind: 'context'; text: string; notice?: string }
+  | { kind: 'context'; text: string; notice?: string; sessionTitle?: string }
   /** Keep the session from stopping (Stop, SubagentStop); Claude sees the reason and continues. */
   | { kind: 'block'; reason: string };
 
@@ -100,13 +101,14 @@ export async function processHook(name: string, raw: string, handler: HookHandle
       return degrade(name, outcome.reason, outcome.rule ?? 'check-skipped', hookInput);
     case 'context': {
       // Only a line for the user (systemMessage) is supported by every event.
-      if (!outcome.text && outcome.notice) return { code: 0, stdout: JSON.stringify({ systemMessage: `[${name}] ${outcome.notice}` }) };
+      const title = outcome.sessionTitle && (event === 'SessionStart' || event === 'UserPromptSubmit') ? outcome.sessionTitle : undefined;
+      if (!outcome.text && !title && outcome.notice) return { code: 0, stdout: JSON.stringify({ systemMessage: `[${name}] ${outcome.notice}` }) };
       if (typeof event !== 'string' || !CONTEXT_EVENTS.has(event)) {
         return degrade(name, `context is supported only for ${[...CONTEXT_EVENTS].join(', ')}, got ${String(event)}`, 'unsupported-event', hookInput);
       }
-      if (!outcome.text && !outcome.notice) return { code: 0, stdout: '' };
+      if (!outcome.text && !outcome.notice && !title) return { code: 0, stdout: '' };
       const out: Record<string, unknown> = {};
-      if (outcome.text) out.hookSpecificOutput = { hookEventName: event, additionalContext: outcome.text };
+      if (outcome.text || title) out.hookSpecificOutput = { hookEventName: event, ...(outcome.text ? { additionalContext: outcome.text } : {}), ...(title ? { sessionTitle: title } : {}) };
       if (outcome.notice) out.systemMessage = `[${name}] ${outcome.notice}`;
       return { code: 0, stdout: JSON.stringify(out) };
     }

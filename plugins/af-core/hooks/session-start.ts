@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { resetState } from '../lib/hints.ts';
-import { housekeeping, leadContext, leadPaths, renderLeadRules, sessionRole } from '../lib/lead.ts';
+import { housekeeping, leadContext, leadPaths, leadSessionTitle, renderLeadRules, sessionRole } from '../lib/lead.ts';
 import { buildSessionContext } from '../lib/session-context.ts';
 import { loadHarnessConfig } from '../lib/shared/harness-config.ts';
 import { herdrTerminal, runHook, runTool } from '../lib/shared/hook-runtime.ts';
@@ -18,6 +18,7 @@ await runHook('af-core/session-start', (input) => {
   const cwd = typeof input.cwd === 'string' && input.cwd ? input.cwd : undefined;
   let lead: string | undefined;
   let leadNotice: string | undefined;
+  let sessionTitle: string | undefined;
   if (cwd) {
     const role = sessionRole(cwd, herdrTerminal(), runTool);
     if (role.kind === 'unknown') leadNotice = `${role.reason} — lead rules not added`;
@@ -26,9 +27,10 @@ await runHook('af-core/session-start', (input) => {
       const template = readFileSync(path.join(contextDir, 'lead-rules.md'), 'utf8');
       const hk = housekeeping(role.porcelain, loadHarnessConfig().worktreeDir, runTool);
       lead = leadContext(renderLeadRules(template, paths), role, paths, hk);
+      sessionTitle = leadSessionTitle(role.terminal, input);
     }
   }
   const out = buildSessionContext(input, { rules, lead });
-  if (leadNotice && out.kind === 'context') return { ...out, notice: out.notice ? `${out.notice}; ${leadNotice}` : leadNotice };
-  return out;
+  if (out.kind !== 'context') return out;
+  return { ...out, ...(sessionTitle ? { sessionTitle } : {}), ...(leadNotice ? { notice: out.notice ? `${out.notice}; ${leadNotice}` : leadNotice } : {}) };
 });

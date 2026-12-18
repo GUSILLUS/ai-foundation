@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, test } from 'node:test';
-import { housekeeping, leadContext, leadPaths, renderLeadRules, sessionRole, type Housekeeping, type Role } from '../lib/lead.ts';
+import { housekeeping, leadContext, leadPaths, leadSessionTitle, renderLeadRules, sessionRole, type Housekeeping, type Role } from '../lib/lead.ts';
 import { buildSessionContext, SESSION_START_LIMIT } from '../lib/session-context.ts';
 import { runTool } from '../lib/shared/hook-runtime.ts';
 import type { Run } from '../lib/worker.ts';
@@ -192,5 +192,39 @@ describe('lead context', () => {
     assert.ok(text.indexOf('LEAD') < text.indexOf('# Project acme/shop'));
     assert.ok(text.includes(lead.trim()), 'lead section is never cut');
     assert.match(text, /Knowledge base:/);
+  });
+});
+
+describe('leadSessionTitle', () => {
+  test('a title on startup, resume and fork; none after clear or compact', () => {
+    for (const source of ['startup', 'resume', 'fork']) assert.equal(leadSessionTitle('t61', { source }, {}), 'lead t61');
+    for (const source of ['clear', 'compact', undefined]) assert.equal(leadSessionTitle('t61', { source }, {}), undefined);
+  });
+  test('a custom title (rename, --name) is never overwritten', () => {
+    assert.equal(leadSessionTitle('t61', { source: 'startup', session_title: 'mine' }, {}), undefined);
+  });
+  test('a pinned handoff adds its title slug without the session suffix', () => {
+    const env = { AF_HANDOFF_FILE: '/d/handoff/handoffs/fix-login-flow-0a1b2c3d.md' };
+    assert.equal(leadSessionTitle('t7', { source: 'startup' }, env), 'lead t7 · fix login flow');
+  });
+});
+
+describe('session-start hook title', () => {
+  test('a lead in herdr gets sessionTitle; hc down → no title and exit 0', () => {
+    const r = repo();
+    const bin = path.join(base, 'bin');
+    mkdirSync(bin);
+    const hc = path.join(bin, 'hc');
+    writeFileSync(hc, '#!/bin/sh\necho \'{"address":"t5","parent":null,"labels":{},"state":"live"}\'\n', { mode: 0o755 });
+    const hook = path.join(import.meta.dirname, '..', 'hooks', 'session-start.ts');
+    const go = (env: NodeJS.ProcessEnv) =>
+      spawnSync(process.execPath, [hook], { input: JSON.stringify({ hook_event_name: 'SessionStart', source: 'startup', cwd: r.root, session_id: 's' }), encoding: 'utf8', env });
+    const env = { PATH: `${bin}:${process.env.PATH}`, HOME: base, HC_TERMINAL_ID: 't5', AF_DATA_DIR: path.join(base, 'data') };
+    const ok = go(env);
+    assert.equal(ok.status, 0);
+    assert.equal(JSON.parse(ok.stdout).hookSpecificOutput.sessionTitle, 'lead t5');
+    const down = go({ ...env, PATH: '/nonexistent' });
+    assert.equal(down.status, 0);
+    assert.equal(down.stdout.includes('sessionTitle'), false);
   });
 });
