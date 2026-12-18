@@ -16,9 +16,10 @@
  * herdr identity), so tests drive the whole sequence with a fake. Nothing here reads transcript content.
  */
 import { spawn } from 'node:child_process';
-import { readFileSync, statSync } from 'node:fs';
+import { accessSync, constants, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { dataDir } from './shared/project-registry.ts';
 
 export type Run = (cmd: string, args: string[], opts?: { cwd?: string; timeoutMs?: number }) => { ok: true; stdout: string } | { ok: false };
 
@@ -136,9 +137,26 @@ export const CONTINUE_PROMPT = {
  * `env AF_HANDOFF_FILE=<file> <claude> "<prompt>" <kept flags>` — argv, no shell. The prompt comes before the flags:
  * list flags (`--add-dir <directories...>`) take every value after them, so a prompt after them would become a value.
  */
-export function sessionCommand(file: string, argv: string[] | undefined, mode: Mode, isDir?: (p: string) => boolean): string[] {
-  const { program, args } = claudeProgram(argv ?? []);
-  return ['env', `AF_HANDOFF_FILE=${file}`, ...program, CONTINUE_PROMPT[mode], ...keptFlags(args, isDir)];
+export function sessionCommand(file: string, argv: string[] | undefined, mode: Mode, isDir?: (p: string) => boolean, launcher?: string): string[] {
+  const found = claudeProgram(argv ?? []);
+  // A bare `claude` is looked up on the PATH of the herdr server or tmux, which lacks the shell profile's launcher folder.
+  const program = launcher && found.program.length === 1 && found.program[0] === 'claude' ? [launcher] : found.program;
+  return ['env', `AF_HANDOFF_FILE=${file}`, ...program, CONTINUE_PROMPT[mode], ...keptFlags(found.args, isDir)];
+}
+
+/**
+ * The af-core account launcher (ADR 0009), `<data>/launcher/claude`, when it is installed and executable. A Claude
+ * started through it shows `claude` as its program, so a restart has to name the launcher to pick the account again.
+ */
+export function claudeLauncher(env: NodeJS.ProcessEnv): string | undefined {
+  const file = path.join(dataDir(env), 'launcher', 'claude');
+  try {
+    if (!statSync(file).isFile()) return undefined;
+    accessSync(file, constants.X_OK);
+    return file;
+  } catch {
+    return undefined;
+  }
 }
 
 /** The `--add-dir` values of kept flags (as `keptFlags` writes them: a flag, then its values up to the next flag). */
@@ -428,7 +446,7 @@ async function herdr(job: Job, d: RelayDeps): Promise<RelayResult> {
   const parentLive = old.parent ? parseTerminal(parse(d.run('hc', ['get', old.parent, '--json'])))?.state === 'live' : false;
   const plan = decideParent(old, parentLive, (old.parent && !parentLive) || orphanedWorker(old) ? findLead(old, d.run) : undefined);
   const base = old.cwd ?? job.cwd;
-  const command = sessionCommand(job.file, d.cmdline(job.owner), job.mode, d.isDir ?? ((p) => isDirectory(path.resolve(base, p))));
+  const command = sessionCommand(job.file, d.cmdline(job.owner), job.mode, d.isDir ?? ((p) => isDirectory(path.resolve(base, p))), claudeLauncher(d.env));
   // The old session already accepted these directories: only they may be answered "yes" on the new one.
   const dirs = addDirValues(command);
   const started = parseTerminal(parse(d.run('hc', herdrRunArgs({ old: { ...old, cwd: old.cwd ?? job.cwd }, mode: job.mode, parent: plan, command, focus: job.focus }), { timeoutMs: 30_000 })));
@@ -496,7 +514,7 @@ export async function relay(job: Job, d: RelayDeps): Promise<RelayResult> {
     if (job.place === 'herdr') return await herdr(job, d);
     if (job.place === 'tmux' || job.place === 'kitty') {
       if (job.mode === 'fork') {
-        const s = forkStep(job.place, d.env, job.cwd, sessionCommand(job.file, d.cmdline(job.owner), 'fork'));
+        const s = forkStep(job.place, d.env, job.cwd, sessionCommand(job.file, d.cmdline(job.owner), 'fork', undefined, claudeLauncher(d.env)));
         return d.run(s.cmd, s.args).ok ? { ok: true, detail: `fork started in a new ${job.place} ${job.place === 'tmux' ? 'window' : 'tab'}` } : { ok: false, rule: 'relay-fork', reason: `${s.cmd} could not open the fork` };
       }
       for (const s of paneSteps(job.place, d.env, CONTINUE_PROMPT.restart)) {
