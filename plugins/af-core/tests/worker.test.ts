@@ -436,6 +436,12 @@ describe('role templates', () => {
     const cfg = (command: string, model: string) => ({ worker: { command, include: [] }, roles: { scout: { model } } });
     assert.deepEqual(roleCommands(cfg('claude --plugin-dir /r/plugins', 'sonnet')), { worker: 'claude --plugin-dir /r/plugins', scout: 'claude --plugin-dir /r/plugins --model sonnet --disallowedTools Edit Write NotebookEdit Agent' });
     assert.deepEqual(roleCommands(cfg('claude', 'haiku; rm -rf x')), { worker: 'claude', scout: 'claude --model haiku --disallowedTools Edit Write NotebookEdit Agent' });
+    // ADR 0009: an installed account launcher replaces a leading bare `claude`; another program or a path with spaces is kept.
+    assert.equal(roleCommands(cfg('claude --plugin-dir /r/plugins', 'haiku'), '/d/launcher/claude').worker, '/d/launcher/claude --plugin-dir /r/plugins');
+    assert.match(roleCommands(cfg('claude', 'haiku'), '/d/launcher/claude').scout!, /^\/d\/launcher\/claude --model haiku /);
+    assert.equal(roleCommands(cfg('claudex --y', 'haiku'), '/d/launcher/claude').worker, 'claudex --y');
+    assert.equal(roleCommands(cfg('/opt/claude', 'haiku'), '/d/launcher/claude').worker, '/opt/claude');
+    assert.equal(roleCommands(cfg('claude', 'haiku'), '/d d/launcher/claude').worker, 'claude');
     const dest = path.join(tmp, 'tpl-per-role');
     assert.deepEqual(applyRoles(dest, roleCommands(cfg('claude', 'claude-haiku-5-5'))), ['worker', 'scout']);
     assert.match(readFileSync(path.join(dest, 'worker.md'), 'utf8'), /command: claude\n/);

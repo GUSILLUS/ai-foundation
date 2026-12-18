@@ -167,6 +167,52 @@ export const secretEnv: Rule = (call) => {
   return null;
 };
 
+// ---------- account-token ----------
+
+const TOKEN_VAR = 'CLAUDE_CODE_OAUTH_TOKEN';
+/** Uses of the variable that never print it: unset, `env -u`, an empty assignment, `${X:+…}`, a `-n` / `-z` test. */
+const TOKEN_SAFE = [
+  new RegExp(`\\bunset\\s+(-v\\s+)?${TOKEN_VAR}\\b`, 'g'),
+  new RegExp(`(-u\\s*|--unset[=\\s])${TOKEN_VAR}\\b`, 'g'),
+  new RegExp(`(^|[\\s;&|(])${TOKEN_VAR}=(?=\\s|$)`, 'g'),
+  new RegExp(`\\$\\{${TOKEN_VAR}:?\\+[^}$]*\\}`, 'g'),
+  new RegExp(`(\\[\\[?|\\btest)\\s+-[nz]\\s+"?\\$\\{?${TOKEN_VAR}\\}?"?`, 'g'),
+];
+/** Reads of the variable: a shell expansion, or a script's environment accessor (`env.X`, `env['X']`, `environ[`, `getenv(`, `ENV[`). */
+const TOKEN_READ = new RegExp(`(\\$\\{?!?|\\benv\\s*(\\??\\.|\\[\\s*['"\`])\\s*|environ\\s*(\\.get\\s*\\(|\\[)\\s*['"]|getenv\\s*\\(\\s*['"]|\\bENV\\s*(\\[|\\.fetch\\s*\\()\\s*['"])${TOKEN_VAR}\\b`);
+/** Programs that, given the variable's name, can print its value. */
+const NAME_READERS = new Set(['node', 'deno', 'bun', 'python', 'python3', 'ruby', 'perl', 'php', 'awk', 'gawk', 'sh', 'bash', 'zsh', 'dash', 'fish', 'declare', 'typeset', 'export', 'readonly', 'jq']);
+/** Whole-environment dumps inside a script: `process.env` without a property, `os.environ` without `[` / `.get(`. */
+const ENV_DUMP = [/\bprocess\.env\b(?!\s*(\??\.\s*[A-Za-z_$]|\[))/, /\bos\.environ\b(?!\s*(\[|\.get\s*\())/];
+
+/**
+ * ADR 0009: a session started by the account launcher holds a Claude account token in `CLAUDE_CODE_OAUTH_TOKEN`, and
+ * Claude Code passes it to tool processes. While it is set, a Bash command may not read it (an expansion or an
+ * environment accessor, except the forms in TOKEN_SAFE), hand its name to an interpreter or `declare -p`, dump a
+ * script's whole environment, or run `ps` with the environment shown (BSD `e`). Text that only mentions the name
+ * (a commit message, a heredoc without expansion) passes. `env`, `printenv`, `echo $…TOKEN` and `/proc/<pid>/environ`
+ * are denied by `secret-env` and `secrets-bash` in any session.
+ */
+export const accountToken: Rule = (call) => {
+  if (call.tool !== 'Bash' || !call.env[TOKEN_VAR]) return null;
+  const cmd = call.input.command;
+  if (typeof cmd !== 'string') return null;
+  const deny = (what: string): Denial => ({
+    rule: 'account-token',
+    reason: `account-token: ${what} — this session runs on a Claude account token (${TOKEN_VAR}) that must not reach the context. Check it with \`[ -n "$${TOKEN_VAR}" ] && echo set\`, or ${ASK_ME.charAt(0).toLowerCase()}${ASK_ME.slice(1)}`,
+  });
+  const rest = TOKEN_SAFE.reduce((t, re) => t.replace(re, ' '), cmd);
+  if (TOKEN_READ.test(rest)) return deny(`the command reads ${TOKEN_VAR}`);
+  if (ENV_DUMP.some((re) => re.test(cmd))) return deny('the script reads the whole environment');
+  for (const words of rawSegments(call)) {
+    if (NAME_READERS.has(programName(words[0])) && TOKEN_SAFE.reduce((t, re) => t.replace(re, ' '), words.slice(1).join(' ')).includes(TOKEN_VAR)) return deny(`\`${programName(words[0])}\` is given the name ${TOKEN_VAR}`);
+  }
+  for (const words of bashCommands(call)) {
+    if (programName(words[0]) === 'ps' && words.slice(1).some((w) => !w.startsWith('-') && /^[a-zA-Z]+$/.test(w) && w.includes('e'))) return deny('`ps` with `e` prints the environment of processes');
+  }
+  return null;
+};
+
 // ---------- managed-config ----------
 
 function claudeDir(call: Call): string {
@@ -509,4 +555,4 @@ export const reviewGate: Rule = (call) => {
 };
 
 /** In order; the first denial wins. */
-export const RULES: Rule[] = [secretsFile, secretsBash, secretCommand, secretEnv, managedConfig, worktreeScope, sleepPoll, hcRun, hcSend, agentInHerdr, reviewGate];
+export const RULES: Rule[] = [secretsFile, secretsBash, secretCommand, secretEnv, accountToken, managedConfig, worktreeScope, sleepPoll, hcRun, hcSend, agentInHerdr, reviewGate];

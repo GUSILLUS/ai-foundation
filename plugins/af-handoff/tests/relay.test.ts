@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
@@ -8,6 +8,7 @@ import {
   LIVE_WAIT_MS,
   addDirPrompt,
   addDirValues,
+  claudeLauncher,
   claudeProgram,
   closeOld,
   closeSteps,
@@ -117,6 +118,23 @@ describe('kept flags', () => {
       'env', 'AF_HANDOFF_FILE=/d/h/a-12345678.md', 'claude', CONTINUE_PROMPT.restart, '--plugin-dir', '/r/plugins',
     ]);
     assert.deepEqual(sessionCommand('/d/h/f.md', undefined, 'fork'), ['env', 'AF_HANDOFF_FILE=/d/h/f.md', 'claude', CONTINUE_PROMPT.fork]);
+  });
+
+  test('account launcher (ADR 0009): a bare claude becomes the installed launcher; an explicit program is kept', () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'af-relay-launcher-'));
+    try {
+      assert.equal(claudeLauncher({ AF_DATA_DIR: root }), undefined, 'not installed');
+      mkdirSync(path.join(root, 'launcher'));
+      const shim = path.join(root, 'launcher', 'claude');
+      writeFileSync(shim, '#!/bin/sh\n', { mode: 0o755 });
+      if (process.platform !== 'win32') assert.equal(claudeLauncher({ AF_DATA_DIR: root }), shim);
+      assert.deepEqual(sessionCommand('/f.md', ['claude', '--model', 'opus'], 'restart', undefined, shim).slice(2, 4), [shim, CONTINUE_PROMPT.restart]);
+      assert.deepEqual(sessionCommand('/f.md', undefined, 'fork', undefined, shim).slice(2, 3), [shim], 'an untrusted program falls back to the launcher too');
+      assert.deepEqual(sessionCommand('/f.md', ['/opt/claude', '--model', 'opus'], 'restart', undefined, shim).slice(2, 3), ['/opt/claude']);
+      assert.deepEqual(sessionCommand('/f.md', ['node', '/x/claude/cli.js'], 'restart', undefined, shim).slice(2, 4), ['node', '/x/claude/cli.js']);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   test('a list flag last never swallows the prompt: the prompt is no value of --add-dir', () => {
@@ -429,7 +447,7 @@ function fake(o: {
   };
   return {
     calls,
-    deps: { run, sleep: async (ms) => void (clock += ms), now: () => clock, env: {}, cmdline: () => o.cmdline ?? ['claude', '--model', 'opus', '--dangerously-skip-permissions'], isDir: (p) => p.startsWith('/data/') },
+    deps: { run, sleep: async (ms) => void (clock += ms), now: () => clock, env: { AF_DATA_DIR: '/nonexistent/af-data' }, cmdline: () => o.cmdline ?? ['claude', '--model', 'opus', '--dangerously-skip-permissions'], isDir: (p) => p.startsWith('/data/') },
   };
 }
 
@@ -592,7 +610,7 @@ describe('relay (tmux, kitty, other)', () => {
   test('tmux restart types into the pane; a failed tmux degrades', async () => {
     const f = fake({ terminals: {} });
     const calls: string[][] = [];
-    const ok = await relay(job({ place: 'tmux', terminal: undefined }), { ...f.deps, env: { TMUX_PANE: '%1' }, run: (c, a) => (calls.push([c, ...a]), { ok: true, stdout: '' }) });
+    const ok = await relay(job({ place: 'tmux', terminal: undefined }), { ...f.deps, env: { AF_DATA_DIR: '/nonexistent/af-data', TMUX_PANE: '%1' }, run: (c, a) => (calls.push([c, ...a]), { ok: true, stdout: '' }) });
     assert.deepEqual(ok, { ok: true, detail: '/clear typed into the tmux pane' });
     assert.equal(calls.length, 4);
     const bad = await relay(job({ place: 'kitty', terminal: undefined }), { ...f.deps, run: () => ({ ok: false }) });
