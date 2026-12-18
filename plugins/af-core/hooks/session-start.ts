@@ -3,7 +3,8 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { resetState } from '../lib/hints.ts';
-import { housekeeping, leadContext, leadPaths, leadSessionTitle, renderLeadRules, sessionRole } from '../lib/lead.ts';
+import { housekeeping, leadContext, leadPaths, renderLeadRules, sessionRole } from '../lib/lead.ts';
+import { startLeadTitle } from '../lib/lead-title.ts';
 import { buildSessionContext } from '../lib/session-context.ts';
 import { loadHarnessConfig } from '../lib/shared/harness-config.ts';
 import { herdrTerminal, runHook, runTool } from '../lib/shared/hook-runtime.ts';
@@ -27,7 +28,7 @@ await runHook('af-core/session-start', (input) => {
       const template = readFileSync(path.join(contextDir, 'lead-rules.md'), 'utf8');
       const hk = housekeeping(role.porcelain, loadHarnessConfig().worktreeDir, runTool);
       lead = leadContext(renderLeadRules(template, paths), role, paths, hk);
-      sessionTitle = leadSessionTitle(role.terminal, input);
+      sessionTitle = startLeadTitle(input, role.terminal, paths.ledger);
     }
   }
   const out = buildSessionContext(input, { rules, lead });
