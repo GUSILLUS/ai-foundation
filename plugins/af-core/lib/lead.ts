@@ -150,3 +150,19 @@ export function leadContext(rules: string, role: Extract<Role, { kind: 'lead' }>
     );
   return parts.join('\n\n');
 }
+
+const SESSION_TITLE_SOURCES = new Set(['startup', 'resume', 'fork']);
+
+/**
+ * The session title a lead gets, so several leads of one repository differ in the herdr sidebar (it shows the folder
+ * and the session title; the first message is Claude's own title). `lead <terminal>`, plus the handoff's title when a
+ * relay or fork pinned one (`<title-slug>-<session8>.md`). Nothing when the session already has a custom title
+ * (`/rename`, `--name`) or the source is not one Claude Code applies a title for (clear, compact).
+ */
+export function leadSessionTitle(terminal: string, input: Record<string, unknown>, env: NodeJS.ProcessEnv = process.env): string | undefined {
+  if (typeof input.source !== 'string' || !SESSION_TITLE_SOURCES.has(input.source)) return undefined;
+  if (filled(input.session_title)) return undefined;
+  const file = env.AF_HANDOFF_FILE ? path.basename(env.AF_HANDOFF_FILE).replace(/\.md(\.done)?$/, '') : '';
+  const slug = file.replace(/-[0-9a-f]{8}$/, '').replace(/-+/g, ' ').trim().slice(0, 40);
+  return slug ? `lead ${terminal} · ${slug}` : `lead ${terminal}`;
+}
