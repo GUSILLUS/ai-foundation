@@ -1,4 +1,5 @@
 import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { checkStatusline, installStatuslineFiles, statuslineValue } from './statusline-setup.ts';
 import { DENY_RULES, type DenyRule } from './shared/managed-settings.ts';
 
 /**
@@ -94,22 +95,26 @@ export function checkSettings(file: string, recommended = RECOMMENDED, denyRules
 }
 
 /** Writes the recommended values for keys not `ok`. A backup `settings.json.bak` is made first. Returns the changed keys. */
-export function applySettings(file: string, recommended = RECOMMENDED, denyRules = DENY_RULES): string[] {
+export function applySettings(file: string, recommended = RECOMMENDED, denyRules = DENY_RULES, statusline?: { env: NodeJS.ProcessEnv; replace: boolean; src?: string }): string[] {
   const state = checkSettings(file, recommended, denyRules);
   if (state.invalid) throw new Error('settings.json is not a JSON object — fix it by hand; nothing was written');
   if (state.deny.status === 'differs') throw new Error('permissions.deny in settings.json is not an array — fix it by hand; nothing was written');
   const todo = state.checks.filter((c) => c.status !== 'ok');
   const addDeny = state.deny.missing.map((r) => r.rule);
-  if (!todo.length && !addDeny.length) return [];
+  const sl = statusline ? checkStatusline(file, statusline.env, statusline.src) : undefined;
+  const setSl = sl !== undefined && (sl.setting === 'missing' || (sl.setting === 'differs' && statusline!.replace));
+  const copied = sl && sl.files !== 'ok' && (sl.setting === 'ok' || setSl) ? installStatuslineFiles(statusline!.env, statusline!.src) : [];
+  if (!todo.length && !addDeny.length && !setSl) return copied.length ? ['statusline files'] : [];
   const settings: Record<string, unknown> = state.exists ? (JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>) : {};
   for (const c of todo) setPath(settings, c.key, c.wanted);
   if (addDeny.length) {
     const cur = getPath(settings, 'permissions.deny');
     setPath(settings, 'permissions.deny', [...(Array.isArray(cur) ? cur : []), ...addDeny]);
   }
+  if (setSl) settings.statusLine = statuslineValue(statusline!.env);
   if (state.exists) copyFileSync(file, `${file}.bak`);
   writeFileSync(file, JSON.stringify(settings, null, 2) + '\n');
-  return [...todo.map((c) => c.key), ...(addDeny.length ? [`permissions.deny (+${addDeny.length})`] : [])];
+  return [...todo.map((c) => c.key), ...(addDeny.length ? [`permissions.deny (+${addDeny.length})`] : []), ...(setSl ? ['statusLine'] : []), ...(copied.length ? ['statusline files'] : [])];
 }
 
 export function formatState(s: SetupState): string {
