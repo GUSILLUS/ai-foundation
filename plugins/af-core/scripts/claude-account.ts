@@ -139,11 +139,9 @@ export function mainCheckout(dir: string): string | undefined {
 export function launchEnv(cwd: string, env: NodeJS.ProcessEnv, home: string): { env: NodeJS.ProcessEnv; note?: string; account?: string } {
   const read = readAccountMap(env);
   if ('error' in read) return { env, note: `account map not used (${read.error}); starting claude unchanged` };
-  let hit = matchFolder(cwd, read.map.folders, home);
-  if (!hit) {
-    const main = mainCheckout(cwd);
-    if (main) hit = matchFolder(main, read.map.folders, home);
-  }
+  // A linked worktree follows its main checkout's rule first, so a broad rule (`~`) cannot override a narrower one on the main checkout.
+  const main = mainCheckout(cwd);
+  const hit = (main && matchFolder(main, read.map.folders, home)) || matchFolder(cwd, read.map.folders, home);
   const out: NodeJS.ProcessEnv = { ...env };
   delete out[TOKEN_VAR];
   if (!hit) return { env: out };

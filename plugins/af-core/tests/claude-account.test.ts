@@ -157,6 +157,40 @@ describe('linked git worktree outside the mapped folder', () => {
   });
 });
 
+describe('linked worktree: main checkout first', () => {
+  const workToken = path.join(data, 'accounts', 'work.token');
+  writeFileSync(workToken, 'fake-oauth-work-fake-3333\n', { mode: 0o600 });
+  const broad = { tokens: { personal: tokenFile, work: workToken }, folders: { '~': 'work', '~/pet': 'personal' } };
+  const mk = (repoRel: string, wtRel: string, name: string) => {
+    const repo = path.join(home, repoRel);
+    const wt = path.join(home, wtRel);
+    mkdirSync(path.join(repo, '.git', 'worktrees', name), { recursive: true });
+    mkdirSync(wt, { recursive: true });
+    writeFileSync(path.join(wt, '.git'), `gitdir: ${path.join(repo, '.git', 'worktrees', name)}\n`);
+    return wt;
+  };
+  test('worktree under ~ (broad rule), main checkout under ~/pet → the main checkout\'s account', () => {
+    map(broad);
+    const wt = mk(path.join('pet', 'first-repo'), path.join('.herdr', 'worktrees', 'first-repo', 'feat-a'), 'feat-a');
+    assert.equal(matchFolder(wt, broad.folders, home)?.account, 'work');
+    assert.equal(launchEnv(wt, { AF_DATA_DIR: data }, home).env[TOKEN_VAR], FAKE);
+    assert.equal(launchEnv(wt, { AF_DATA_DIR: data }, home).account, 'personal');
+  });
+  test('main checkout matches no rule → the start folder\'s own match', () => {
+    map({ tokens: broad.tokens, folders: { '~/pet': 'personal' } });
+    const wt = mk(path.join('elsewhere', 'repo'), path.join('pet', 'wt-in-pet'), 'wt-in-pet');
+    assert.equal(launchEnv(wt, { AF_DATA_DIR: data }, home).account, 'personal');
+    const wt2 = mk(path.join('elsewhere', 'repo2'), path.join('nowhere', 'wt'), 'wt');
+    assert.equal(launchEnv(wt2, { AF_DATA_DIR: data, [TOKEN_VAR]: INHERITED }, home).account, undefined);
+  });
+  test('not a worktree → the start folder\'s own match, as before', () => {
+    map(broad);
+    assert.equal(launchEnv(path.join(home, 'work'), { AF_DATA_DIR: data }, home).account, 'work');
+    assert.equal(launchEnv(path.join(home, 'pet', 'app'), { AF_DATA_DIR: data }, home).account, 'personal');
+    map(MAP);
+  });
+});
+
 describe('finding the real claude', () => {
   test('skips its own folder and any launcher shim', { skip: !posix }, () => {
     const own = path.join(root, 'own');
