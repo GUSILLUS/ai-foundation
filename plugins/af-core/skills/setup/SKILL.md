@@ -37,7 +37,7 @@ Do each step only after the user says yes to it; the user edits their own files.
 2. PATH: the user adds this line at the end of the shell profile (`~/.bashrc`, `~/.zshrc`), so the launcher folder comes before `~/.local/bin`:
    `export PATH="$HOME/ai-foundation-data/launcher:$PATH"`
    herdr panes start a login shell from the same profile; a new shell or pane picks it up.
-3. Map: the user adds the `accounts` key to `~/ai-foundation-data/config/harness.json` (the agent may not edit that file). The longest matching folder wins; a linked git worktree outside every rule (herdr workers in `~/.herdr/worktrees/`) takes the rule of its main checkout; any other folder uses the stored `/login` login, and so does a matched account whose token file is missing or empty (with one stderr line):
+3. Map: the user adds the `accounts` key to `~/ai-foundation-data/config/harness.json` (the agent may not edit that file). The longest matching folder wins; a linked git worktree (herdr workers in `~/.herdr/worktrees/`) takes the rule of its main checkout first, and its own folder's rule only when the main checkout matches none; any other folder uses the stored `/login` login, and so does a matched account whose token file is missing or empty (with one stderr line):
    ```json
    "accounts": {
      "tokens": { "personal": "~/ai-foundation-data/accounts/personal.token" },
