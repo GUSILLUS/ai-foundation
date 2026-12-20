@@ -6,7 +6,7 @@
  * session still continues from it.
  */
 import { setTimeout as sleep } from 'node:timers/promises';
-import { relay, readCmdline, type Job } from '../lib/relay.ts';
+import { failureBody, relay, readCmdline, type Job } from '../lib/relay.ts';
 import { logEvent, runTool, shortSession } from '../lib/shared/hook-runtime.ts';
 import { notify } from '../lib/shared/notify.ts';
 
@@ -21,7 +21,9 @@ try {
   });
   if (!result.ok) {
     logEvent({ session: shortSession(job.session ?? ''), plugin: 'af-handoff', hook: 'relay', kind: 'degraded', rule: result.rule, ...(result.tool ? { tool: result.tool } : {}) }, job.cwd);
-    notify({ group: 'handoff', event: 'handoff relay failed', body: 'The handoff is saved, but the fresh session did not start. Run /clear to continue.', session: job.session, cwd: job.cwd });
+    notify({ group: 'handoff', event: 'handoff relay failed', body: failureBody(result, job), session: job.session, cwd: job.cwd });
+  } else if (result.warn) {
+    logEvent({ session: shortSession(job.session ?? ''), plugin: 'af-handoff', hook: 'relay', kind: 'degraded', rule: result.warn }, job.cwd);
   }
 } catch {
   logEvent({ plugin: 'af-handoff', hook: 'relay', kind: 'degraded', rule: 'relay-internal-error' }, undefined);
