@@ -19,11 +19,13 @@ import {
   keptFlags,
   mainCheckout,
   manualLine,
+  failureBody,
   paneSteps,
   parseTerminal,
   pickLead,
   relay,
   relayEnv,
+  relayCwd,
   relayName,
   sessionCommand,
   type Job,
@@ -411,6 +413,8 @@ function fake(o: {
   /** The new terminal shows this screen and stays down until `hc keys` is sent to it. */
   screen?: string;
   cmdline?: string[];
+  /** Folder → its project's handoff folder; default: `/wt/x` (and below) keeps them in `/d/h`, any other folder elsewhere. */
+  handoffs?: (cwd: string) => string;
 }): Fake {
   const calls: string[][] = [];
   let clock = 0;
@@ -447,9 +451,12 @@ function fake(o: {
   };
   return {
     calls,
-    deps: { run, sleep: async (ms) => void (clock += ms), now: () => clock, env: { AF_DATA_DIR: '/nonexistent/af-data' }, cmdline: () => o.cmdline ?? ['claude', '--model', 'opus', '--dangerously-skip-permissions'], isDir: (p) => p.startsWith('/data/') },
+    deps: { run, sleep: async (ms) => void (clock += ms), now: () => clock, env: { AF_DATA_DIR: '/nonexistent/af-data' }, cmdline: () => o.cmdline ?? ['claude', '--model', 'opus', '--dangerously-skip-permissions'], isDir: (p) => p.startsWith('/data/'), handoffs: o.handoffs ?? projectHandoffs },
   };
 }
+
+/** Synthetic projects: `/wt/x` keeps its handoffs in `/d/h`, `/proj/other` in `/d/other`. */
+const projectHandoffs = (cwd: string) => (cwd === '/wt/x' || cwd.startsWith('/wt/x/') ? '/d/h' : `/d/elsewhere${cwd}`);
 
 const oldWorker = { address: 't5', name: 'login-redirect', cwd: '/wt/x', parent: 't1', die_with_parent: false, labels: { 'herdr.space': 's', 'herdr.tab': 'tb-x', 'harness.role': 'worker' }, state: 'live' };
 const job = (over: Partial<Job> = {}): Job => ({ mode: 'restart', place: 'herdr', file: '/d/h/a-12345678.md', cwd: '/wt/x', session: 's1', owner: 42, terminal: 't5', ...over });
@@ -603,6 +610,61 @@ describe('relay (herdr)', () => {
     const f = fake({ terminals: {} });
     const r = await relay(job(), { ...f.deps, run: () => { throw new Error('boom'); } });
     assert.deepEqual(r, { ok: false, rule: 'relay-internal-error', reason: 'internal error (Error)' });
+  });
+});
+
+describe('relay cwd guard (herdr)', () => {
+  const lead = { ...oldWorker, parent: undefined, labels: { 'herdr.space': 's', 'herdr.tab': 't' } };
+  const runCwd = (f: Fake) => {
+    const run = f.calls.find((c) => c[1] === 'run')!;
+    return run[run.indexOf('--cwd') + 1];
+  };
+
+  test('relayCwd: the terminal folder when its project holds the handoff, else the hook cwd, else none', () => {
+    const t = terminal({ cwd: '/wt/x' });
+    assert.equal(relayCwd(job(), t, projectHandoffs), '/wt/x');
+    assert.equal(relayCwd(job({ cwd: '/wt/x/sub' }), terminal({ cwd: '/proj/other' }), projectHandoffs), '/wt/x/sub');
+    assert.equal(relayCwd(job(), terminal({ cwd: undefined }), projectHandoffs), '/wt/x');
+    assert.equal(relayCwd(job({ cwd: '/proj/other' }), terminal({ cwd: '/proj/third' }), projectHandoffs), undefined);
+  });
+
+  test('right cwd: the terminal folder is used, no warning', async () => {
+    const f = fake({ terminals: { t5: lead } });
+    const r = await relay(job(), f.deps);
+    assert.deepEqual(r, { ok: true, detail: 'restarted in t99' });
+    assert.equal(runCwd(f), '/wt/x');
+  });
+
+  test('terminal started in another project (live case 2026-12-20): the new session starts in the hook cwd, with a warning', async () => {
+    const f = fake({ terminals: { t5: { ...lead, cwd: '/proj/other' } } });
+    const r = await relay(job(), f.deps);
+    assert.equal(r.ok, true);
+    assert.equal(r.ok && r.warn, 'relay-cwd-fallback');
+    assert.match(r.ok ? r.detail : '', /started in \/wt\/x: the terminal's folder \/proj\/other belongs to another project/);
+    assert.equal(runCwd(f), '/wt/x');
+    assert.ok(!f.calls.some((c) => c[0] === 'hc' && c[1] === 'run' && c.includes('/proj/other')), 'never started in the other project');
+  });
+
+  test('wrong cwd: neither folder belongs to the handoff project — refused before hc run, old terminal kept, the line names the folder', async () => {
+    const f = fake({ terminals: { t5: { ...lead, cwd: '/proj/other' } } });
+    const r = await relay(job({ cwd: '/proj/third' }), f.deps);
+    assert.equal(r.ok === false && r.rule, 'relay-cwd-mismatch');
+    assert.match(r.ok ? '' : r.reason, /t5 kept\. To continue, start a fresh Claude session in \/proj\/third/);
+    assert.deepEqual(hcVerbs(f), ['get t5'], 'no hc run, no close');
+    const fork = await relay(job({ mode: 'fork', cwd: '/proj/third' }), fake({ terminals: { t5: { ...lead, cwd: '/proj/other' } } }).deps);
+    assert.equal(fork.ok === false && fork.rule, 'relay-cwd-mismatch', 'a fork is guarded too');
+  });
+
+  test('cwd missing from hc get: falls back to the hook cwd as before, no warning', async () => {
+    const f = fake({ terminals: { t5: { ...lead, cwd: undefined } } });
+    const r = await relay(job(), f.deps);
+    assert.deepEqual(r, { ok: true, detail: 'restarted in t99' });
+    assert.equal(runCwd(f), '/wt/x');
+  });
+
+  test('failure notification: a cwd refusal names the folder; other failures keep the /clear line', () => {
+    assert.match(failureBody({ rule: 'relay-cwd-mismatch' }, job({ cwd: '/proj/right' })), /no folder of its project.*start a fresh Claude session in \/proj\/right/);
+    assert.equal(failureBody({ rule: 'relay-hc-run' }, job()), 'The handoff is saved, but the fresh session did not start. Run /clear to continue.');
   });
 });
 
