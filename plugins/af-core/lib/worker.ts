@@ -368,7 +368,7 @@ export interface ScoutOptions {
   name: string;
   /** The question, sent as the task line. */
   task: string;
-  /** The lead's working folder: the scout runs in this repository's main checkout. */
+  /** The lead's working folder: the scout runs in this repository's main checkout, or here when it is not in one. */
   cwd: string;
   lead: string | undefined;
   /** The `scout` template's body, for the resend after the folder-trust prompt. */
@@ -381,7 +381,7 @@ export type ScoutResult =
 
 /**
  * A scout (ADR 0008 T12; plan §8): a read-only helper for one lookup. It runs the herdr `scout` template in the main
- * checkout, in a new tab of the lead's own space (`herdr.space` from `hc get <lead>`), with the lead as parent — no
+ * checkout (outside a git repository: in the lead's own folder), in a new tab of the lead's own space (`herdr.space` from `hc get <lead>`), with the lead as parent — no
  * branch, no worktree. Its answer comes back with `hc send`; the lead waits with `hc wait --children any`.
  */
 export function startScout(o: ScoutOptions, run: Run): ScoutResult {
@@ -397,8 +397,7 @@ export function startScout(o: ScoutOptions, run: Run): ScoutResult {
   if (!has) return { ok: false, reason: 'herdr has no `scout` template: run /af-core:setup and apply it' };
 
   const list = run('git', ['-C', o.cwd, 'worktree', 'list', '--porcelain']);
-  const root = list.ok ? mainCheckout(list.stdout) : undefined;
-  if (!root) return { ok: false, reason: `not inside a git repository: ${o.cwd}` };
+  const cwd = (list.ok ? mainCheckout(list.stdout) : undefined) ?? path.resolve(o.cwd);
 
   const labels = field(json(run('hc', ['get', o.lead, '--json'])), 'labels');
   const space = field(labels, 'herdr.space');
@@ -414,7 +413,7 @@ export function startScout(o: ScoutOptions, run: Run): ScoutResult {
         'run', '--bg', '--json', '--rm',
         '--parent', o.lead,
         '--name', o.name,
-        '--cwd', root,
+        '--cwd', cwd,
         '--label', `herdr.space=${space}`,
         '--label', `herdr.tab=${tab}`,
         '--label', 'harness.role=scout',
@@ -431,7 +430,7 @@ export function startScout(o: ScoutOptions, run: Run): ScoutResult {
   }
   const notes: string[] = [];
   const trust = answerTrust(o.name, task, o.standingPrompt, notes, run);
-  return { ok: true, name: o.name, terminal, cwd: root, space, tab, trust, notes };
+  return { ok: true, name: o.name, terminal, cwd, space, tab, trust, notes };
 }
 
 export function formatScout(r: ScoutResult): string {
@@ -441,7 +440,7 @@ export function formatScout(r: ScoutResult): string {
     `- herdr: space ${r.space}, tab ${r.tab}`,
     `- trust prompt: ${r.trust === 'answered' ? 'answered' : 'not asked'}`,
     ...r.notes.map((n) => `- note: ${n}`),
-    `Wait for its answer with \`hc wait --children any\`; check its \`path:line\` against the source. Follow-up: \`hc send ${r.name} "<question>"\`; done: \`hc kill ${r.name}\`.`,
+    `Wait for its answer with \`hc wait --children any\`; check its \`path:line\` or source URLs against the source. Follow-up: \`hc send ${r.name} "<question>"\`; done: \`hc kill ${r.name}\`.`,
   ];
   return L.join('\n') + '\n';
 }

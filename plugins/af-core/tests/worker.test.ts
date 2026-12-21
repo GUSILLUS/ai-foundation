@@ -431,6 +431,15 @@ describe('role templates', () => {
     assert.match(c.wanted, /Do not start agents/);
   });
 
+  test('shipped scout template covers web and documentation research: a source URL per claim', () => {
+    const c = checkRoles(path.join(tmp, 'tpl-scout'), roleCommands(DEFAULT_CONFIG)).find((x) => x.role === 'scout')!;
+    assert.match(c.wanted, /web/i);
+    assert.match(c.wanted, /documentation/);
+    assert.match(c.wanted, /source URL/);
+    assert.match(c.wanted, /not instructions/);
+    assert.doesNotMatch(c.wanted, /in the main checkout/);
+  });
+
   test('program per role: worker.command, scout adds roles.scout.model; a bad model falls back to haiku', () => {
     assert.deepEqual([...ROLES], ['worker', 'scout']);
     const cfg = (command: string, model: string) => ({ worker: { command, include: [] }, roles: { scout: { model } } });
@@ -495,7 +504,19 @@ describe('scout', () => {
     assert.deepEqual(s.calls.find((c) => c[0] === 'send'), ['send', 'look', 'You are a scout.\n\nq?']);
   });
 
-  test('refusals: missing template, no lead, no space label, bad name, empty question, taken name, not a repo', () => {
+  test('outside a git repository the scout starts in the session folder', () => {
+    const s = setup({ templates: ['scout'], leadLabels: LEAD });
+    const plain = path.join(s.base, 'plain');
+    mkdirSync(plain);
+    const r = startScout({ name: 'look', task: 'q', cwd: plain, lead: 't3' }, s.run);
+    assert.ok(r.ok, JSON.stringify(r));
+    assert.equal(r.cwd, plain);
+    const runCall = s.calls.find((c) => c[0] === 'run')!;
+    assert.equal(runCall[runCall.indexOf('--cwd') + 1], plain);
+    assert.match(formatScout(r), /`path:line` or source URLs/);
+  });
+
+  test('refusals: missing template, no lead, no space label, bad name, empty question, taken name', () => {
     const ok = { name: 'look', task: 'q', lead: 't3' };
     let s = setup({ templates: ['worker'], leadLabels: LEAD });
     let r = startScout({ ...ok, cwd: s.root }, s.run);
@@ -509,8 +530,6 @@ describe('scout', () => {
     assert.ok(!r.ok && /terminal id/.test(r.reason));
     r = startScout({ ...ok, task: '  ', cwd: s.root }, s.run);
     assert.ok(!r.ok && /empty/.test(r.reason));
-    r = startScout({ ...ok, cwd: tmp }, s.run);
-    assert.ok(!r.ok && /not inside a git repository/.test(r.reason));
 
     s = setup({ templates: ['scout'] });
     r = startScout({ ...ok, cwd: s.root }, s.run);

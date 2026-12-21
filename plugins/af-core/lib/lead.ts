@@ -8,7 +8,9 @@ import { mainCheckout, type Run } from './worker.ts';
  * The lead at session start (docs/stage-3-plan.md §8, step 3c): who is the lead, the lead rules, start housekeeping.
  *
  * A session is the lead when it runs in an hc terminal (`HC_TERMINAL_ID`) with no parent and no `harness.role=worker`
- * label, inside a git repository. Outside herdr nobody is a lead. Every `hc` and `git` call goes through `Run`
+ * label. Inside a git repository it leads workers; anywhere else it is a research lead, which only starts scouts. The
+ * af-controls guard denies the Agent tool to both, so both must get rules with a working scout command
+ * (af-controls/tests/lead-agreement.test.ts). Outside herdr nobody is a lead. Every `hc` and `git` call goes through `Run`
  * (in production `runTool`, which strips the session's herdr identity), so tests drive it with a fake `hc`.
  */
 
@@ -18,7 +20,8 @@ export type Role =
   | { kind: 'none' }
   | { kind: 'worker' }
   | { kind: 'unknown'; reason: string }
-  | { kind: 'lead'; terminal: string; root: string; porcelain: string };
+  | { kind: 'lead'; terminal: string; root: string; porcelain: string }
+  | { kind: 'research-lead'; terminal: string };
 
 const json = (r: ReturnType<Run>): unknown => {
   if (!r.ok) return undefined;
@@ -44,7 +47,7 @@ export function sessionRole(cwd: string, terminal: string | undefined, run: Run)
   if (filled(g.parent) || obj(g.labels)[ROLE_LABEL] === 'worker') return { kind: 'worker' };
   const list = run('git', ['-C', cwd, 'worktree', 'list', '--porcelain']);
   const root = list.ok ? mainCheckout(list.stdout) : undefined;
-  if (!list.ok || !root) return { kind: 'none' }; // not a repository: nothing to lead
+  if (!list.ok || !root) return { kind: 'research-lead', terminal }; // not a repository: no pieces, only research
   return { kind: 'lead', terminal, root, porcelain: list.stdout };
 }
 
@@ -134,6 +137,19 @@ export function leadPaths(root: string, workerScript: string, env: NodeJS.Proces
 /** The lead rules with their paths filled in. */
 export function renderLeadRules(template: string, p: LeadPaths): string {
   return template.replaceAll('{{worker}}', p.workerScript).replaceAll('{{ledger}}', p.ledger).replaceAll('{{briefs}}', p.briefs).trim();
+}
+
+/** The context a research lead gets at start: its rules and terminal id. */
+export function researchContext(template: string, role: Extract<Role, { kind: 'research-lead' }>, workerScript: string): string {
+  return `${template.replaceAll('{{worker}}', workerScript).trim()}\n\nLead terminal: ${role.terminal}.`;
+}
+
+/**
+ * herdr did not answer at start, so the role is unknown, but the guard may deny the Agent tool once herdr is back:
+ * how to find the role, and the scout command for a lead.
+ */
+export function unknownRoleContext(terminal: string, workerScript: string): string {
+  return `herdr did not answer at start, so this session's role is unknown. If the Agent tool is denied, run \`hc get ${terminal} --json\`: with a \`parent\` or the label \`${ROLE_LABEL}=worker\` this is a worker, which starts nothing. Otherwise it is a lead: send independent questions to parallel scouts, \`node ${workerScript} scout --name <name> --task "<question>"\`, then \`hc wait --children any\`.`;
 }
 
 /** The context a lead gets at start: rules, then housekeeping results and the takeover note, each only when there is something. */

@@ -1,13 +1,15 @@
 ---
 name: lead
 description: AI Foundation lead session in herdr — brief and ledger templates, the brief, report and findings contracts, ledger states and takeover steps. The lead rules injected at session start stay short; the details live here.
-when_to_use: Only in the lead session (the lead rules were injected at start) when it writes a brief, starts a worker, updates the ledger, reviews a worker's report, sends findings, or takes over from an earlier lead. Not in a worker and not outside herdr.
+when_to_use: Only in the lead session (the lead rules were injected at start) when it writes a brief, starts a worker, updates the ledger, reviews a worker's report, sends findings, or takes over from an earlier lead. Not in a worker, not in a research lead (a herdr session outside a git repository) and not outside herdr.
 user-invocable: false
 ---
 
 # lead
 
 The lead plans, briefs, reviews and reports; workers in their own worktrees do the edits (ADR 0006, ADR 0008 T6/T7). Paths come from the lead rules injected at start: the **briefs** folder, the **ledger** file and the worker script. Use those; never guess the data folder.
+
+A herdr session outside a git repository is a **research lead**: its short rules at start are complete, it only sends questions to scouts, and nothing below applies to it.
 
 ## Brief (T7)
 
