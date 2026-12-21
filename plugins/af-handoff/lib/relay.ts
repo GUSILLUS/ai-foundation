@@ -5,7 +5,7 @@
  * | Where    | Restart                                                                                     | Fork                         |
  * | -------- | ------------------------------------------------------------------------------------------- | ---------------------------- |
  * | herdr    | `hc get` the old terminal → `hc run --bg --keep --rm --json` with its cwd, labels, parent,   | the same `hc run`, the old   |
- * |          | (the cwd only when its project holds the handoff, else the hook's cwd, else no start: relayCwd) |                              |
+ * |          | (the cwd only in the session's own checkout, else the hook's cwd, else no start: relayCwd)  |                              |
  * |          | running `env AF_HANDOFF_FILE=<file> claude <kept flags> "<prompt>"` → wait until its Claude  | terminal stays               |
  * |          | is up (answering its add-dir prompt for kept `--add-dir` directories only) → `hc keep --off`,|                              |
  * |          | `hc kill`, `hc rm` the old one (a step that fails because the terminal is gone is no failure)|                              |
@@ -20,7 +20,7 @@ import { spawn } from 'node:child_process';
 import { accessSync, constants, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { dataDir } from './shared/project-registry.ts';
+import { dataDir, findRepoRoot } from './shared/project-registry.ts';
 import { handoffPlace } from './snapshot.ts';
 
 export type Run = (cmd: string, args: string[], opts?: { cwd?: string; timeoutMs?: number }) => { ok: true; stdout: string } | { ok: false };
@@ -413,23 +413,28 @@ export interface RelayDeps {
  */
 export type RelayResult = { ok: true; detail: string; warn?: string } | { ok: false; rule: string; reason: string; tool?: string };
 
+/** Both folders are in one checkout (or both outside git); a linked worktree and its main checkout are two. */
+const sameCheckout = (a: string, b: string) => findRepoRoot(a) === findRepoRoot(b);
+
 /**
- * The folder the new herdr terminal starts in: the first of the old terminal's folder and the hook's `cwd` whose project
- * keeps its handoffs where the handoff is — the folder the new session's SessionStart accepts `AF_HANDOFF_FILE` from.
+ * The folder the new herdr terminal starts in: the old terminal's folder when it is in the same checkout as the hook's
+ * `cwd`, else the hook's `cwd`. Either must belong to a project that keeps its handoffs where the handoff is — the folder
+ * the new session's SessionStart accepts `AF_HANDOFF_FILE` from. That test alone is not enough: a linked worktree shares
+ * the handoff folder with the main checkout, and a session working in one must not continue in the other.
  * `hc get`'s top-level `cwd` is the folder the terminal was *started* in, not where its program runs now (checked on a
  * scratch terminal 2026-12-20: `--cwd a` then `cd b` still reports `a`; only `foreground.cwd` follows): a shell opened in
  * one project where the user then ran `cd <other project> && claude` reports the first project. Undefined when neither
- * belongs to the handoff's project: the relay must not start the session in another project.
+ * will do: the relay must not start the session in another project.
  */
 export function relayCwd(job: Job, old: Terminal, handoffs: (cwd: string) => string): string | undefined {
   const want = path.resolve(path.dirname(job.file));
-  const candidates = [old.cwd, job.cwd].filter((c): c is string => typeof c === 'string' && c !== '');
+  const candidates = old.cwd && sameCheckout(old.cwd, job.cwd) ? [old.cwd, job.cwd] : [job.cwd];
   return candidates.find((c) => path.resolve(handoffs(c)) === want);
 }
 
 /** The rule of a herdr relay that found no folder of the handoff's project to start the new session in. */
 export const CWD_MISMATCH = 'relay-cwd-mismatch';
-/** The rule of a herdr relay that started in the hook's folder because the old terminal's folder is another project's. */
+/** The rule of a herdr relay that started in the hook's folder because the old terminal's folder is another project's or another checkout. */
 export const CWD_FALLBACK = 'relay-cwd-fallback';
 
 /** The desktop notification body after a failed relay: a cwd refusal names the folder to start in. Never transcript content. */
@@ -478,11 +483,12 @@ async function herdr(job: Job, d: RelayDeps): Promise<RelayResult> {
   const parentLive = old.parent ? parseTerminal(parse(d.run('hc', ['get', old.parent, '--json'])))?.state === 'live' : false;
   const base = relayCwd(job, old, d.handoffs ?? ((c) => path.join(handoffPlace(c, d.env).dir, 'handoffs')));
   if (!base) {
-    return { ok: false, rule: CWD_MISMATCH, reason: `neither the terminal's folder ${old.cwd ?? '(none)'} nor ${job.cwd} keeps its handoffs in ${path.dirname(job.file)}; ${old.address} kept. To continue, ${manualLine(job.mode, job.cwd, job.file)}` };
+    return { ok: false, rule: CWD_MISMATCH, reason: `no folder of the handoff's project to start in: the terminal's folder is ${old.cwd ?? '(none)'}, the session's ${job.cwd}, the handoff in ${path.dirname(job.file)}; ${old.address} kept. To continue, ${manualLine(job.mode, job.cwd, job.file)}` };
   }
   const moved = old.cwd !== undefined && old.cwd !== base;
   const warn = moved ? { warn: CWD_FALLBACK } : {};
-  const cwdNote = moved ? `; started in ${base}: the terminal's folder ${old.cwd} belongs to another project` : '';
+  const why = moved && sameCheckout(old.cwd ?? '', job.cwd) ? 'belongs to another project' : "is outside the session's checkout";
+  const cwdNote = moved ? `; started in ${base}: the terminal's folder ${old.cwd} ${why}` : '';
   const plan = decideParent(old, parentLive, (old.parent && !parentLive) || orphanedWorker(old) ? findLead({ ...old, cwd: base }, d.run) : undefined);
   const command = sessionCommand(job.file, d.cmdline(job.owner), job.mode, d.isDir ?? ((p) => isDirectory(path.resolve(base, p))), claudeLauncher(d.env));
   // The old session already accepted these directories: only they may be answered "yes" on the new one.

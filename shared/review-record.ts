@@ -1,5 +1,5 @@
 /**
- * Review records (Stage 3 plan, step 2f): one JSON file per branch in the project's data folder
+ * Review records (Stage 3 plan, step 2f): one JSON file per branch (per worktree on a detached HEAD) in the project's data folder
  * (`<project>/reviews/`, or `unregistered/<repo>/reviews/`), never in the repository. Paths of client code
  * stay inside the client's own folder. The commit gate reads `passed`; the review skill writes rounds.
  */
@@ -8,7 +8,7 @@ import path from 'node:path';
 import type { Finding } from './finding.ts';
 import { levelOf, parseDiff } from './review-diff.ts';
 import { diffTrees } from './review-git.ts';
-import { dataDir, findRepoRoot, projectDir, readRegistry, resolveProject, unregisteredDir } from './project-registry.ts';
+import { findGitDir, projectData } from './project-registry.ts';
 
 export const MAX_ROUNDS = 3;
 
@@ -47,20 +47,23 @@ export interface ReviewRecord {
   passed: { tree: string; at: string; round: number; note?: string }[];
 }
 
-/** Data folder of the project the folder belongs to: the registry's, or `unregistered/<repo root>`. */
+/** Data folder of the project the folder belongs to (`projectData`): a worktree uses its main checkout's. */
 export function projectDataDir(cwd: string, env: NodeJS.ProcessEnv = process.env): string {
-  const reg = readRegistry(dataDir(env));
-  if (reg.ok) {
-    const res = resolveProject(cwd, reg.projects);
-    if (res.kind === 'found') return projectDir(res.entry, env);
-  }
-  return unregisteredDir(findRepoRoot(cwd) ?? cwd, env);
+  return projectData(cwd, env, 'reviews').dir;
 }
 
 const branchFile = (branch: string) => `${branch.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 120) || 'detached'}.json`;
 
+/**
+ * The record file of a branch. On a detached HEAD (`branch` is `detached`) a linked worktree that shares the folder gets
+ * `detached@<worktree>.json`: worktrees must not count each other's rounds. `<worktree>` is git's own name for it (the
+ * folder name, numbered when taken), so it is unique in the repository; `@` never appears in a branch's file name.
+ */
 export function recordPath(cwd: string, branch: string, env: NodeJS.ProcessEnv = process.env): string {
-  return path.join(projectDataDir(cwd, env), 'reviews', branchFile(branch));
+  const data = projectData(cwd, env, 'reviews');
+  const gitDir = branch === 'detached' && data.worktree && !data.own ? findGitDir(data.worktree) : undefined;
+  const file = gitDir ? `detached@${branchFile(path.basename(gitDir))}` : branchFile(branch);
+  return path.join(data.dir, 'reviews', file);
 }
 
 export function emptyRecord(branch: string): ReviewRecord {

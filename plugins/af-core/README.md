@@ -65,4 +65,6 @@ Everything is shown before writing and written only after approval. The determin
 
 **Status line** (`scripts/statusline.ts`, installed by the `setup` skill into `statusLine`): model and effort, folder, git, context against the handoff thresholds, 5h/7d limits, session time and cost, herdr role, launcher account. Reads only the documented session JSON; any failure prints a short fallback and exits 0. `setup --apply` writes it when none is set and replaces another one only with `--replace-statusline`.
 
+**Worker cleanup** (`scripts/worker.ts`, plan §9): `close <branch>` ends a reviewed worker's terminals; `remove <branch>` also removes the merged worktree and branch, then moves its transcripts into the main checkout's transcript folder (never overwriting). `sweep` cleans up after earlier removed worktrees and vanished temp folders: it only lists by default, `--apply` moves, `--apply --delete-temp` also deletes the temp leftovers.
+
 Card template — `templates/context.md`. Decisions — ADR 0004. Every change comes with a test and an entry in the root `CHANGELOG.md`.
