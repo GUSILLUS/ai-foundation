@@ -7,7 +7,7 @@
  *       branch <type>/<name>, worktree <worktreeDir>/<repo>/<type>-<name>, then a herdr terminal running
  *       the `worker` template with the brief; answers Claude's folder-trust prompt when it appears.
  *   scout --name <name> --task <question>
- *       a read-only `scout` template terminal in the main checkout, in a new tab of the lead's own herdr space,
+ *       a read-only `scout` template terminal in the main checkout (outside git: in the current folder), in a new tab of the lead's own herdr space,
  *       with the lead as parent; no branch, no worktree. Its answer comes back with `hc send`.
  *   close <branch>
  *       ends the herdr terminals started in the branch's worktree (after "Review passed", none working);

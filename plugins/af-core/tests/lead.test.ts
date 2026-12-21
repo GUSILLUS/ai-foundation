@@ -4,13 +4,14 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, test } from 'node:test';
-import { housekeeping, leadContext, leadPaths, renderLeadRules, sessionRole, type Housekeeping, type Role } from '../lib/lead.ts';
+import { housekeeping, leadContext, leadPaths, renderLeadRules, researchContext, sessionRole, unknownRoleContext, type Housekeeping, type Role } from '../lib/lead.ts';
 import { buildSessionContext, SESSION_START_LIMIT } from '../lib/session-context.ts';
 import { runTool } from '../lib/shared/hook-runtime.ts';
 import type { Run } from '../lib/worker.ts';
 
 // Synthetic repositories, terminals and paths only.
 const RULES_FILE = path.join(import.meta.dirname, '..', 'context', 'lead-rules.md');
+const RESEARCH_FILE = path.join(import.meta.dirname, '..', 'context', 'research-lead-rules.md');
 
 let base: string;
 beforeEach(() => {
@@ -82,10 +83,12 @@ describe('sessionRole', () => {
     assert.equal(sessionRole(r.root, 't2', fakeHc([{ address: 't2', parent: 't1' }]).run).kind, 'worker');
     assert.equal(sessionRole(r.root, 't2', fakeHc([{ address: 't2', labels: { 'harness.role': 'worker' } }]).run).kind, 'worker');
   });
-  test('not a repository → none; herdr silent → unknown', () => {
+  test('not a repository → research lead; herdr silent → unknown', () => {
     const dir = path.join(base, 'plain');
     mkdirSync(dir);
-    assert.equal(sessionRole(dir, 't1', fakeHc([{ address: 't1' }]).run).kind, 'none');
+    assert.deepEqual(sessionRole(dir, 't1', fakeHc([{ address: 't1' }]).run), { kind: 'research-lead', terminal: 't1' });
+    assert.equal(sessionRole(dir, 't2', fakeHc([{ address: 't2', parent: 't1' }]).run).kind, 'worker');
+    assert.equal(sessionRole(dir, undefined, fakeHc([]).run).kind, 'none');
     const r = repo();
     assert.equal(sessionRole(r.root, 't1', fakeHc([], { down: true }).run).kind, 'unknown');
     assert.equal(sessionRole(r.root, 't9', fakeHc([{ address: 't1' }]).run).kind, 'unknown');
@@ -155,6 +158,7 @@ describe('lead context', () => {
     assert.match(rule1, /hc wait --children any/);
     assert.match(rule1, /verify its `path:line`/);
     assert.match(rule1, /a change — a worker/);
+    assert.match(rule1, /one scout per question/);
     assert.ok(readFileSync(RULES_FILE, 'utf8').length <= 2_000, 'lead rules budget');
   });
   test('a registered project keeps its lead folder in the project data folder', () => {
@@ -195,6 +199,36 @@ describe('lead context', () => {
   });
 });
 
+describe('research lead context (outside git)', () => {
+  const template = readFileSync(RESEARCH_FILE, 'utf8');
+  const text = researchContext(template, { kind: 'research-lead', terminal: 't7' }, '/plug/scripts/worker.ts');
+
+  test('names a runnable scout command and the terminal; no placeholder is left', () => {
+    assert.doesNotMatch(text, /\{\{/);
+    assert.match(text, /node \/plug\/scripts\/worker\.ts scout --name <name> --task "<question>"/);
+    assert.match(text, /Lead terminal: t7/);
+  });
+  test('independent questions go to parallel scouts, plans from other skills too; small lookups stay', () => {
+    assert.match(text, /in parallel/);
+    assert.match(text, /hc wait --children any/);
+    assert.match(text, /[Vv]erify/);
+    assert.match(text, /plan from another skill/);
+    assert.match(text, /~3 reads/);
+    assert.match(text, /lead session in that repository/);
+  });
+  test('no ledger, brief, worktree or merge rules; well under the git lead rules', () => {
+    assert.doesNotMatch(text, /ledger|brief|worktree|merge/i);
+    assert.ok(template.length <= readFileSync(RULES_FILE, 'utf8').length * 0.7, `${template.length}`);
+  });
+  test('herdr silent at start: a conditional note still names the scout command', () => {
+    const note = unknownRoleContext('t7', '/plug/scripts/worker.ts');
+    assert.match(note, /hc get t7 --json/);
+    assert.match(note, /node \/plug\/scripts\/worker\.ts scout --name <name> --task "<question>"/);
+    assert.match(note, /worker/);
+    assert.ok(note.length < 600);
+  });
+});
+
 describe('session-start hook title', () => {
   test('a lead in herdr gets sessionTitle; hc down → no title and exit 0', () => {
     const r = repo();
@@ -203,13 +237,20 @@ describe('session-start hook title', () => {
     const hc = path.join(bin, 'hc');
     writeFileSync(hc, '#!/bin/sh\necho \'{"address":"t5","parent":null,"labels":{},"state":"live"}\'\n', { mode: 0o755 });
     const hook = path.join(import.meta.dirname, '..', 'hooks', 'session-start.ts');
-    const go = (env: NodeJS.ProcessEnv) =>
-      spawnSync(process.execPath, [hook], { input: JSON.stringify({ hook_event_name: 'SessionStart', source: 'startup', cwd: r.root, session_id: 's' }), encoding: 'utf8', env });
+    const go = (env: NodeJS.ProcessEnv, cwd = r.root) =>
+      spawnSync(process.execPath, [hook], { input: JSON.stringify({ hook_event_name: 'SessionStart', source: 'startup', cwd, session_id: 's' }), encoding: 'utf8', env });
     const env = { PATH: `${bin}:${process.env.PATH}`, HOME: base, HC_TERMINAL_ID: 't5', AF_DATA_DIR: path.join(base, 'data') };
     const ok = go(env);
     assert.equal(ok.status, 0);
     assert.equal(JSON.parse(ok.stdout).hookSpecificOutput.sessionTitle, 'lead t5');
+    const plain = path.join(base, 'plain');
+    mkdirSync(plain);
+    const research = JSON.parse(go(env, plain).stdout).hookSpecificOutput;
+    assert.equal(research.sessionTitle, 'lead t5');
+    assert.match(research.additionalContext, /Research lead rules[\s\S]*Lead terminal: t5/);
+    assert.doesNotMatch(research.additionalContext, /# Lead rules/);
     const down = go({ ...env, PATH: '/nonexistent' });
+    assert.match(down.stdout, /worker\.ts scout/);
     assert.equal(down.status, 0);
     assert.equal(down.stdout.includes('sessionTitle'), false);
   });

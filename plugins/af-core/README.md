@@ -18,6 +18,12 @@ claude plugin install af-core@ai-foundation
 1. global rules — `context/global-rules.md` (up to 2,000 characters);
 2. the project card — `~/ai-foundation-data/projects/<client>/<project>/context.md` (up to 6,000 characters, a longer one is cut at a section) and paths to the project knowledge base and the client's shared knowledge.
 
+In a herdr-app terminal with no parent the session is a lead and also gets, between the two:
+
+- in a git repository — the lead rules (`context/lead-rules.md`): pieces, workers, review, ledger;
+- anywhere else — the research lead rules (`context/research-lead-rules.md`): independent questions go to parallel read-only scouts (`scripts/worker.ts scout`, which outside git runs in the session's folder), the lead verifies the answers;
+- herdr did not answer — a short note on how to find the role, with the scout command.
+
 **Response style** (`output-styles/i-have-adhd.md`) — the [i-have-adhd](https://github.com/ayghri/i-have-adhd) skill text as an output style with `force-for-plugin: true`: while af-core is enabled it is part of the system prompt on every turn (it replaces any `outputStyle` you set) and keeps Claude Code's coding instructions. "stop adhd mode" or "normal mode" turns it off for the session. License — `THIRD-PARTY-NOTICES.md`.
 
 The project is identified only by the registry `~/ai-foundation-data/projects.json` — by git remote (works in worktrees too), falling back to the path:

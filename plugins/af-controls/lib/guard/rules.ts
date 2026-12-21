@@ -535,10 +535,10 @@ export const agentInHerdr: Rule = (call) => {
   const t = call.terminal();
   if (!t) return { degrade: 'agent-in-herdr: could not read this terminal from herdr' };
   if (isWorker(t)) return null;
-  // An hc terminal without a parent: a lead.
+  // An hc terminal without a parent: a lead, in a git repository or not (af-core gives both a scout command at start).
   return {
     rule: 'agent-in-herdr',
-    reason: 'agent-in-herdr: in a herdr lead session work goes to visible terminals, not hidden subagents. For a change: a worktree and `hc run --bg --rm --outlive-parent … worker "<task>"`; for a read-only look: a scout, `node <af-core>/scripts/worker.ts scout --name <n> --task "<question>"` (the path is in the lead rules), then `hc wait --children any`.',
+    reason: 'agent-in-herdr: in a herdr lead session work goes to visible terminals, not hidden subagents. This denial is not a reason to do the work alone: start scouts instead, several of them in parallel for independent questions — `node <af-core>/scripts/worker.ts scout --name <n> --task "<question>"` (the full path is in the session start context), then `hc wait --children any` and verify the answers. For a change in a git repository: a worker, as the lead rules say.',
   };
 };
 
