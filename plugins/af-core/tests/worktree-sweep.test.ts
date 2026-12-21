@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
@@ -50,14 +50,31 @@ function setup(o: { live?: string[]; hcDown?: boolean } = {}) {
     writeFileSync(path.join(dir, 'reviews', 'fix_a.json'), '{}');
     return dir;
   };
+  /**
+   * `claude purge <cwd> --dry-run | --yes` as Claude Code 2.1.354 does it: besides the folder's own transcripts it
+   * takes those of every folder nested by path (a recorded `cwd` inside `cwd` that the transcript folder is named
+   * after), on disk or not; siblings stay; exit 1 when there is nothing.
+   */
+  const purge = (cwd: string, mode?: string): ReturnType<Run> => {
+    const projects = path.join(claudeDir, 'projects');
+    const hits = readdirSync(projects)
+      .map((n) => path.join(projects, n))
+      .filter((dir) => {
+        if (dir === transcriptDir(claudeDir, cwd)) return true;
+        const lines = readdirSync(dir).flatMap((n) => readFileSync(path.join(dir, n), 'utf8').trim().split('\n'));
+        const cwds = lines.map((l) => (JSON.parse(l) as { cwd: string }).cwd);
+        return cwds.some((c) => c.startsWith(cwd + path.sep) && transcriptDir(claudeDir, c) === dir);
+      });
+    if (!hits.length) return { ok: false };
+    if (mode === '--yes') for (const dir of hits) rmSync(dir, { recursive: true });
+    const list = hits.map((dir) => `  dir:    ${dir}\n           project transcripts (.jsonl)\n`).join('');
+    return { ok: true, stdout: `\nPurge plan for ${cwd}:\n\n${list}` };
+  };
   const calls: string[][] = [];
   const run: Run = (cmd, args, opts) => {
     if (cmd === 'git') return runTool(cmd, args, opts);
     calls.push([cmd, ...args]);
-    if (cmd === 'claude') {
-      rmSync(transcriptDir(claudeDir, args[1]!), { recursive: true, force: true });
-      return { ok: true, stdout: '' };
-    }
+    if (cmd === 'claude') return purge(args[1]!, args[2]);
     if (o.hcDown) return { ok: false };
     return { ok: true, stdout: JSON.stringify({ terminals: (o.live ?? []).map((cwd) => ({ address: 't1', cwd: path.join(base, cwd), state: 'live' })) }) };
   };
@@ -161,6 +178,57 @@ describe('applySweep', () => {
     assert.ok(existsSync(temp));
     assert.match(out, /claude purge.*failed/);
     assert.ok(readFileSync(path.join(temp, 's1.jsonl'), 'utf8').length > 0);
+  });
+  test('a purge that fails after a clean dry run is reported too', () => {
+    const { s, temp } = both();
+    const failing: Run = (c, a, o) => (a.includes('--yes') ? { ok: false } : s.run(c, a, o));
+    const out = applySweep(planSweep(s.options, failing), { deleteTemp: true }, s.options, failing);
+    assert.ok(existsSync(temp));
+    assert.ok(out.includes(`not deleted, \`claude purge ${path.join(s.tempDir, 'x')}\` failed: ${temp}`), out);
+  });
+  test('a nested folder the plan does not list keeps its transcripts, and so does its parent, with the reason', () => {
+    for (const why of ['exists', 'live', 'ambiguous'] as const) {
+      const s = setup();
+      const [p, x] = [path.join(s.tempDir, 'p'), path.join(s.tempDir, 'p', 'x')];
+      const [parent, nested, sibling] = [s.transcript(p), s.transcript(x), s.transcript(path.join(s.tempDir, 'p-sib'))];
+      if (why === 'ambiguous') s.transcript(path.join(s.tempDir, 'p-x'), 's2'); // the same folder name as p/x
+      const plan = planSweep(s.options, s.run);
+      if (why === 'exists') mkdirSync(x, { recursive: true }); // back between plan and apply
+      if (why === 'live') {
+        plan.remove = plan.remove.filter((i) => i.dir !== nested);
+        plan.skip.push({ dir: nested, reason: `a live terminal works in ${x}` });
+      }
+      const out = applySweep(plan, { deleteTemp: true }, s.options, s.run);
+      assert.ok(existsSync(path.join(nested, 's1.jsonl')), why);
+      assert.ok(existsSync(parent), why);
+      assert.ok(!existsSync(sibling), why);
+      assert.ok(out.split('\n').some((l) => l.startsWith('- not deleted') && l.endsWith(`: ${parent}`)), out);
+      assert.match(out, /deleted 1 folder\(s\)/);
+    }
+  });
+  test('a purge that would take an unplanned nested folder is refused by its dry run', () => {
+    const s = setup();
+    const parent = s.transcript(path.join(s.tempDir, 'p'));
+    const plan = planSweep(s.options, s.run);
+    const nested = s.transcript(path.join(s.tempDir, 'p', 'x')); // appeared after planning
+    const out = applySweep(plan, { deleteTemp: true }, s.options, s.run);
+    assert.ok(existsSync(nested) && existsSync(parent));
+    assert.ok(out.includes(`would also delete ${nested}`), out);
+    assert.ok(!s.calls.some((c) => c.includes('--yes')));
+  });
+  test('parent and nested folder both listed: both deleted, counted, no failure reported', () => {
+    const s = setup();
+    const dirs = ['p', 'p/x', 'p/x/deep'].map((d) => s.transcript(path.join(s.tempDir, d)));
+    const out = applySweep(planSweep(s.options, s.run), { deleteTemp: true }, s.options, s.run);
+    assert.ok(dirs.every((d) => !existsSync(d)));
+    assert.equal(out, '- deleted 3 folder(s)\n');
+  });
+  test('a purge whose list cannot be read deletes nothing', () => {
+    const { s, temp } = both();
+    const odd: Run = (c, a, o) => (c === 'claude' && a.includes('--dry-run') ? { ok: true, stdout: 'a new format' } : s.run(c, a, o));
+    const out = applySweep(planSweep(s.options, odd), { deleteTemp: true }, s.options, odd);
+    assert.ok(existsSync(temp));
+    assert.match(out, /not deleted/);
   });
 });
 
