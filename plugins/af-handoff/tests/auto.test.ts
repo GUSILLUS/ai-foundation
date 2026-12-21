@@ -5,6 +5,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, test } from 'node:test';
 import { CLAIM_WINDOW_MS, GC_DAYS, HANDOFF_NOTICES, RESTORED_MIN_WORK_TOKENS, check, claim, forkPath, gc, handoffAt, handoffPath, isForkFile, ownerPid, places, readUsage, register, restoreHandoff, stop, titleSlug, type StartRelay } from '../lib/auto.ts';
 import type { Job } from '../lib/relay.ts';
+import { restore, saveSnapshot } from '../lib/snapshot.ts';
 import type { HookInput, HookOutcome } from '../lib/shared/hook-runtime.ts';
 import type { Notice } from '../lib/shared/notify.ts';
 
@@ -312,6 +313,8 @@ describe('restore', () => {
       const p = places(repo, env);
       mkdirSync(p.root, { recursive: true });
       writeFileSync(path.join(p.root, `20261215-025658-clear-${session8}.md`), '# Session snapshot\n');
+      mkdirSync(p.state, { recursive: true });
+      writeFileSync(path.join(p.state, `cleared-${ownerPid()}`), session8); // SessionEnd(clear) writes both
     };
 
     test('the cleared session’s handoff, named by its -clear- snapshot, is claimed and announced', () => {
@@ -395,5 +398,82 @@ describe('restore', () => {
     utimesSync(old, t, t);
     gc(places(repo, env));
     assert.ok(!existsSync(old));
+  });
+});
+
+describe('a lead and workers share one handoff folder', () => {
+  let wt: string;
+  beforeEach(() => {
+    // A linked worktree as git lays it out: `.git` file, `gitdir` with `commondir`.
+    const gitDir = path.join(repo, '.git', 'worktrees', 'fix-a');
+    wt = path.join(tmp, 'wt', 'fix-a');
+    mkdirSync(gitDir, { recursive: true });
+    mkdirSync(wt, { recursive: true });
+    writeFileSync(path.join(gitDir, 'commondir'), '../..\n');
+    writeFileSync(path.join(gitDir, 'HEAD'), 'ref: refs/heads/fix/a\n');
+    writeFileSync(path.join(wt, '.git'), `gitdir: ${gitDir}\n`);
+  });
+  const LEAD = '11111111-lead';
+  const WORKER = '22222222-work';
+  const NEXT = '33333333-next';
+  const at = (cwd: string, session: string, event = 'SessionStart', source = 'startup') => input(event, { cwd, session_id: session, source } as Partial<HookInput>);
+  /** The session runs once (its state is recorded) and writes its handoff. */
+  const writes = (cwd: string, session: string) => {
+    check(at(cwd, session, 'UserPromptSubmit'), env);
+    const p = places(cwd, env);
+    mkdirSync(p.handoffs, { recursive: true });
+    const file = path.join(p.handoffs, `piece-${session.slice(0, 8)}.md`);
+    writeFileSync(file, `handoff of ${session}`);
+    return file;
+  };
+
+  test('a worktree shares the folder of the main checkout', () => {
+    assert.equal(places(wt, env).root, places(repo, env).root);
+  });
+  test('after /clear each gets its own handoff, whoever cleared last', () => {
+    writes(repo, LEAD);
+    writes(wt, WORKER);
+    const now = new Date();
+    saveSnapshot(at(repo, LEAD, 'SessionEnd'), 'clear', env, now, 1001);
+    saveSnapshot(at(wt, WORKER, 'SessionEnd'), 'clear', env, new Date(now.getTime() + 2000), 1002);
+    assert.match(text(restoreHandoff(at(repo, NEXT, 'SessionStart', 'clear'), env, Date.now(), 1001)), /handoff of 11111111/);
+    assert.match(text(restoreHandoff(at(wt, NEXT, 'SessionStart', 'clear'), env, Date.now(), 1002)), /handoff of 22222222/);
+  });
+  test('after /clear a process whose session left no handoff takes nobody else\'s', () => {
+    writes(wt, WORKER);
+    saveSnapshot(at(wt, WORKER, 'SessionEnd'), 'clear', env, new Date(), 1002);
+    assert.equal(restoreHandoff(at(repo, NEXT, 'SessionStart', 'clear'), env, Date.now(), 1001), undefined);
+    assert.equal(restore(at(repo, NEXT, 'SessionStart', 'clear'), env, new Date(), 1001).kind, 'pass');
+  });
+  test('a plain start takes only a handoff written in the same checkout', () => {
+    const file = writes(repo, LEAD);
+    assert.equal(restoreHandoff(at(wt, NEXT), env), undefined, 'a new worker leaves the lead\'s');
+    assert.ok(existsSync(file));
+    writes(wt, WORKER);
+    assert.match(text(restoreHandoff(at(repo, NEXT), env)), /handoff of 11111111/);
+    assert.equal(restoreHandoff(at(repo, NEXT), env), undefined, 'the lead leaves the worker\'s');
+    assert.match(text(restoreHandoff(at(wt, NEXT), env)), /handoff of 22222222/);
+  });
+  test('a fork written by a worker stays in its checkout; a handoff with no recorded checkout belongs to the main one', () => {
+    check(at(wt, WORKER, 'UserPromptSubmit'), env);
+    const p = places(wt, env);
+    mkdirSync(p.handoffs, { recursive: true });
+    writeFileSync(forkPath(p, WORKER, 'side'), 'worker fork');
+    assert.equal(restoreHandoff(at(repo, NEXT), env), undefined);
+    writeFileSync(path.join(p.handoffs, 'legacy-99999999.md'), 'legacy');
+    assert.match(text(restoreHandoff(at(repo, NEXT), env)), /legacy/);
+  });
+  test('a worker gets no pointer to a manual handoff of the shared folder', () => {
+    const p = places(repo, env);
+    mkdirSync(p.root, { recursive: true });
+    writeFileSync(path.join(p.root, '20261213-100000-manual.md'), 'lead');
+    assert.equal(restore(at(wt, NEXT), env).kind, 'pass');
+    assert.equal(restore(at(repo, NEXT), env).kind, 'context');
+  });
+  test('a handoff written in the worktree before the folders were shared is still found there', () => {
+    const old = path.join(env.AF_DATA_DIR!, 'unregistered', wt.replace(/[^a-zA-Z0-9]/g, '-').slice(-120), 'handoff');
+    mkdirSync(path.join(old, 'handoffs'), { recursive: true });
+    writeFileSync(path.join(old, 'handoffs', 'was-44444444.md'), 'from before');
+    assert.match(text(restoreHandoff(at(wt, NEXT), env)), /from before/);
   });
 });

@@ -46,6 +46,21 @@ export function findRepoRoot(start: string): string | undefined {
   }
 }
 
+/**
+ * The main checkout of the repository `start` is in, read from `.git` and `commondir` without running git: a linked
+ * worktree gives the main checkout's root. Anything else — the main checkout, a submodule, a worktree of a bare or
+ * separate git directory — gives its own root; a folder outside git gives undefined.
+ */
+export function findMainCheckout(start: string): string | undefined {
+  const root = findRepoRoot(start);
+  if (!root) return undefined;
+  const gitDir = findGitDir(root);
+  if (!gitDir || !existsSync(path.join(gitDir, 'commondir'))) return root;
+  const common = path.resolve(gitDir, readFileSync(path.join(gitDir, 'commondir'), 'utf8').trim());
+  const linked = path.basename(common) === '.git' && path.dirname(gitDir) === path.join(common, 'worktrees');
+  return linked ? path.dirname(common) : root;
+}
+
 /** Repository config: for a worktree — the shared one (`commondir`). */
 export function gitConfigPath(gitDir: string): string {
   const common = path.join(gitDir, 'commondir');
@@ -176,4 +191,36 @@ export function unregisteredDir(root: string, env: NodeJS.ProcessEnv = process.e
 /** Project data folder: `<data>/projects/<client>/<project>`. */
 export function projectDir(entry: Pick<ProjectEntry, 'client' | 'project'>, env: NodeJS.ProcessEnv = process.env): string {
   return path.join(dataDir(env), 'projects', entry.client, entry.project);
+}
+
+export interface ProjectData {
+  dir: string;
+  /** The registry entry; undefined for an unregistered folder. */
+  entry?: ProjectEntry;
+  /** Root of the linked worktree `cwd` is in: it shares `dir` with the main checkout unless `own`. */
+  worktree?: string;
+  /** `dir` is the worktree's own folder from before worktrees shared the main checkout's. */
+  own?: boolean;
+}
+
+/**
+ * The data folder of the folder `cwd` is in: the registered project's (by `cwd`, else by its main checkout), else
+ * `unregistered/<main checkout>`. A linked worktree whose own `unregistered/` folder already holds `area` keeps it,
+ * so what was written there before is still found while the worktree is in use.
+ */
+export function projectData(cwd: string, env: NodeJS.ProcessEnv = process.env, area?: 'handoff' | 'reviews'): ProjectData {
+  const root = findRepoRoot(cwd) ?? path.resolve(cwd);
+  const main = findMainCheckout(cwd) ?? root;
+  const worktree = main === root ? undefined : root;
+  const reg = readRegistry(dataDir(env));
+  if (reg.ok) {
+    let res = resolveProject(cwd, reg.projects);
+    if (res.kind === 'unknown' && worktree) res = resolveProject(main, reg.projects);
+    if (res.kind === 'found') return { dir: projectDir(res.entry, env), entry: res.entry, worktree };
+  }
+  if (worktree && area) {
+    const own = unregisteredDir(worktree, env);
+    if (existsSync(path.join(own, area))) return { dir: own, worktree, own: true };
+  }
+  return { dir: unregisteredDir(main, env), worktree };
 }

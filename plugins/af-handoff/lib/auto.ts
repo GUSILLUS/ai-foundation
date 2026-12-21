@@ -8,9 +8,11 @@
  *   A session that started from a handoff (relay or /clear) asks for the next one only after real work: its
  *   threshold is at least its first measured context + RESTORED_MIN_WORK_TOKENS (see handoffAt).
  * - restore (SessionStart): AF_HANDOFF_FILE (a relay pins it) → after /clear the file this process registered,
- *   else the handoff of the session /clear just ended (named by its `-clear-<session8>` snapshot; the process that
- *   wrote it may be gone, e.g. the session was resumed in a new process) unless a live process owns it →
- *   on a plain start the newest unclaimed handoff of the project younger than 12 h whose owner process is gone.
+ *   else the handoff of the session this process just cleared (`state/cleared-<pid>`, written with its
+ *   `-clear-<session8>` snapshot; the handoff may come from an earlier process of a resumed session) unless a live
+ *   process owns it →
+ *   on a plain start the newest unclaimed handoff of the project younger than 12 h whose owner process is gone and
+ *   whose session worked in the same checkout (a lead and its workers share the folder, not each other's handoffs).
  *   Claiming is a rename to `.md.done`: if the rename fails, another session got it first.
  *
  * Files live in the project's handoff folder in ~/ai-foundation-data, never in a repository:
@@ -27,7 +29,9 @@ import type { HookInput, HookOutcome } from './shared/hook-runtime.ts';
 import { logEvent, once, shortSession } from './shared/hook-runtime.ts';
 import { notify, type Notice } from './shared/notify.ts';
 import { detectPlace, manualLine, startRelay, type Job } from './relay.ts';
-import { handoffPlace, latestClear } from './snapshot.ts';
+import { handoffPlace, latestClear, ownerPid } from './snapshot.ts';
+
+export { ownerPid };
 
 export const CLAIM_WINDOW_MS = 12 * 3_600_000;
 export const GC_DAYS = 30;
@@ -35,7 +39,6 @@ export const GC_DAYS = 30;
 export const RESTORE_LIMIT = 8_000;
 /** A first read of a huge transcript starts this close to its end: context tokens come from the last entries anyway. */
 const MAX_FIRST_READ = 32 * 1024 * 1024;
-const SHELLS = new Set(['sh', 'bash', 'dash', 'zsh', 'fish']);
 
 const short = (id: string) => id.replace(/[^A-Za-z0-9]/g, '').slice(0, 8) || 'nosession';
 const str = (v: unknown) => (typeof v === 'string' ? v : undefined);
@@ -52,6 +55,8 @@ export interface Usage {
   start?: number;
   /** The session started from a handoff (SessionStart claimed one for it). */
   restored?: boolean;
+  /** Root of the linked worktree the session works in; empty or absent for the main checkout and outside git. */
+  home?: string;
 }
 
 /**
@@ -130,11 +135,16 @@ export interface Places {
   handoffs: string;
   owners: string;
   state: string;
+  /** This session's checkout: a linked worktree's root, else empty. */
+  home: string;
+  /** The folder is the worktree's own, from before it was shared with the main checkout. */
+  own: boolean;
 }
 
 export function places(cwd: string, env: NodeJS.ProcessEnv = process.env): Places {
-  const root = handoffPlace(cwd, env).dir;
-  return { root, handoffs: path.join(root, 'handoffs'), owners: path.join(root, 'owners'), state: path.join(root, 'state') };
+  const { dir: root, worktree, shared } = handoffPlace(cwd, env);
+  const home = worktree ?? '';
+  return { root, handoffs: path.join(root, 'handoffs'), owners: path.join(root, 'owners'), state: path.join(root, 'state'), home, own: home !== '' && !shared };
 }
 
 export function titleSlug(t: string): string {
@@ -185,30 +195,6 @@ function saveUsage(p: Places, session: string, u: Usage): void {
 }
 
 // ---------- the owning Claude process ----------
-
-/** Parent pid and command name from /proc (Linux, WSL); undefined elsewhere. */
-function procInfo(pid: number): { ppid: number; name: string } | undefined {
-  try {
-    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
-    const close = stat.lastIndexOf(')');
-    const name = stat.slice(stat.indexOf('(') + 1, close);
-    const ppid = Number(stat.slice(close + 2).split(' ')[1]);
-    return Number.isInteger(ppid) ? { ppid, name } : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-/** The Claude process that runs this hook: the nearest ancestor that is not a shell (hooks run in exec form, so usually the parent). */
-export function ownerPid(start: number = process.ppid): number {
-  let pid = start;
-  for (let i = 0; i < 4; i++) {
-    const info = procInfo(pid);
-    if (!info || !SHELLS.has(info.name.replace(/^-/, ''))) return pid;
-    pid = info.ppid;
-  }
-  return pid;
-}
 
 export function alive(pid: number): boolean {
   try {
@@ -284,6 +270,7 @@ function context(input: HookInput, env: NodeJS.ProcessEnv): Ctx | undefined {
   if (!cwd || !transcript || !session || !existsSync(transcript)) return undefined;
   const p = places(cwd, env);
   const usage = readUsage(transcript, loadUsage(p, session));
+  usage.home = p.home;
   saveUsage(p, session, usage);
   const file = handoffPath(p, session, usage);
   return { p, session, usage, file, written: existsSync(file) };
@@ -409,8 +396,8 @@ function announce(file: string, body: string): HookOutcome {
  * After /clear with no handoff registered by this process: the handoff of the session that was just cleared.
  * SessionEnd(clear) saves the `-clear-<session8>` snapshot before SessionStart(clear) runs; its id names the session.
  */
-function claimCleared(p: Places, now: number): HookOutcome | undefined {
-  const cleared = latestClear(p.root, new Date(now));
+function claimCleared(p: Places, now: number, pid: number): HookOutcome | undefined {
+  const cleared = latestClear(p.root, new Date(now), pid);
   if (!cleared || !existsSync(p.handoffs)) return undefined;
   const name = readdirSync(p.handoffs).find((n) => n.endsWith(`-${short(cleared.session)}.md`));
   if (!name) return undefined;
@@ -424,14 +411,14 @@ function claimCleared(p: Places, now: number): HookOutcome | undefined {
  * SessionStart: claims a handoff for this session, or returns undefined to fall back to the snapshot pointers.
  * A claim marks the session as restored in its state file, so its Stop gate waits for real work (handoffAt).
  */
-export function restoreHandoff(input: HookInput, env: NodeJS.ProcessEnv = process.env, now: number = Date.now()): HookOutcome | undefined {
-  const out = claimForSession(input, env, now);
+export function restoreHandoff(input: HookInput, env: NodeJS.ProcessEnv = process.env, now: number = Date.now(), pid: number = ownerPid()): HookOutcome | undefined {
+  const out = claimForSession(input, env, now, pid);
   const cwd = str(input.cwd);
   const session = str(input.session_id);
   if (out && cwd && session) {
     try {
       const p = places(cwd, env);
-      saveUsage(p, session, { ...(loadUsage(p, session) ?? { offset: 0, context: 0, tools: 0 }), restored: true });
+      saveUsage(p, session, { ...(loadUsage(p, session) ?? { offset: 0, context: 0, tools: 0 }), restored: true, home: p.home });
     } catch {
       // the mark is best-effort: the handoff is restored either way
     }
@@ -439,14 +426,23 @@ export function restoreHandoff(input: HookInput, env: NodeJS.ProcessEnv = proces
   return out;
 }
 
-function claimForSession(input: HookInput, env: NodeJS.ProcessEnv, now: number): HookOutcome | undefined {
+/**
+ * The checkout the writer of a handoff (or fork) file worked in, from its session state; empty when none is recorded.
+ */
+function homeOf(p: Places, file: string): string {
+  const name = path.basename(file);
+  const id = (/^fork-.+-([A-Za-z0-9]{1,8})-\d{14}\.md$/.exec(name) ?? /-([A-Za-z0-9]{1,8})\.md$/.exec(name))?.[1];
+  return (id && loadUsage(p, id)?.home) || '';
+}
+
+function claimForSession(input: HookInput, env: NodeJS.ProcessEnv, now: number, pid: number): HookOutcome | undefined {
   const cwd = str(input.cwd);
   if (!cwd) return undefined;
   const source = str(input.source) ?? 'startup';
   if (source !== 'startup' && source !== 'clear') return undefined;
   const p = places(cwd, env);
   gc(p, now);
-  const mine = path.join(p.owners, String(ownerPid()));
+  const mine = path.join(p.owners, String(pid));
   let owned: string | undefined;
   try {
     owned = readFileSync(mine, 'utf8').trim();
@@ -464,14 +460,15 @@ function claimForSession(input: HookInput, env: NodeJS.ProcessEnv, now: number):
   if (source === 'clear') {
     const body = owned ? claim(owned) : undefined;
     if (owned && body !== undefined) return announce(owned, body);
-    return claimCleared(p, now);
+    return claimCleared(p, now, pid);
   }
   if (!existsSync(p.handoffs)) return undefined;
   const busy = liveOwned(p);
   const fresh = readdirSync(p.handoffs)
     .filter((n) => n.endsWith('.md'))
     .map((n) => path.join(p.handoffs, n))
-    .filter((f) => !busy.has(f))
+    // The folder is shared by every checkout of the repository: only one's own checkout's handoffs.
+    .filter((f) => !busy.has(f) && (p.own || homeOf(p, f) === p.home))
     .map((f) => ({ f, t: statSync(f).mtimeMs }))
     .filter((x) => now - x.t < CLAIM_WINDOW_MS)
     .sort((a, b) => b.t - a.t);

@@ -1,11 +1,14 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { projectData, unregisteredDir } from './shared/project-registry.ts';
 import { mainCheckout, type Run } from './worker.ts';
+import { formatMove, moveInto, type Move } from './worktree-data.ts';
 
 /**
  * Cleanup of a worker's piece (docs/stage-3-plan.md §9): `close` ends the herdr terminals working in the branch's
- * worktree; `remove` also removes the worktree and the branch once the branch is merged. Every refusal names its
+ * worktree; `remove` also removes the worktree and the branch once the branch is merged, and then moves the
+ * worktree's transcripts (and old data folder) into the main checkout's. Every refusal names its
  * reason; the lead tells the user instead of forcing.
  *
  * A Claude transcript records a message sent with `hc send` like one a person typed, so the sender is read from the
@@ -213,6 +216,7 @@ export interface CloseOptions {
   /** Any folder of the repository; the main checkout is found from it. */
   cwd: string;
   claudeDir: string;
+  env?: NodeJS.ProcessEnv;
 }
 
 export interface Closed {
@@ -220,7 +224,7 @@ export interface Closed {
   name?: string;
 }
 
-export type CloseResult = { ok: true; worktree: string | undefined; closed: Closed[]; left: Closed[] } | { ok: false; reason: string };
+export type CloseResult = { ok: true; worktree: string | undefined; closed: Closed[]; left: Closed[]; moves?: Move[] } | { ok: false; reason: string; moves?: Move[] };
 
 interface Found {
   address: string;
@@ -310,6 +314,7 @@ export function removeWorker(o: CloseOptions, run: Run): CloseResult {
     if (st.stdout.trim()) return { ok: false, reason: `the worktree has uncommitted changes: ${worktree}` };
   }
   let closed: Closed[] = [];
+  let moves: Move[] = [];
   if (worktree) {
     const c = closeIn(worktree, o.claudeDir, run);
     if (!c.ok) return c;
@@ -317,19 +322,31 @@ export function removeWorker(o: CloseOptions, run: Run): CloseResult {
       return { ok: false, reason: `terminals opened by hand still run in the worktree (${c.left.map((t) => t.name ?? t.address).join(', ')}); close them, then run remove again` };
     closed = c.closed;
     if (!run('git', ['-C', r.root, 'worktree', 'remove', worktree], { timeoutMs: 60_000 }).ok) return { ok: false, reason: `git worktree remove ${worktree} failed` };
+    moves = moveLeftovers(r.root, worktree, o);
   }
-  if (!run('git', ['-C', r.root, 'branch', '-d', o.branch]).ok) return { ok: false, reason: `git branch -d ${o.branch} failed` };
-  return { ok: true, worktree, closed, left: [] };
+  if (!run('git', ['-C', r.root, 'branch', '-d', o.branch]).ok) return { ok: false, reason: `git branch -d ${o.branch} failed`, moves };
+  return { ok: true, worktree, closed, left: [], moves };
+}
+
+/** The removed worktree's transcript folder and old data folder, moved into the main checkout's. */
+function moveLeftovers(root: string, worktree: string, o: CloseOptions): Move[] {
+  const env = o.env ?? process.env;
+  const moves = [moveInto(transcriptDir(o.claudeDir, worktree), transcriptDir(o.claudeDir, root))];
+  const data = unregisteredDir(worktree, env);
+  moves.push(moveInto(data, projectData(root, env).dir));
+  return moves.filter((m): m is Move => m !== undefined);
 }
 
 export function formatCleanup(command: 'close' | 'remove', branch: string, r: CloseResult): string {
-  if (!r.ok) return `Worker not ${command === 'close' ? 'closed' : 'removed'}: ${r.reason}\n`;
+  const moved = (r.moves ?? []).flatMap(formatMove);
+  if (!r.ok) return [`Worker not ${command === 'close' ? 'closed' : 'removed'}: ${r.reason}`, ...moved].join('\n') + '\n';
   const name = (t: Closed) => (t.name ? `${t.name} (${t.address})` : t.address);
   const L = [
     command === 'close' ? `Closed ${branch}: ${r.closed.length} terminal(s); worktree and branch kept` : `Removed ${branch}: worktree and branch deleted`,
     ...(r.worktree ? [`- worktree: ${r.worktree}`] : []),
     ...r.closed.map((t) => `- closed: ${name(t)}`),
     ...r.left.map((t) => `- left (opened by hand): ${name(t)}`),
+    ...moved,
   ];
   return L.join('\n') + '\n';
 }

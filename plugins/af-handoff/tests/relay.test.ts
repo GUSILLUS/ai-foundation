@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
@@ -33,6 +34,7 @@ import {
   type Run,
   type Terminal,
 } from '../lib/relay.ts';
+import { handoffPlace } from '../lib/snapshot.ts';
 
 // Synthetic data only: terminal ids, paths and names are made up.
 
@@ -660,6 +662,59 @@ describe('relay cwd guard (herdr)', () => {
     const r = await relay(job(), f.deps);
     assert.deepEqual(r, { ok: true, detail: 'restarted in t99' });
     assert.equal(runCwd(f), '/wt/x');
+  });
+
+  describe('real checkouts through handoffPlace: a linked worktree shares the handoff folder with the main checkout', () => {
+    const git = (cwd: string, ...args: string[]) =>
+      execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd, stdio: 'pipe' });
+    const withRepo = async (registered: boolean, fn: (s: { root: string; wt: string; start: (terminalCwd: string, sessionCwd: string) => Promise<{ cwd: string | undefined; r: Awaited<ReturnType<typeof relay>> }> }) => Promise<void>) => {
+      const base = realpathSync(mkdtempSync(path.join(tmpdir(), 'af-relay-cwd-')));
+      try {
+        const root = path.join(base, 'shop');
+        const wt = path.join(base, 'wt', 'fix-a');
+        const env = { AF_DATA_DIR: path.join(base, 'data') };
+        mkdirSync(path.join(root, 'src'), { recursive: true });
+        writeFileSync(path.join(root, 'src', 'a.ts'), 'a\n');
+        git(root, 'init', '-q', '-b', 'main');
+        git(root, 'add', '.');
+        git(root, 'commit', '-q', '-m', 'init');
+        git(root, 'worktree', 'add', '-q', '-b', 'fix/a', wt);
+        if (registered) {
+          mkdirSync(env.AF_DATA_DIR);
+          writeFileSync(path.join(env.AF_DATA_DIR, 'projects.json'), JSON.stringify({ projects: [{ client: 'acme', project: 'shop', paths: [root] }] }));
+        }
+        assert.equal(handoffPlace(wt, env).dir, handoffPlace(root, env).dir, 'the handoff folder alone cannot tell the checkouts apart');
+        const start = async (terminalCwd: string, sessionCwd: string) => {
+          const f = fake({ terminals: { t5: { ...lead, cwd: terminalCwd } } });
+          const file = path.join(handoffPlace(sessionCwd, env).dir, 'handoffs', 'a-12345678.md');
+          const r = await relay(job({ cwd: sessionCwd, file }), { ...f.deps, env, handoffs: undefined });
+          return { cwd: runCwd(f), r };
+        };
+        await fn({ root, wt, start });
+      } finally {
+        rmSync(base, { recursive: true, force: true });
+      }
+    };
+
+    for (const registered of [false, true]) {
+      const kind = registered ? 'registered project' : 'unregistered repository';
+      test(`${kind}: the terminal started in the other checkout — the session's own checkout is used, both directions`, () =>
+        withRepo(registered, async ({ root, wt, start }) => {
+          for (const [terminalCwd, sessionCwd] of [[root, wt], [wt, root]] as const) {
+            const { cwd, r } = await start(terminalCwd, sessionCwd);
+            assert.equal(cwd, sessionCwd);
+            assert.equal(r.ok && r.warn, 'relay-cwd-fallback');
+            assert.ok(r.ok && r.detail.includes(`the terminal's folder ${terminalCwd} is outside the session's checkout`), r.ok ? r.detail : r.reason);
+            assert.ok(r.ok && !r.detail.includes('another project'));
+          }
+        }));
+      test(`${kind}: the terminal's folder is kept when the session only moved inside the same checkout`, () =>
+        withRepo(registered, async ({ wt, start }) => {
+          const { cwd, r } = await start(wt, path.join(wt, 'src'));
+          assert.equal(cwd, wt);
+          assert.deepEqual(r, { ok: true, detail: 'restarted in t99' });
+        }));
+    }
   });
 
   test('failure notification: a cwd refusal names the folder; other failures keep the /clear line', () => {

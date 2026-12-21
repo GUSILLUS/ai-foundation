@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
-import { closeWorker, removeWorker, RELAY_RESTART_PROMPT, transcriptDir, transcriptVerdict, fromAgent, hcInner, isReviewPassed, worktreeOf } from '../lib/worker-close.ts';
+import { closeWorker, formatCleanup, removeWorker, RELAY_RESTART_PROMPT, transcriptDir, transcriptVerdict, fromAgent, hcInner, isReviewPassed, worktreeOf } from '../lib/worker-close.ts';
 import { runTool } from '../lib/shared/hook-runtime.ts';
+import { unregisteredDir } from '../lib/shared/project-registry.ts';
 import type { Run } from '../lib/worker.ts';
 
 const tmp = mkdtempSync(path.join(tmpdir(), 'af-wclose-'));
@@ -344,5 +345,67 @@ describe('remove', () => {
   test('refuses a missing branch', () => {
     const s = setup();
     assert.match((removeWorker({ branch: 'fix/z', cwd: s.root, claudeDir: s.claudeDir }, s.run) as { reason: string }).reason, /does not exist/);
+  });
+});
+
+describe('remove moves what the worker left', () => {
+  const remove = (s: ReturnType<typeof setup>, dataDir?: string) => removeWorker({ branch: 'fix/a', cwd: s.root, claudeDir: s.claudeDir, env: { AF_DATA_DIR: dataDir ?? path.join(s.root, '..', 'data') } }, s.run);
+  const old = new Date('2026-11-01T00:00:00Z');
+
+  test('transcripts and session subfolders go to the main checkout folder, times kept, the emptied folder is gone', () => {
+    const s = setup();
+    const from = transcriptDir(s.claudeDir, s.wt);
+    const to = transcriptDir(s.claudeDir, s.root);
+    mkdirSync(path.join(from, 's1', 'subagents'), { recursive: true });
+    writeFileSync(path.join(from, 's1', 'subagents', 'x.jsonl'), 'x\n');
+    utimesSync(path.join(from, 's1.jsonl'), old, old);
+    const r = remove(s);
+    assert.ok(r.ok, JSON.stringify(r));
+    assert.ok(!existsSync(from));
+    assert.ok(existsSync(path.join(to, 's1', 'subagents', 'x.jsonl')));
+    assert.equal(statSync(path.join(to, 's1.jsonl')).mtime.getTime(), old.getTime());
+    assert.match(formatCleanup('remove', 'fix/a', r), /moved 2 file\(s\)/);
+  });
+  test('an existing target is never overwritten: the item stays and is reported', () => {
+    const s = setup();
+    const from = transcriptDir(s.claudeDir, s.wt);
+    const to = transcriptDir(s.claudeDir, s.root);
+    mkdirSync(to, { recursive: true });
+    writeFileSync(path.join(to, 's1.jsonl'), 'mine\n');
+    const r = remove(s);
+    assert.ok(r.ok);
+    assert.equal(readFileSync(path.join(to, 's1.jsonl'), 'utf8'), 'mine\n');
+    assert.ok(existsSync(path.join(from, 's1.jsonl')));
+    assert.match(formatCleanup('remove', 'fix/a', r), /already exists.*s1\.jsonl/);
+  });
+  test('a failed move does not fail the removal', () => {
+    const s = setup();
+    writeFileSync(transcriptDir(s.claudeDir, s.root), 'a file where the folder should be\n');
+    const r = remove(s);
+    assert.ok(r.ok, JSON.stringify(r));
+    assert.ok(!existsSync(s.wt));
+    assert.ok(existsSync(path.join(transcriptDir(s.claudeDir, s.wt), 's1.jsonl')));
+    assert.match(formatCleanup('remove', 'fix/a', r), /not moved/);
+  });
+  test("only that worktree's folder moves; close moves nothing", () => {
+    const s = setup();
+    const near = transcriptDir(s.claudeDir, `${s.wt}-2`);
+    mkdirSync(near, { recursive: true });
+    writeFileSync(path.join(near, 'n.jsonl'), 'n\n');
+    assert.ok(closeWorker({ branch: 'fix/a', cwd: s.root, claudeDir: s.claudeDir }, s.run).ok);
+    assert.ok(existsSync(path.join(transcriptDir(s.claudeDir, s.wt), 's1.jsonl')));
+    assert.ok(remove(s).ok);
+    assert.ok(existsSync(path.join(near, 'n.jsonl')));
+  });
+  test('an old per-worktree data folder moves into the main one; its unclaimed handoff is marked done', () => {
+    const s = setup();
+    const dataDir = path.join(s.root, '..', 'data');
+    const env = { AF_DATA_DIR: dataDir };
+    const from = unregisteredDir(s.wt, env);
+    mkdirSync(path.join(from, 'handoff', 'handoffs'), { recursive: true });
+    writeFileSync(path.join(from, 'handoff', 'handoffs', 'h-abcd1234.md'), 'h\n');
+    assert.ok(remove(s, dataDir).ok);
+    assert.ok(!existsSync(from));
+    assert.ok(existsSync(path.join(unregisteredDir(s.root, env), 'handoff', 'handoffs', 'h-abcd1234.md.done')));
   });
 });
