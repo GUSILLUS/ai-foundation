@@ -185,7 +185,7 @@ const PATH_SIGNALS: Signal[] = [
   {
     reason: 'auth and access',
     test: (p) =>
-      segs(p).some((s) => /^(auth|authn|authz|authentication|authorization|login|logout|signin|signup|sessions?|permissions?|rbac|acl|oauth2?|sso|saml|jwt|passwords?|crypto|security|guards?|policies)([._-]|$)/.test(s)),
+      segs(p).some((s) => /^(auth|authn|authz|authentication|authorization|login|logout|signin|signup|permissions?|rbac|acl|oauth2?|sso|saml|jwt|passwords?|crypto|security|guards?|policies)([._-]|$)/.test(s)),
   },
   {
     reason: 'money',
@@ -200,6 +200,16 @@ const CONTENT_SIGNALS: { reason: string; re: RegExp }[] = [
   { reason: 'auth and access', re: /\b(jwt|bcrypt|argon2|scrypt|hmac|createHash|createCipher|verifyToken|setCookie|cookie\s*\(|csrf|cors\s*\(|helmet\s*\()/i },
 ];
 
+/** `session` in a name is as often bookkeeping as sign-in: such a file is auth only if a changed line says so. */
+const SESSION_NAME = /^sessions?([._-]|$)/;
+const AUTH_WORD = /^(cookies?|tokens?|expir[a-z]*|ttl|maxage|users?|login|logout|signin|signup|signout|permissions?|rbac|acl|credentials?|passwords?|secrets?|sign|signed|signing|signature|verify|verified|verification|csrf|httponly|samesite|o?auth|authn|authz|authenticat[a-z]*|unauthenticated|authori[sz][a-z]*|unauthori[sz]ed|regenerat[a-z]*|destroy(s|ed)?)$/;
+
+/** Whole words, so `design` or `author` is no marker; camelCase and snake_case are split, neighbours joined for `maxAge`, `logIn`. */
+function hasAuthWord(line: string): boolean {
+  const words = line.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').toLowerCase().split(/[^a-z]+/);
+  return words.some((w, i) => AUTH_WORD.test(w) || AUTH_WORD.test(w + (words[i + 1] ?? '')));
+}
+
 const COMMENT = /^\s*(\/\/|#(?!!)|\/\*|\*|\*\/|<!--|-->|--\s|;;|%|rem\s)/i;
 const LOGGING = /^\s*(console\.(log|debug|info|warn|error|trace)|logger\.\w+|log\.(debug|info|warn|warning|error)|logging\.\w+|print\(|println!?\(|fmt\.Print|System\.out\.print)/;
 const TEST_REMOVAL = /\b(it|test|describe|expect|assert\w*|should)\b\s*[.(]|@Test\b|def test_|func Test/;
@@ -213,6 +223,8 @@ export function levelOf(f: FileDiff): FileLevel {
 
   const test = isTest(f.path);
   if (!test) for (const s of PATH_SIGNALS) if (s.test(f.path) || (f.oldPath && s.test(f.oldPath))) reasons.push(s.reason);
+  const session = !test && [f.path, f.oldPath ?? ''].some((p) => segs(p).some((s) => SESSION_NAME.test(s)));
+  if (session && [...f.added, ...f.removed].some((l) => hasAuthWord(l.text))) reasons.push('auth and access');
   if (base(f.path) === 'package.json' && [...f.added, ...f.removed].some((l) => /"(dev|peer|optional)?dependencies"|^\s*"(@[\w.-]+\/)?[\w.-]+"\s*:\s*"(\^|~|>|<|=|\*|\d|workspace:|npm:|git|file:|https?:)/i.test(l.text) || /"(scripts|engines|overrides|resolutions)"/.test(l.text))) {
     reasons.push('dependencies');
   }

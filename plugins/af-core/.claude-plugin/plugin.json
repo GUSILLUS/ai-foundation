@@ -1,6 +1,6 @@
 {
   "name": "af-core",
-  "version": "0.18.2",
+  "version": "0.18.3",
   "description": "Project context, init, templates and the workflow chain for AI Foundation",
   "author": {
     "name": "Ivan Ivakhnenko",
