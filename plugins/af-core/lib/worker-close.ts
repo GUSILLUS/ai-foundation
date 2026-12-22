@@ -21,6 +21,9 @@ import { formatMove, moveInto, type Move } from './worktree-data.ts';
  * The af-handoff relay may restart the worker after "Review passed": a new session in the same folder that opens with
  * its fixed restart prompt (after `/clear` in tmux and kitty). Such a session with no other prompt typed by a person
  * does not block the close; any other newer session does.
+ *
+ * A terminal that is only an idle shell with no jobs (what herdr leaves after recovering a kept terminal) holds no
+ * Claude to protect, so the transcripts of its folder are not consulted for it.
  */
 
 export const REVIEW_PASSED = 'Review passed';
@@ -233,6 +236,45 @@ interface Found {
   live: boolean;
   managed: boolean;
   state?: string;
+  idle: boolean;
+}
+
+const SHELLS = new Set(['bash', 'zsh', 'fish', 'sh', 'dash', 'nu']);
+const SHELL_FLAGS = /^(-[il]+|--login|--interactive)$/;
+
+/**
+ * Whether a terminal holds only a shell at its prompt: in `hc get` the foreground program is the terminal's own process
+ * and a known shell, and that process has no children. A script or `-c` command runs in the shell's process group, so
+ * herdr reports the shell itself with the same pid; only login and interactive flags are accepted as arguments. A
+ * background or stopped job (a Claude suspended with ctrl+z) is not in `foreground` at all, hence the look at the
+ * children. Anything missing, malformed or not verifiable on this machine is not idle.
+ */
+function idleShell(g: Record<string, unknown>, run: Run): boolean {
+  if (typeof g.address !== 'string' || g.address.includes('/')) return false; // `machine/t7`: its pid is not ours
+  const { pid, argv } = obj(g.foreground);
+  if (typeof pid !== 'number' || pid !== g.pid || !Array.isArray(argv)) return false;
+  const [cmd, ...args] = argv as unknown[];
+  if (typeof cmd !== 'string' || !SHELLS.has(programName(cmd))) return false;
+  return args.every((a) => typeof a === 'string' && SHELL_FLAGS.test(a)) && childless(pid, programName(cmd), run);
+}
+
+const programName = (cmd: string) => path.basename(cmd).replace(/^-/, '');
+
+/**
+ * Whether `pid` is a live process `name` on this machine without children. The whole table is listed because
+ * `ps --ppid` exits 1 both for "no children" and for an error. No `ps`, a failure or an unreadable line: false.
+ */
+function childless(pid: number, name: string, run: Run): boolean {
+  const ps = run('ps', ['-A', '-o', 'pid=,ppid=,comm=']);
+  if (!ps.ok) return false;
+  let found = false;
+  for (const line of ps.stdout.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    const m = /^\s*(\d+)\s+(\d+)\s+(.+?)\s*$/.exec(line);
+    if (!m || Number(m[2]) === pid) return false;
+    if (Number(m[1]) === pid) found = programName(m[3]!) === name;
+  }
+  return found;
 }
 
 function terminalsIn(worktree: string, run: Run): Found[] | undefined {
@@ -254,6 +296,7 @@ function terminalsIn(worktree: string, run: Run): Found[] | undefined {
       // Started by a session (a parent), from a template or with --rm: ours to close. Opened by hand: never.
       managed: (typeof g.parent === 'string' && g.parent !== '') || (typeof g.template === 'string' && g.template !== '') || g.rm === true,
       state,
+      idle: idleShell(g, run),
     });
   }
   return out;
@@ -274,7 +317,7 @@ function closeIn(worktree: string, claudeDir: string, run: Run): CloseResult {
   for (const t of ours.filter((t) => t.live)) {
     if (t.state === 'working' || t.state === 'blocked') return { ok: false, reason: `terminal ${t.name ?? t.address} is ${t.state}; wait for its report first` };
   }
-  for (const cwd of new Set(ours.filter((t) => t.live).map((t) => t.cwd))) {
+  for (const cwd of new Set(ours.filter((t) => t.live && !t.idle).map((t) => t.cwd))) {
     const v = transcriptVerdict(transcriptDir(claudeDir, cwd));
     if (!v.ok) return { ok: false, reason: `${v.reason} — ${cwd}` };
   }
