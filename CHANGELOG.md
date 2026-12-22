@@ -4,6 +4,10 @@ Format — [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), plugin vers
 
 ## [Unreleased]
 
+### Fixed
+
+- `af-controls` 0.5.5 — `review-gate` no longer lets a conflicted merge through unreviewed. It runs before the command, so for `git add <resolved> && git commit` the index was still unmerged: `git write-tree` failed and the check was skipped (7 events, 15–18.12, each at the second of a manual merge commit), or, when the conflicted file was the only change, it passed with no event at all. Such a commit is now denied: resolve, `git add`, then commit as a separate command, which the gate checks as usual. A skipped guard check is also logged under the rule that could not decide (`review-gate`, `hc-run`, `agent-in-herdr`) instead of `check-skipped`.
+
 ### Performance
 
 - `af-core` 0.18.2, `af-controls` 0.5.4, `af-handoff` 0.8.3, `af-metrics` 0.7.3 — hooks of an installed plugin start as fast as in the repository. Each plugin now ships a `package.json` with `"type": "module"`: an installed copy has no repository `package.json` above it, and hooks started 8–18 ms slower there. Medians of 40 interleaved runs from copies made by `claude plugin install`, before → after (Node 22.24, WSL2): guard 85 → 73 ms, turn on `UserPromptSubmit` 94 → 81 ms, prompt-hints 84 → 67 ms, tool-hints 84 → 64 ms, handoff check 80–81 → 65–66 ms. Repository checks: `latency` measures copies of the plugins outside the repository, `hooks` requires the file in a plugin with hooks.
