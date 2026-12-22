@@ -86,6 +86,43 @@ describe('levelOf (ADR 0003 §2)', () => {
       assert.ok(r.reasons.includes(reason), JSON.stringify(r.reasons));
     });
   }
+  const markers = [
+    'res.cookie(name, id);', 'const token = next();', 'if (expiresAt < now) return;', 'const ttl = 60;', 'const x = { maxAge: DAY };',
+    'req.session.userId = id;', 'logIn(account);', 'function logout() {}', 'check(password);', 'const k = SESSION_SECRET;',
+    'const v = sign(id);', 'if (!verified) return;', 'csrfCheck(req);', 'const o = { httpOnly: true };', "const o = { sameSite: 'lax' };",
+    'if (!isAuthenticated(req)) return;', 'req.session.regenerate(done);', 'await store.destroy(id);',
+    'signin(account);', 'signup(a);', 'signout();', "hasPermission('admin')", 'const p = permissions;', 'bearer = h.credentials;',
+    'const c = credential;', 'rbac.check(x);', 'if (!acl.allows(x)) return;',
+  ];
+  for (const line of markers) {
+    test(`a session file changing \`${line}\` is level 3 auth`, () => {
+      const r = level(diff('src/lib/session.ts', [line]));
+      assert.equal(r.level, 3, JSON.stringify(r));
+      assert.deepEqual(r.reasons, ['auth and access']);
+    });
+  }
+  for (const p of ['src/sessions/store.ts', 'app/controllers/sessions_controller.rb', 'hooks/session-start.ts']) {
+    test(`${p} with a removed auth line is level 3`, () => {
+      assert.equal(level(diff(p, ['  return next();'], ['  requireUser(req);'])).level, 3);
+    });
+  }
+  test('a renamed session file with an auth line is level 3', () => {
+    const r = level('diff --git a/src/session.ts b/src/state.ts\nrename from src/session.ts\nrename to src/state.ts\n@@ -1 +1 @@\n-const ttl = 1;\n+const ttl = 2;\n');
+    assert.equal(r.level, 3, JSON.stringify(r));
+  });
+  test('session files without an auth marker are rated by their change', () => {
+    for (const p of ['lib/review/session.ts', 'hooks/session-end.ts', 'src/sessions/store.ts']) {
+      const r = level(diff(p, ['  const rounds = cycleRounds(record, head);'], ['  const rounds = record.rounds;']));
+      assert.deepEqual([r.level, r.reasons], [2, ['behavior change']], p);
+    }
+  });
+  test('a word that only contains a marker does not count', () => {
+    const line = 'const designer = assign(design, author, signal, tokenizer, userland, cattle, authority);';
+    assert.equal(level(diff('src/session.ts', [line])).level, 2);
+  });
+  test('an auth marker alone does not raise a file not named after sessions', () => {
+    assert.equal(level(diff('src/list.ts', ['const user = users[0];'])).level, 2);
+  });
   test('a test file inside an auth folder is level 1, not 3', () => {
     assert.equal(level(diff('src/auth/login.test.ts', ["test('ok', () => expect(1).toBe(1));"])).level, 1);
   });

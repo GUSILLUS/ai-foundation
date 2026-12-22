@@ -4,6 +4,10 @@ Format — [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), plugin vers
 
 ## [Unreleased]
 
+### Fixed
+
+- `af-core` 0.18.2, `af-controls` 0.5.4 (shared copies) — a file is no longer rated level 3 `auth and access` for being named after a session. `session` or `sessions` in a path now counts only when an added or removed line has an auth word: cookie, token, expiry/ttl/maxAge, user, login/logout, signin/signup/signout, permission, rbac, acl, credential, password, secret, sign/verify, csrf, httpOnly, sameSite, auth, regenerate, destroy. Whole words only (camelCase and snake_case split), so `design`, `assign` or `author` do not count. Auth folders and the content rules are unchanged. Accepted misses: an auth session change whose lines have none of these words (a changed store adapter, a weak session id, a lowercase compound such as `userid`; `role` is left out on purpose, because it matches the lead/worker role code).
+
 ### Performance
 
 - `af-controls` 0.5.3, `af-handoff` 0.8.2 — faster hot hooks: code that only some events need is loaded on demand, because Node strips the types of every imported file on each start. `guard` loads the review code only for a `git commit`; the turn hook loads it only on `Stop`; the handoff check loads the relay and notification code only when a relay or a notice is due. Medians of 60 interleaved runs before → after (Node 22.24, WSL2): guard 80 → 62 ms, check 73 → 59 ms, turn on `UserPromptSubmit` 78 → 74 ms. A module that fails to load on demand does not block: a commit check, the review trigger and the relay report a degradation, a lost notification is logged. Tests `tests/lazy-load.test.ts` in both plugins.
