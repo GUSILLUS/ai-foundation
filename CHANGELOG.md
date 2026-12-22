@@ -4,6 +4,10 @@ Format — [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), plugin vers
 
 ## [Unreleased]
 
+### Fixed
+
+- `af-controls` 0.5.4 — `secrets-bash` denied commands that only name a secret file and never read it (17 denials in the week of 2026-12-14; events hold no command, so the shapes were found by probing the rule with synthetic commands). Now allowed: `echo`, `printf`, `test`, `[`, `[[`, `ls`, `stat` and `git check-ignore` when nothing in the call can pass a name or output on (no pipe, `$(…)`, backticks, process substitution or `$_`; redirections are still checked); git exclusions (`:!x`, `:^x`, `:(exclude)x`) and history search patterns (`-S`, `-G`, `--grep`); `gh --jq` / `-q` expressions; `jq` after `--arg`, `--argjson`, `--indent`; the exclusion lists of `zip -x`, `fd -E`, `tree -I`. Each shape has a twin in `tests/cases.jsonl` that is still denied. Also closed, older holes: a redirection glued to a word or to nothing (`cat<.env`, `echo $(<.env)`, `<.env cat`) was not seen as a read; the shell reader now starts a new word at an unquoted `<` / `>`. `secret-env` judges a dump without redirections (`env 2>/dev/null`, `env > f`, `printenv 2>&1` were allowed), and the commit gate no longer reads `2>&1` or `>log` as a pathspec (a reviewed commit was denied).
+
 ### Performance
 
 - `af-controls` 0.5.3, `af-handoff` 0.8.2 — faster hot hooks: code that only some events need is loaded on demand, because Node strips the types of every imported file on each start. `guard` loads the review code only for a `git commit`; the turn hook loads it only on `Stop`; the handoff check loads the relay and notification code only when a relay or a notice is due. Medians of 60 interleaved runs before → after (Node 22.24, WSL2): guard 80 → 62 ms, check 73 → 59 ms, turn on `UserPromptSubmit` 78 → 74 ms. A module that fails to load on demand does not block: a commit check, the review trigger and the relay report a degradation, a lost notification is logged. Tests `tests/lazy-load.test.ts` in both plugins.

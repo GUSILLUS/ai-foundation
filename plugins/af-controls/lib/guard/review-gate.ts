@@ -6,7 +6,7 @@
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import type { Level } from '../shared/review-diff.ts';
-import { programName } from './shell.ts';
+import { programName, REDIRECT_OPERATOR, splitRedirects } from './shell.ts';
 
 // The review code is loaded only when a commit is checked: every other tool call would pay for it (latency, plan §6).
 const require = createRequire(import.meta.url);
@@ -42,7 +42,7 @@ export function parseGitCommit(words: string[], cwd: string): GitCommit | null {
   for (let j = i + 1; j < words.length; j++) {
     const w = words[j] ?? '';
     if (w === '--') {
-      if (j + 1 < words.length) out.unstaged = true;
+      if (splitRedirects(words.slice(j + 1)).plain.length) out.unstaged = true;
       break;
     }
     if (w.startsWith('--')) {
@@ -62,6 +62,12 @@ export function parseGitCommit(words: string[], cwd: string): GitCommit | null {
         }
         if (ch === 'S' || ch === 'u') break; // optional value glued on
       }
+      continue;
+    }
+    // a redirection (`2>&1`, `> log`) is not a pathspec; checked here, after option values such as `-m '>'` are taken
+    const op = REDIRECT_OPERATOR.exec(w)?.[0];
+    if (op) {
+      if (op === w) j++; // the target is the next word
       continue;
     }
     out.unstaged = true; // a pathspec
