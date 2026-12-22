@@ -7,7 +7,7 @@ import path from 'node:path';
 import { formatFinding, type Finding, type Severity } from '../shared/finding.ts';
 import { projectLabel } from '../shared/hook-runtime.ts';
 import { dataDir } from '../shared/project-registry.ts';
-import { parseDiff, planDiff } from '../shared/review-diff.ts';
+import { movedWhere, parseDiff, planDiff, residueKey, type FileDiff } from '../shared/review-diff.ts';
 import { currentBranch, diffText, diffTrees, headSha, repoRoot, stagedTree } from '../shared/review-git.ts';
 import { cycleRounds, MAX_ROUNDS, passedOrMinor, readRecord, recordPath, writeRecord, type RecordedFinding, type ReviewRecord, type Round, type Verdict } from '../shared/review-record.ts';
 import { buildPlan, formatPlan, type ReviewPlan } from './plan.ts';
@@ -60,6 +60,22 @@ export function touchedFindings(findings: RecordedFinding[], diff: string): stri
   return ids;
 }
 
+/** Keys of recorded residue findings at their place in `tree` now: lines move between rounds, and files get renamed. */
+function residueKeys(ctx: Ctx, findings: RecordedFinding[], tree: string | undefined): Map<RecordedFinding, string> {
+  const diffs = new Map<string, FileDiff[]>();
+  const since = (from: string | undefined): FileDiff[] => {
+    if (!from || !tree || from === tree) return [];
+    let d = diffs.get(from);
+    if (!d) {
+      d = parseDiff(diffTrees(ctx.root, from, tree) ?? ''); // the old tree is gone: the recorded place stays
+      diffs.set(from, d);
+    }
+    return d;
+  };
+  const treeOf = new Map(ctx.record.rounds.map((r) => [r.round, r.tree]));
+  return new Map(findings.filter((f) => f.pass === 'residue').map((f) => [f, residueKey(f.rule, movedWhere(f.where, since(treeOf.get(f.round))))]));
+}
+
 /**
  * Start the next round on the staged changes (or `--base`): plan, round number, what to look at.
  * A commit starts a new cycle with its own three rounds; `round` in the record is a sequence number for ids.
@@ -78,15 +94,17 @@ export function start(ctx: Ctx, opts: { base?: string; intent?: string } = {}): 
   const head = headSha(root);
   const cycle = cycleOf(ctx);
   const last = cycle.rounds.at(-1);
+  const keys = plan.residue.length ? residueKeys(ctx, record.findings, tree) : new Map<RecordedFinding, string>();
   if (tree && last?.tree === tree) {
     // Same staged tree as the last round: continue it instead of spending a new round.
     const open = cycle.open.filter((f) => f.round === last.round);
+    const dropped = new Set([...keys].filter(([f]) => f.verdict === 'false').map(([, k]) => k));
     return {
       ok: true,
       lines: [
         `Round ${cycle.rounds.length} of ${MAX_ROUNDS} continues — the staged changes are the ones it reviewed.`,
         '',
-        ...formatPlan(plan),
+        ...formatPlan({ ...plan, residue: plan.residue.filter((f) => !dropped.has(residueKey(f.rule, f.where))) }),
         '',
         open.length ? 'Open findings of this round:' : 'No open findings in this round.',
         ...open.map(fmt),
@@ -117,7 +135,9 @@ export function start(ctx: Ctx, opts: { base?: string; intent?: string } = {}): 
   if (last?.tree && tree && last.tree !== tree) {
     const delta = diffTrees(root, last.tree, tree);
     if (delta !== undefined) {
-      const ids = touchedFindings(cycle.open, delta);
+      // Residue the plan still reports is not fixed, whatever changed around it.
+      const present = new Set(plan.residue.map((f) => residueKey(f.rule, f.where)));
+      const ids = touchedFindings(cycle.open.filter((f) => !present.has(keys.get(f) ?? '')), delta);
       for (const f of record.findings) if (ids.includes(f.id)) f.verdict = 'fixed';
       if (ids.length) lines.push(`Marked fixed (their lines changed): ${ids.join(', ')}.`);
     }
@@ -132,10 +152,10 @@ export function start(ctx: Ctx, opts: { base?: string; intent?: string } = {}): 
     passes: plan.passes.filter((p) => p.runs).map((p) => p.pass),
     head,
   });
-  // Residue findings are recorded right away (they need no model): once per cycle, and never again once marked false.
+  // Residue findings are recorded right away (they need no model): once per cycle until fixed, and never again once marked false.
   const seqs = new Set(cycleOf(ctx).rounds.map((r) => r.round));
-  const known = new Set(record.findings.filter((f) => seqs.has(f.round) || f.verdict === 'false').map((f) => `${f.rule}@${f.where}`));
-  const fresh = plan.residue.filter((f) => !known.has(`${f.rule}@${f.where}`));
+  const known = new Set([...keys].filter(([f]) => f.verdict === 'false' || (seqs.has(f.round) && f.verdict !== 'fixed')).map(([, k]) => k));
+  const fresh = plan.residue.filter((f) => !known.has(residueKey(f.rule, f.where)));
   addFindings(ctx, fresh);
   writeRecord(ctx.file, record);
 

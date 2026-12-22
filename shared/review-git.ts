@@ -3,7 +3,7 @@
  * Every call fails soft: undefined instead of a throw.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdtempSync, rmSync, statSync, utimesSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -33,6 +33,16 @@ export type DiffSource = { kind: 'staged' } | { kind: 'base'; ref: string };
 /** `git diff` for the source: staged changes, or everything since `ref` up to the working tree. */
 export function diffText(cwd: string, src: DiffSource): string | undefined {
   return src.kind === 'staged' ? git(cwd, ['diff', '--cached', ...DIFF_FLAGS], 15000) : git(cwd, ['diff', ...DIFF_FLAGS, src.ref], 15000);
+}
+
+/** Whole content of a file as `diffText` saw it: the staged version, or the working tree for a base diff. `cwd` is the repository root. */
+export function fileContent(cwd: string, src: DiffSource, file: string): string | undefined {
+  if (src.kind === 'staged') return git(cwd, ['show', `:0:${file}`]);
+  try {
+    return readFileSync(path.join(cwd, file), 'utf8');
+  } catch {
+    return undefined;
+  }
 }
 
 /** Tracked changes not staged yet; true when git fails, so callers stay careful. */

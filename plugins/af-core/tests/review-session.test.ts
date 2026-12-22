@@ -192,6 +192,93 @@ describe('review session on a repository', () => {
   });
 });
 
+describe('residue across rounds', () => {
+  const dirs: string[] = [];
+  after(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
+  const temp = () => {
+    const d = mkdtempSync(path.join(tmpdir(), 'af-rr-'));
+    dirs.push(d);
+    return d;
+  };
+  /** A repository with its own review record. */
+  const repo = () => {
+    const root = temp();
+    const env = { ...process.env, AF_DATA_DIR: temp() };
+    const git = (...args: string[]) =>
+      execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd: root, encoding: 'utf8' });
+    git('init', '-q', '-b', 'main');
+    git('commit', '-q', '--allow-empty', '-m', 'init');
+    const ctx = (): Ctx => {
+      const o = open(root, env);
+      assert.ok(o.ok);
+      return (o as { ctx: Ctx }).ctx;
+    };
+    const round = (file: string, lines: string[]) => {
+      writeFileSync(path.join(root, file), `${lines.join('\n')}\n`);
+      git('add', '-A');
+      const r = start(ctx());
+      assert.ok(r.ok);
+      return r.ok ? r.lines.join('\n') : '';
+    };
+    const list = () => ctx().record.findings.map((f) => `${f.id} ${f.rule}@${f.where} ${f.verdict}`);
+    return { root, git, ctx, round, list };
+  };
+  const filler = (n: number, tag = 'v') => Array.from({ length: n }, (_, i) => `const ${tag}${i} = ${i};`);
+
+  test('debug-print: moved lines and another count are not a new finding', () => {
+    const r = repo();
+    r.round('app.ts', ['console.log(1);', ...filler(10)]);
+    const out = r.round('app.ts', [...filler(10, 'w'), 'console.log(1);', ...filler(10), 'console.log(2);']);
+    assert.match(out, /Residue: none/);
+    assert.deepEqual(r.list(), ['r1-1 debug-print@app.ts:1 open']);
+  });
+
+  test('debug-print: removing only the first print leaves the finding open', () => {
+    const r = repo();
+    r.round('app.ts', ['console.log(1);', ...filler(10), 'console.log(2);']);
+    r.round('app.ts', [...filler(10), 'console.log(2);']);
+    assert.deepEqual(r.list(), ['r1-1 debug-print@app.ts:1 open']);
+  });
+
+  test('debug-print: removing every print fixes the finding; a later print is a new one', () => {
+    const r = repo();
+    r.round('app.ts', ['console.log(1);', ...filler(10)]);
+    r.round('app.ts', filler(10));
+    r.round('app.ts', [...filler(10), 'console.log(3);']);
+    assert.deepEqual(r.list(), ['r1-1 debug-print@app.ts:1 fixed', 'r3-1 debug-print@app.ts:11 open']);
+  });
+
+  test('marked false stays quiet when its line moves, also in a later cycle; a new finding at the old line is reported', () => {
+    const r = repo();
+    r.round('app.test.ts', [...filler(5), "it.only('a', fn);", ...filler(5, 'w')]);
+    assert.ok(verdict(r.ctx(), 'r1-1', 'false', 'on purpose').ok);
+    const moved = [...filler(12), "it.only('a', fn);", ...filler(5, 'w')];
+    assert.match(r.round('app.test.ts', moved), /Residue: none/);
+    r.git('reset', '-q');
+    r.git('commit', '-q', '--allow-empty', '-m', 'a new cycle');
+    r.round('app.test.ts', moved.with(5, "it.only('b', fn);"));
+    assert.deepEqual(r.list(), ['r1-1 focused-test@app.test.ts:6 false', 'r3-1 focused-test@app.test.ts:6 open']);
+  });
+
+  test('marked false stays quiet when the file is renamed', () => {
+    const r = repo();
+    r.round('app.ts', ['console.log(1);', ...filler(10)]);
+    assert.ok(verdict(r.ctx(), 'r1-1', 'false').ok);
+    rmSync(path.join(r.root, 'app.ts'));
+    assert.doesNotMatch(r.round('renamed.ts', ['console.log(1);', ...filler(10)]), /debug-print/);
+  });
+
+  test('continuing the same round does not show residue marked false', () => {
+    const r = repo();
+    const lines = ['console.log(1);', ...filler(3)];
+    assert.match(r.round('app.ts', lines), /debug-print/);
+    assert.ok(verdict(r.ctx(), 'r1-1', 'false').ok);
+    const out = r.round('app.ts', lines);
+    assert.match(out, /continues/);
+    assert.doesNotMatch(out, /debug-print/);
+  });
+});
+
 describe('verify parsing', () => {
   test('bare answer, CLI envelope, error envelope, junk', () => {
     assert.deepEqual(parseVerdicts('{"verdicts":[{"id":"r1-1","decision":"drop","why":"w"}]}'), [{ id: 'r1-1', decision: 'drop', why: 'w' }]);
