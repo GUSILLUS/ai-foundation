@@ -109,7 +109,27 @@ describe('review-gate on a repository', () => {
     assert.equal(gate('git status'), null);
   });
 
+  // The guard runs before the command: `git add x && git commit` is checked while x is still unmerged.
+  test('a commit while the index has merge conflicts is denied, not skipped', () => {
+    git('add', '.');
+    git('commit', '-q', '-m', 'wip');
+    for (const [file, level] of [['src/a.ts', 'code'], ['README.md', 'docs']] as const) {
+      git('checkout', '-q', '-b', `side-${level}`);
+      writeFileSync(path.join(root, file), 'export const a = 10;\n');
+      git('commit', '-q', '-am', 'side');
+      git('checkout', '-q', 'main');
+      writeFileSync(path.join(root, file), 'export const a = 11;\n');
+      git('commit', '-q', '-am', 'main');
+      assert.throws(() => git('merge', '-q', `side-${level}`));
+      const r = gate(`git add ${file} && git commit --no-edit`);
+      assert.ok(r && 'rule' in r && r.rule === 'review-gate', `${level}: ${JSON.stringify(r)}`);
+      assert.match((r as { reason: string }).reason, /merge conflicts.*separate command/);
+      git('merge', '--abort');
+    }
+  });
+
   test('an unreadable record degrades', () => {
+    writeFileSync(path.join(root, 'src', 'a.ts'), 'export const a = 20;\n');
     git('add', '.');
     writeFileSync(recordPath(root, 'main', env), '{broken');
     const r = gate('git commit -m change');

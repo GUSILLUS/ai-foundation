@@ -86,6 +86,14 @@ export function checkCommit(commit: GitCommit, cwd: string, env: NodeJS.ProcessE
   const { passedOrMinor, readRecord, recordPath } = require('../shared/review-record.ts') as typeof import('../shared/review-record.ts');
   const root = repoRoot(commit.dir ?? cwd);
   if (!root) return null; // not a repository: git itself will refuse
+  // The check runs before the command does: `git add x && git commit` still shows x as unmerged, and an unmerged
+  // file has no staged diff or tree to grade. Committing as a separate command is checked like any other commit.
+  const staged = diffText(root, { kind: 'staged' });
+  if (staged !== undefined && /^\* Unmerged path /m.test(staged)) {
+    return {
+      deny: 'review-gate: the index has unresolved merge conflicts, and this check runs before the command does, so it cannot see what the commit would take. Resolve and `git add` first, then run `git commit` as a separate command — it is checked then.',
+    };
+  }
   if (commit.unstaged && hasUnstaged(root)) {
     const unstaged = diffText(root, { kind: 'base', ref: 'HEAD' });
     if (unstaged === undefined) return { degrade: 'review-gate: could not read the working tree diff' };
@@ -97,7 +105,6 @@ export function checkCommit(commit: GitCommit, cwd: string, env: NodeJS.ProcessE
     }
     return null;
   }
-  const staged = diffText(root, { kind: 'staged' });
   if (staged === undefined) return { degrade: 'review-gate: could not read the staged diff' };
   const { level, reasons } = maxLevel(staged);
   if (level < 2) return null;

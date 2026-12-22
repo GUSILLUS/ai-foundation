@@ -1,7 +1,7 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { missingTwins, readCases, runCase } from '../../../scripts/lib/hook-cases.ts';
@@ -134,4 +134,17 @@ test('event log: a denial is logged with its rule, without the path', () => {
   const ev = JSON.parse(line);
   assert.deepEqual([ev.plugin, ev.hook, ev.kind, ev.rule, ev.tool], ['af-controls', 'guard', 'deny', 'secrets-bash', 'Bash']);
   assert.ok(!line.includes('.env'));
+});
+
+test('event log: a skipped check is logged with the guard rule that could not decide', () => {
+  const data = mkdtempSync(path.join(tmpdir(), 'af-guard-'));
+  mkdirSync(path.join(data, 'config'), { recursive: true });
+  writeFileSync(path.join(data, 'config', 'harness.json'), JSON.stringify({ guard: { agentInHerdr: true } }));
+  const stdin = JSON.stringify({ session_id: 's', cwd: '/fixtures/project-a', hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_input: { prompt: 'x' } });
+  // No `hc` on PATH: the terminal cannot be read.
+  const r = spawnSync(process.execPath, [HOOK], { input: stdin, encoding: 'utf8', env: { ...process.env, AF_DATA_DIR: data, HC_TERMINAL_ID: 't1', PATH: data } });
+  assert.equal(r.status, 0, r.stderr);
+  const ev = JSON.parse(readFileSync(path.join(data, 'metrics', 'events.jsonl'), 'utf8').trim());
+  assert.deepEqual([ev.kind, ev.rule], ['degraded', 'agent-in-herdr']);
+  rmSync(data, { recursive: true, force: true });
 });

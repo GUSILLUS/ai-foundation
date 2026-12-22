@@ -4,6 +4,10 @@ Format — [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), plugin vers
 
 ## [Unreleased]
 
+### Fixed
+
+- `af-controls` 0.5.4 — `review-gate` no longer lets a conflicted merge through unreviewed. It runs before the command, so for `git add <resolved> && git commit` the index was still unmerged: `git write-tree` failed and the check was skipped (7 events, 15–18.12, each at the second of a manual merge commit), or, when the conflicted file was the only change, it passed with no event at all. Such a commit is now denied: resolve, `git add`, then commit as a separate command, which the gate checks as usual. A skipped guard check is also logged under the rule that could not decide (`review-gate`, `hc-run`, `agent-in-herdr`) instead of `check-skipped`.
+
 ### Performance
 
 - `af-controls` 0.5.3, `af-handoff` 0.8.2 — faster hot hooks: code that only some events need is loaded on demand, because Node strips the types of every imported file on each start. `guard` loads the review code only for a `git commit`; the turn hook loads it only on `Stop`; the handoff check loads the relay and notification code only when a relay or a notice is due. Medians of 60 interleaved runs before → after (Node 22.24, WSL2): guard 80 → 62 ms, check 73 → 59 ms, turn on `UserPromptSubmit` 78 → 74 ms. A module that fails to load on demand does not block: a commit check, the review trigger and the relay report a degradation, a lost notification is logged. Tests `tests/lazy-load.test.ts` in both plugins.
