@@ -1,7 +1,7 @@
 /** Review plan for a repository folder: picks the diff, runs the shared classifier, formats the result. */
 import { formatFindings } from '../shared/finding.ts';
-import { newSourceFiles, parseDiff, planDiff, type DiffPlan } from '../shared/review-diff.ts';
-import { defaultBranch, diffText, hasStaged, mergeBase, repoRoot, unreferencedFiles } from '../shared/review-git.ts';
+import { isConsoleProgram, newSourceFiles, parseDiff, planDiff, printingFiles, type DiffPlan } from '../shared/review-diff.ts';
+import { defaultBranch, diffText, fileContent, hasStaged, mergeBase, repoRoot, unreferencedFiles, type DiffSource } from '../shared/review-git.ts';
 
 export interface ReviewPlan extends DiffPlan {
   /** What was reviewed: `staged` or `since <ref> (<merge-base sha>)`. */
@@ -15,22 +15,26 @@ export function buildPlan(
 ): { ok: true; plan: ReviewPlan } | { ok: false; error: string } {
   const root = repoRoot(cwd);
   if (!root) return { ok: false, error: 'not a git repository' };
-  let text: string | undefined;
+  let src: DiffSource;
   let source: string;
   if (opts.staged || (!opts.base && hasStaged(root))) {
-    text = diffText(root, { kind: 'staged' });
+    src = { kind: 'staged' };
     source = 'staged';
   } else {
     const ref = opts.base ?? defaultBranch(root);
     if (!ref) return { ok: false, error: 'no --base given and no default branch found' };
     const mb = mergeBase(root, ref);
     if (!mb) return { ok: false, error: `no merge-base with ${ref}` };
-    text = diffText(root, { kind: 'base', ref: mb });
+    src = { kind: 'base', ref: mb };
     source = `since ${ref} (${mb.slice(0, 7)})`;
   }
+  const text = diffText(root, src);
   if (text === undefined) return { ok: false, error: 'git diff failed' };
-  const unreferenced = unreferencedFiles(root, newSourceFiles(parseDiff(text)));
-  const plan = planDiff(text, { intent: opts.intent, unreferenced });
+  const files = parseDiff(text);
+  const unreferenced = unreferencedFiles(root, newSourceFiles(files));
+  // Unreadable content: not a console program, so its prints are reported.
+  const consolePrograms = printingFiles(files).filter((p) => isConsoleProgram(p, fileContent(root, src, p) ?? ''));
+  const plan = planDiff(text, { intent: opts.intent, unreferenced, consolePrograms });
   return { ok: true, plan: { ...plan, source, intent: opts.intent } };
 }
 
