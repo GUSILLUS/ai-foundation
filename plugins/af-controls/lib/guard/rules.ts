@@ -547,7 +547,12 @@ export const reviewGate: Rule = (call) => {
   for (const words of bashCommands(call)) {
     const commit = parseGitCommit(words, call.cwd);
     if (!commit) continue;
-    const r = checkCommit(commit, call.cwd, call.env);
+    let r: ReturnType<typeof checkCommit>;
+    try {
+      r = checkCommit(commit, call.cwd, call.env); // loads the review code on demand
+    } catch (e) {
+      return { degrade: `review-gate: internal error (${e instanceof Error ? e.name : 'unknown'})` };
+    }
     if (!r) continue;
     return 'deny' in r ? { rule: 'review-gate', reason: r.deny } : r;
   }

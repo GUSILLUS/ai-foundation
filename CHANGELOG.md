@@ -4,6 +4,10 @@ Format — [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), plugin vers
 
 ## [Unreleased]
 
+### Performance
+
+- `af-controls` 0.5.3, `af-handoff` 0.8.2 — faster hot hooks: code that only some events need is loaded on demand, because Node strips the types of every imported file on each start. `guard` loads the review code only for a `git commit`; the turn hook loads it only on `Stop`; the handoff check loads the relay and notification code only when a relay or a notice is due. Medians of 60 interleaved runs before → after (Node 22.24, WSL2): guard 80 → 62 ms, check 73 → 59 ms, turn on `UserPromptSubmit` 78 → 74 ms. A module that fails to load on demand does not block: a commit check, the review trigger and the relay report a degradation, a lost notification is logged. Tests `tests/lazy-load.test.ts` in both plugins.
+
 ### Added
 
 - `af-core` 0.18.0 — the lead writes its own session title theme (user request 2026-12-22: after a handoff the title became unclear). The title is `lead - <theme>`; the theme comes before the ledger pieces, the handoff file name and the first prompt, which stay as fallbacks. While a lead has no theme, the `UserPromptSubmit` hook adds one line asking it to run `scripts/lead-title.ts "<theme>"`; the lead skill says to set it again when the subject changes, and on the first prompt after a carried theme one line names it and says to replace it if the subject differs. The theme is stored per session in `<data>/lead-themes/`, and follows the lead through `/clear` (same terminal) and a relay restart (the session named by the handoff file). One line, control characters removed, at most 40 characters. A title the user set is left alone. No extra model call. The fallback from a handoff file name no longer repeats `lead`.
