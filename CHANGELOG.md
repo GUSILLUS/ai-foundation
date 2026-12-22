@@ -6,6 +6,7 @@ Format — [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), plugin vers
 
 ### Performance
 
+- `af-core` 0.18.2, `af-controls` 0.5.4, `af-handoff` 0.8.3, `af-metrics` 0.7.3 — hooks of an installed plugin start as fast as in the repository. Each plugin now ships a `package.json` with `"type": "module"`: an installed copy has no repository `package.json` above it, and hooks started 8–18 ms slower there. Medians of 40 interleaved runs from copies made by `claude plugin install`, before → after (Node 22.24, WSL2): guard 85 → 73 ms, turn on `UserPromptSubmit` 94 → 81 ms, prompt-hints 84 → 67 ms, tool-hints 84 → 64 ms, handoff check 80–81 → 65–66 ms. Repository checks: `latency` measures copies of the plugins outside the repository, `hooks` requires the file in a plugin with hooks.
 - `af-controls` 0.5.3, `af-handoff` 0.8.2 — faster hot hooks: code that only some events need is loaded on demand, because Node strips the types of every imported file on each start. `guard` loads the review code only for a `git commit`; the turn hook loads it only on `Stop`; the handoff check loads the relay and notification code only when a relay or a notice is due. Medians of 60 interleaved runs before → after (Node 22.24, WSL2): guard 80 → 62 ms, check 73 → 59 ms, turn on `UserPromptSubmit` 78 → 74 ms. A module that fails to load on demand does not block: a commit check, the review trigger and the relay report a degradation, a lost notification is logged. Tests `tests/lazy-load.test.ts` in both plugins.
 
 ### Added

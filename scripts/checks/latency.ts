@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
@@ -88,7 +88,9 @@ export interface Measurement extends HookEntry {
 
 /**
  * Runs each hook `runs` times as Claude Code would (node + script, JSON on stdin) in a sandbox:
- * temporary HOME, data folder and plugin data, so nothing real is read or written.
+ * temporary HOME, data folder and plugin data, so nothing real is read or written. The plugins are
+ * copied there first: an installed plugin has no repository `package.json` above it, and that changes
+ * how fast Node loads its `.ts` files.
  */
 export function measureHooks(root: string, runs = RUNS): Measurement[] {
   const sandbox = mkdtempSync(path.join(tmpdir(), 'af-latency-'));
@@ -102,8 +104,13 @@ export function measureHooks(root: string, runs = RUNS): Measurement[] {
   };
   const out: Measurement[] = [];
   try {
-    for (const h of collectHooks(root)) {
-      const script = path.join(root, 'plugins', h.plugin, h.script);
+    const hooks = collectHooks(root);
+    const installed = (plugin: string) => path.join(sandbox, 'plugins', plugin);
+    for (const plugin of new Set(hooks.map((h) => h.plugin))) {
+      cpSync(path.join(root, 'plugins', plugin), installed(plugin), { recursive: true });
+    }
+    for (const h of hooks) {
+      const script = path.join(installed(h.plugin), h.script);
       if (!existsSync(script)) continue;
       const input = JSON.stringify(syntheticInput(h.event, h.matcher, root));
       const times: number[] = [];
@@ -111,7 +118,7 @@ export function measureHooks(root: string, runs = RUNS): Measurement[] {
         const t0 = performance.now();
         spawnSync(process.execPath, [script], {
           input,
-          env: { ...env, CLAUDE_PLUGIN_ROOT: path.join(root, 'plugins', h.plugin) },
+          env: { ...env, CLAUDE_PLUGIN_ROOT: installed(h.plugin) },
           cwd: root,
           timeout: 15_000,
           stdio: ['pipe', 'ignore', 'ignore'],
@@ -124,7 +131,7 @@ export function measureHooks(root: string, runs = RUNS): Measurement[] {
       out.push({ ...h, medianMs, budgetMs, ok: medianMs <= budgetMs });
     }
   } finally {
-    rmSync(sandbox, { recursive: true, force: true });
+    rmSync(sandbox, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
   return out;
 }

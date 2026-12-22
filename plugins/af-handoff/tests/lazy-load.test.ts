@@ -11,7 +11,8 @@ after(() => rmSync(tmp, { recursive: true, force: true }));
 
 const plugin = path.join(tmp, 'plugin');
 for (const dir of ['hooks', 'lib']) cpSync(path.join(import.meta.dirname, '..', dir), path.join(plugin, dir), { recursive: true });
-writeFileSync(path.join(plugin, 'package.json'), '{"type":"module"}');
+// The installed layout: outside the repository, only the plugin's own package.json applies.
+cpSync(path.join(import.meta.dirname, '..', 'package.json'), path.join(plugin, 'package.json'));
 rmSync(path.join(plugin, 'lib', 'relay.ts'));
 rmSync(path.join(plugin, 'lib', 'shared', 'notify.ts'));
 

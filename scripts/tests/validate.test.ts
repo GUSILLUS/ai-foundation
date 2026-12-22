@@ -187,6 +187,15 @@ describe('hooks', () => {
     expectFail('file hooks/missing.ts does not exist');
   });
 
+  test('a plugin with hooks needs its own package.json with type module', () => {
+    repo.write('plugins/af-core/hooks/x.ts', 'export {};\n');
+    repo.write('plugins/af-core/hooks/hooks.json', hooks({ command: 'node', args: ['${CLAUDE_PLUGIN_ROOT}/hooks/x.ts'], timeout: 5 }));
+    repo.write('plugins/af-core/package.json', { private: true });
+    expectFail('plugins/af-core/package.json: "type": "module" is required');
+    rmSync(path.join(repo.root, 'plugins/af-core/package.json'));
+    expectFail('plugins/af-core/package.json: "type": "module" is required');
+  });
+
   test('a valid hook passes', () => {
     repo.write('plugins/af-core/hooks/x.ts', 'export {};\n');
     repo.write('plugins/af-core/hooks/hooks.json', hooks({ command: 'node', args: ['${CLAUDE_PLUGIN_ROOT}/hooks/x.ts'], timeout: 5 }));
