@@ -169,6 +169,25 @@ export function formatSweep(p: SweepPlan): string {
   );
 }
 
+/** Deletes one leftover, or says why not. */
+function removeLeftover(i: SweepItem, planned: Set<string>, run: Run): string | undefined {
+  if (existsSync(i.cwd)) return `working folder exists again: ${i.cwd}`;
+  if (i.kind === 'data') {
+    rmSync(i.dir, { recursive: true, force: true });
+    return undefined;
+  }
+  // `claude purge` takes every folder nested in the path, existing ones included: ask it first what it would delete.
+  const purge = (flag: string) => run('claude', ['purge', i.cwd, flag], { timeoutMs: 60_000 });
+  const dry = purge('--dry-run');
+  if (!dry.ok) return `\`claude purge ${i.cwd} --dry-run\` failed`;
+  const listed = [...dry.stdout.matchAll(/^\s*dir:\s+(.+?)\s*$/gm)].map((m) => m[1]!).filter((d) => path.dirname(d) === path.dirname(i.dir));
+  if (!listed.includes(i.dir)) return `\`claude purge ${i.cwd} --dry-run\` does not list it`;
+  const others = listed.filter((d) => !planned.has(d));
+  if (others.length) return `\`claude purge ${i.cwd}\` would also delete ${others.join(', ')}`;
+  // Claude's own command also drops the project's tasks, file history and settings entry.
+  return purge('--yes').ok ? undefined : `\`claude purge ${i.cwd}\` failed`;
+}
+
 export function applySweep(p: SweepPlan, flags: { deleteTemp: boolean }, o: SweepOptions, run: Run): string {
   const out: string[] = [];
   for (const i of p.move) {
@@ -179,12 +198,15 @@ export function applySweep(p: SweepPlan, flags: { deleteTemp: boolean }, o: Swee
     if (p.remove.length) out.push(`- ${p.remove.length} temp leftover(s) kept: add --delete-temp to delete them`);
   } else {
     let deleted = 0;
-    for (const i of p.remove) {
-      // Claude's own command also drops the project's tasks, file history and settings entry.
-      const ok = i.kind === 'data' ? (rmSync(i.dir, { recursive: true, force: true }), true) : run('claude', ['purge', i.cwd, '--yes'], { timeoutMs: 60_000 }).ok;
-      if (!ok) out.push(`- not deleted, \`claude purge ${i.cwd}\` failed: ${i.dir}`);
-      else if (existsSync(i.dir)) out.push(`- partly deleted, Claude kept some files: ${i.dir}`);
-      else deleted++;
+    const planned = new Set(p.remove.map((i) => i.dir));
+    // Deepest first: purging a folder also purges the folders nested in it, and their own purge would then fail.
+    for (const i of [...p.remove].sort((x, y) => y.cwd.length - x.cwd.length)) {
+      const problem = removeLeftover(i, planned, run);
+      if (!existsSync(i.dir)) deleted++;
+      else {
+        planned.delete(i.dir); // kept: a parent's purge must not take it either
+        out.push(`- ${problem ? `not deleted, ${problem}` : 'partly deleted, Claude kept some files'}: ${i.dir}`);
+      }
     }
     out.push(`- deleted ${deleted} folder(s)`);
   }
