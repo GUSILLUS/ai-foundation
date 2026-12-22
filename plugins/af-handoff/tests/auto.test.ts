@@ -70,6 +70,17 @@ describe('transcript usage', () => {
   });
 });
 
+describe('handoff name of a lead', () => {
+  test('the "lead" prefix of our session title does not reach the file name', () => {
+    const p = places(repo, env);
+    const name = (u: { title?: string; customTitle?: string }) => path.basename(handoffPath(p, SESSION, { offset: 0, context: 0, tools: 0, ...u }));
+    assert.equal(name({ customTitle: 'lead - upload retries' }), 'upload-retries-abcdef12.md');
+    assert.equal(name({ customTitle: 'lead t7q', title: 'Fix it' }), 'fix-it-abcdef12.md');
+    assert.equal(name({ customTitle: 'lead t7q' }), 'session-abcdef12.md');
+    assert.equal(name({ customTitle: 'lead time report' }), 'lead-time-report-abcdef12.md');
+  });
+});
+
 describe('check', () => {
   test('below the budget: nothing', () => {
     assert.equal(check(input('UserPromptSubmit'), env).kind, 'pass');

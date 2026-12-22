@@ -156,7 +156,14 @@ export function handoffPath(p: Places, session: string, u: Usage | undefined): s
   const suffix = `-${short(session)}.md`;
   const existing = existsSync(p.handoffs) ? readdirSync(p.handoffs).find((n) => n.endsWith(suffix)) : undefined;
   if (existing) return path.join(p.handoffs, existing);
-  return path.join(p.handoffs, `${titleSlug(u?.customTitle ?? u?.title ?? '') || 'session'}${suffix}`);
+  return path.join(p.handoffs, `${titleSlug(topicTitle(u)) || 'session'}${suffix}`);
+}
+
+/** The title that names the work. A lead's session title is `lead - <topic>`, or `lead <terminal>`, which names nothing. */
+function topicTitle(u: Usage | undefined): string {
+  const custom = u?.customTitle;
+  if (custom === undefined || /^lead t\d[0-9a-z]*$/.test(custom)) return u?.title ?? '';
+  return custom.replace(/^(lead - )+/, '');
 }
 
 /**

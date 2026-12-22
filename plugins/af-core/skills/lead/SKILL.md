@@ -11,6 +11,10 @@ The lead plans, briefs, reviews and reports; workers in their own worktrees do t
 
 A herdr session outside a git repository is a **research lead**: its short rules at start are complete, it only sends questions to scouts, and nothing below applies to it.
 
+## Title theme
+
+The session title is `lead - <theme>`, so the user tells leads apart in herdr. Write the theme yourself, 2-5 words on what the session is about, without asking: `node <scripts folder of the worker script>/lead-title.ts "<theme>"`. It shows from the user's next prompt. Set it again when the subject changes (a new piece is a good moment to check). A handoff or `/clear` keeps it; a title the user set is left alone.
+
 ## Brief (T7)
 
 Write one brief per piece to `<briefs>/<type>-<name>.md` from `assets/brief.md`, before `worker.ts start`. Every section stays, in this order:
