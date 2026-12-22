@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, test } from 'node:test';
@@ -15,7 +15,8 @@ const RESEARCH_FILE = path.join(import.meta.dirname, '..', 'context', 'research-
 
 let base: string;
 beforeEach(() => {
-  base = mkdtempSync(path.join(tmpdir(), 'af-lead-'));
+  // The canonical path, as git prints it: on Windows the temp folder can be an 8.3 short path, which only `.native` expands.
+  base = realpathSync.native(mkdtempSync(path.join(tmpdir(), 'af-lead-')));
 });
 afterEach(() => rmSync(base, { recursive: true, force: true }));
 

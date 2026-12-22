@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
@@ -9,7 +9,8 @@ import { runTool } from '../lib/shared/hook-runtime.ts';
 import { unregisteredDir } from '../lib/shared/project-registry.ts';
 import type { Run } from '../lib/worker.ts';
 
-const tmp = mkdtempSync(path.join(tmpdir(), 'af-wclose-'));
+// The canonical path, as git prints it: on Windows the temp folder can be an 8.3 short path, which only `.native` expands.
+const tmp = realpathSync.native(mkdtempSync(path.join(tmpdir(), 'af-wclose-')));
 after(() => rmSync(tmp, { recursive: true, force: true }));
 
 type Line = { role: 'user' | 'assistant' | 'tool' | 'queued' | 'queue-op'; text?: string; at: string; meta?: boolean; blocks?: boolean };

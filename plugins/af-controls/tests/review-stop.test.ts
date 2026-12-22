@@ -1,7 +1,7 @@
 import { after, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { makeReviewStop } from '../lib/review-stop.ts';
@@ -11,7 +11,8 @@ import { emptyRecord, recordPath, writeRecord } from '../lib/shared/review-recor
 const HOOK = path.join(import.meta.dirname, '..', 'hooks', 'turn.ts');
 
 function setup() {
-  const root = mkdtempSync(path.join(tmpdir(), 'af-rstop-'));
+  // The canonical path, as git prints it: on Windows the temp folder can be an 8.3 short path, which only `.native` expands.
+  const root = realpathSync.native(mkdtempSync(path.join(tmpdir(), 'af-rstop-')));
   const data = mkdtempSync(path.join(tmpdir(), 'af-rstop-data-'));
   const env: NodeJS.ProcessEnv = { ...process.env, AF_DATA_DIR: data, CLAUDE_PLUGIN_DATA: path.join(data, 'plugin') };
   delete env.HC_TERMINAL_ID; // tests never ask the real herdr

@@ -9,7 +9,8 @@ import { runTool } from '../lib/shared/hook-runtime.ts';
 import { copyIgnored, formatScout, formatStart, mainCheckout, nameProblem, piece, type Run, startScout, startWorker, templateBody, trustKeys } from '../lib/worker.ts';
 import { DEFAULT_CONFIG } from '../lib/shared/harness-config.ts';
 
-const tmp = realpathSync(mkdtempSync(path.join(tmpdir(), 'af-worker-')));
+// The canonical path, as git prints it: on Windows the temp folder can be an 8.3 short path, which only `.native` expands.
+const tmp = realpathSync.native(mkdtempSync(path.join(tmpdir(), 'af-worker-')));
 after(() => rmSync(tmp, { recursive: true, force: true }));
 
 // The folder-trust prompt as Claude Code v2.1 shows it in a herdr terminal (synthetic path).

@@ -11,7 +11,8 @@ import { unregisteredDir } from '../lib/shared/project-registry.ts';
 import { applySweep, formatSweep, planSweep, type SweepOptions } from '../lib/worktree-sweep.ts';
 
 // Synthetic data only. Everything, the "system temp directory" included, lives under one test folder.
-const tmp = realpathSync(mkdtempSync(path.join(tmpdir(), 'af-sweep-')));
+// The canonical path, as git prints it: on Windows the temp folder can be an 8.3 short path, which only `.native` expands.
+const tmp = realpathSync.native(mkdtempSync(path.join(tmpdir(), 'af-sweep-')));
 after(() => rmSync(tmp, { recursive: true, force: true }));
 
 const git = (cwd: string, ...args: string[]) =>
