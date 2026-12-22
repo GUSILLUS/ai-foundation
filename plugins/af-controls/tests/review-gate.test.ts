@@ -1,7 +1,7 @@
 import { after, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { makeCall, reviewGate } from '../lib/guard/rules.ts';
@@ -42,7 +42,8 @@ describe('parseGitCommit', () => {
 });
 
 describe('review-gate on a repository', () => {
-  const root = mkdtempSync(path.join(tmpdir(), 'af-gate-'));
+  // The canonical path, as git prints it: on Windows the temp folder can be an 8.3 short path, which only `.native` expands.
+  const root = realpathSync.native(mkdtempSync(path.join(tmpdir(), 'af-gate-')));
   const data = mkdtempSync(path.join(tmpdir(), 'af-gate-data-'));
   after(() => {
     rmSync(root, { recursive: true, force: true });

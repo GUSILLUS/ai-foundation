@@ -8,7 +8,8 @@ import { findMainCheckout, projectData, unregisteredDir } from '../../shared/pro
 import { projectDataDir, recordPath } from '../../shared/review-record.ts';
 
 // Synthetic data only.
-const tmp = realpathSync(mkdtempSync(path.join(tmpdir(), 'af-wtdata-')));
+// The canonical path, as git prints it: on Windows the temp folder can be an 8.3 short path, which only `.native` expands.
+const tmp = realpathSync.native(mkdtempSync(path.join(tmpdir(), 'af-wtdata-')));
 after(() => rmSync(tmp, { recursive: true, force: true }));
 
 const git = (cwd: string, ...args: string[]) =>

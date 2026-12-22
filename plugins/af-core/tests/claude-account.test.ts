@@ -1,7 +1,7 @@
 import { after, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { findClaude, launchEnv, mainCheckout, matchFolder, SHIM_MARKER, TOKEN_VAR } from '../scripts/claude-account.ts';
@@ -10,7 +10,8 @@ import { checkLauncher, checkToken, formatLauncher, installLauncher, shimText } 
 const posix = process.platform !== 'win32';
 const FAKE = 'fake-oauth-fake-token-for-tests-0000';
 const INHERITED = 'fake-oauth-inherited-fake-1111';
-const root = mkdtempSync(path.join(tmpdir(), 'af-account-'));
+// The canonical path, as git prints it: on Windows the temp folder can be an 8.3 short path, which only `.native` expands.
+const root = realpathSync.native(mkdtempSync(path.join(tmpdir(), 'af-account-')));
 after(() => rmSync(root, { recursive: true, force: true }));
 
 const home = path.join(root, 'home');
@@ -36,8 +37,16 @@ exit "\${STUB_EXIT:-0}"
 );
 chmodSync(path.join(stubDir, 'claude'), 0o755);
 
+// Only what the shim needs: the real folders of `node` and `dirname` may hold a real `claude` too (a global npm install puts it next to `node`).
+const toolDir = path.join(root, 'tools');
+mkdirSync(toolDir);
+if (posix) {
+  symlinkSync(process.execPath, path.join(toolDir, 'node'));
+  symlinkSync(['/usr/bin/dirname', '/bin/dirname'].find((f) => existsSync(f))!, path.join(toolDir, 'dirname'));
+}
+
 const env = (extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv => ({
-  PATH: [path.join(data, 'launcher'), path.dirname(process.execPath), stubDir, '/usr/bin', '/bin'].join(path.delimiter),
+  PATH: [path.join(data, 'launcher'), toolDir, stubDir].join(path.delimiter),
   HOME: home,
   AF_DATA_DIR: data,
   ...extra,
@@ -243,7 +252,7 @@ describe('launcher end to end (shim + copy, fake claude on PATH)', { skip: !posi
     map(MAP);
   });
   test('no real claude: exit 127 with a note', () => {
-    const r = spawnSync(path.join(data, 'launcher', 'claude'), [], { cwd: home, env: { ...env(), PATH: [path.join(data, 'launcher'), path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter) }, encoding: 'utf8' });
+    const r = spawnSync(path.join(data, 'launcher', 'claude'), [], { cwd: home, env: { ...env(), PATH: [path.join(data, 'launcher'), toolDir].join(path.delimiter) }, encoding: 'utf8' });
     assert.equal(r.status, 127);
     assert.match(r.stderr, /real claude was not found/);
   });

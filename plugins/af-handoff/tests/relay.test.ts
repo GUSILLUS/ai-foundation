@@ -668,7 +668,8 @@ describe('relay cwd guard (herdr)', () => {
     const git = (cwd: string, ...args: string[]) =>
       execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd, stdio: 'pipe' });
     const withRepo = async (registered: boolean, fn: (s: { root: string; wt: string; start: (terminalCwd: string, sessionCwd: string) => Promise<{ cwd: string | undefined; r: Awaited<ReturnType<typeof relay>> }> }) => Promise<void>) => {
-      const base = realpathSync(mkdtempSync(path.join(tmpdir(), 'af-relay-cwd-')));
+      // The canonical path, as git prints it: on Windows the temp folder can be an 8.3 short path, which only `.native` expands.
+      const base = realpathSync.native(mkdtempSync(path.join(tmpdir(), 'af-relay-cwd-')));
       try {
         const root = path.join(base, 'shop');
         const wt = path.join(base, 'wt', 'fix-a');
