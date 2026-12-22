@@ -191,13 +191,15 @@ describe('herdr decisions', () => {
   });
 
   test('lead: live, no parent, not a worker or scout, same main checkout, not the old terminal', () => {
+    // Candidate roots come from mainCheckout, which resolves them (a drive letter and backslashes on Windows).
+    const repo = path.resolve('/repo');
     const cands = [
-      { address: 't5', root: '/repo', live: true },
-      { address: 't6', root: '/repo', live: true, parent: 't1' },
-      { address: 't7', root: '/repo', live: true, role: 'worker' },
-      { address: 't8', root: '/other', live: true },
-      { address: 't9', root: '/repo', live: false },
-      { address: 't10', root: '/repo', live: true },
+      { address: 't5', root: repo, live: true },
+      { address: 't6', root: repo, live: true, parent: 't1' },
+      { address: 't7', root: repo, live: true, role: 'worker' },
+      { address: 't8', root: path.resolve('/other'), live: true },
+      { address: 't9', root: repo, live: false },
+      { address: 't10', root: repo, live: true },
     ];
     assert.equal(pickLead('/repo', cands, 't5'), 't10');
     assert.equal(pickLead('/repo', cands.slice(0, 5), 't5'), undefined);
@@ -205,7 +207,7 @@ describe('herdr decisions', () => {
   });
 
   test('main checkout is the first worktree line', () => {
-    assert.equal(mainCheckout('worktree /repo\nHEAD abc\n\nworktree /wt/x\n'), '/repo');
+    assert.equal(mainCheckout('worktree /repo\nHEAD abc\n\nworktree /wt/x\n'), path.resolve('/repo'));
     assert.equal(mainCheckout(''), undefined);
   });
 
