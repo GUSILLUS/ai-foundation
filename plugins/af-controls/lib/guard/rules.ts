@@ -11,7 +11,7 @@ import { dataDir } from '../shared/project-registry.ts';
 import { isWorker, terminalInfo, type TerminalInfo } from './herdr.ts';
 import { checkCommit, parseGitCommit } from './review-gate.ts';
 import { isHandoffPath, isInside, norm, pathContext, resolvePath, scratchDirs, secretKind, type PathContext } from './paths.ts';
-import { allCommands, allRawSegments, allScripts, commandWords, pathCandidates, programName, redirectTargets, splitSegments, stripHeredocs } from './shell.ts';
+import { allCommands, allRawSegments, allScripts, commandWords, onlyNames, pathCandidates, programName, redirectTargets, splitRedirects, splitSegments, stripHeredocs } from './shell.ts';
 
 export interface Call {
   tool: string;
@@ -91,8 +91,9 @@ export const secretsFile: Rule = (call) => {
 
 export const secretsBash: Rule = (call) => {
   if (call.tool !== 'Bash') return null;
+  const script = String(call.input.command);
   for (const words of bashCommands(call)) {
-    for (const w of pathCandidates(words)) {
+    for (const w of onlyNames(words, script) ? splitRedirects(words).targets : pathCandidates(words)) {
       if (/\s/.test(w)) continue; // a message or a pattern with spaces, not a path
       const kind = secretKind(resolvePath(w, call.ctx), call.ctx);
       if (kind) return { rule: 'secrets-bash', reason: `secrets-bash: the command touches ${a(kind)} (${programName(words[0])}). ${ASK_ME}` };
@@ -152,17 +153,19 @@ export const secretEnv: Rule = (call) => {
     reason: `secret-env: ${what} — environment variables hold tokens and must not reach the context. Check one variable by name with \`[ -n "$NAME" ] && echo set\`, or ${ASK_ME.charAt(0).toLowerCase()}${ASK_ME.slice(1)}`,
   });
   for (const seg of rawSegments(call)) {
-    const prog = programName(seg[0]);
-    const rest = seg.slice(1);
+    // a dump is judged without redirections (`env 2>/dev/null`); what is printed, with every word
+    const words = splitRedirects(seg).plain;
+    const prog = programName(words[0]);
+    const rest = words.slice(1);
     if (prog === 'env') {
       let k = 0;
       while (k < rest.length && (ENV_FLAGS_ONLY.test(rest[k]!) || /^[A-Za-z_][A-Za-z0-9_]*=/.test(rest[k]!))) k += rest[k] === '-u' || rest[k] === '--unset' ? 2 : 1;
       if (k >= rest.length) return deny('`env` without a command prints the whole environment');
     }
     if (prog === 'printenv' && (rest.length === 0 || rest.some((w) => SECRET_VAR.test(`$${w}`)))) return deny('`printenv` prints environment values');
-    if ((prog === 'export' || prog === 'declare' || prog === 'typeset') && (rest.length === 0 || rest.every((w) => /^-[pxr]+$/.test(w)))) return deny(`\`${seg.join(' ')}\` prints the environment`);
+    if ((prog === 'export' || prog === 'declare' || prog === 'typeset') && (rest.length === 0 || rest.every((w) => /^-[pxr]+$/.test(w)))) return deny(`\`${words.join(' ')}\` prints the environment`);
     if (prog === 'set' && rest.length === 0) return deny('bare `set` prints every variable');
-    if ((prog === 'echo' || prog === 'printf' || prog === 'print') && rest.some((w) => SECRET_VAR.test(w))) return deny('this prints a variable whose name says it holds a secret');
+    if ((prog === 'echo' || prog === 'printf' || prog === 'print') && seg.slice(1).some((w) => SECRET_VAR.test(w))) return deny('this prints a variable whose name says it holds a secret');
   }
   return null;
 };
@@ -355,7 +358,7 @@ function writtenPaths(words: string[]): string[] {
   const inPlace = (prog === 'sed' || prog === 'perl') && words.some((w) => /^-[A-Za-z]*i/.test(w) || w.startsWith('--in-place'));
   const out = redirectTargets(words);
   if (WRITERS.has(prog) || inPlace) out.push(...pathCandidates(words));
-  else if (COPIERS.has(prog)) out.push(...pathCandidates(words).slice(-1));
+  else if (COPIERS.has(prog)) out.push(...pathCandidates(splitRedirects(words).plain).slice(-1)); // a redirection is not the destination
   else if (prog === 'dd') out.push(...words.filter((w) => w.startsWith('of=')).map((w) => w.slice(3)));
   return out;
 }

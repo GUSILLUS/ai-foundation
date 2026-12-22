@@ -20,6 +20,12 @@ describe('parseGitCommit', () => {
     assert.deepEqual(p('git -C sub -c user.name=x commit -m msg'), { dir: '/repo/sub', unstaged: false, dryRun: false });
     assert.equal(p('git --no-pager log')?.dryRun, undefined);
   });
+  test('a redirection is not a pathspec', () => {
+    for (const c of ['git commit -m x 2>&1', 'git commit -m x >log', 'git commit -m x > log', 'git commit > log -m x', 'git commit -m x &>log', 'git commit -m x -- 2>&1']) assert.equal(p(c)?.unstaged, false, c);
+    for (const c of ['git commit -m x src/a.ts 2>&1', 'git commit -m x > log src/a.ts', 'git commit -m x -- a.ts > log']) assert.equal(p(c)?.unstaged, true, c);
+    // a message that starts like a redirection is still the value of -m
+    assert.equal(parseGitCommit(['git', 'commit', '-m', '>', 'a.ts'], '/repo')?.unstaged, true);
+  });
   test('options that take unstaged changes', () => {
     for (const c of ['git commit -a -m x', 'git commit -am x', 'git commit --all', 'git commit src/a.ts', 'git commit -m x -- a.ts', 'git commit --patch', 'git commit -o a']) {
       assert.equal(p(c)?.unstaged, true, c);
