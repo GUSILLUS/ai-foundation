@@ -23,13 +23,19 @@
  * Transcript content never leaves this module: only token counts and the session title are kept.
  */
 import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { loadHarnessConfig } from './shared/harness-config.ts';
 import type { HookInput, HookOutcome } from './shared/hook-runtime.ts';
 import { logEvent, once, shortSession } from './shared/hook-runtime.ts';
-import { notify, type Notice } from './shared/notify.ts';
-import { detectPlace, manualLine, startRelay, type Job } from './relay.ts';
+import type { Notice } from './shared/notify.ts';
+import type { Job } from './relay.ts';
 import { handoffPlace, latestClear, ownerPid } from './snapshot.ts';
+
+// The check runs after every tool call and needs neither: they are loaded when a notice or a relay is due (plan §6).
+const require = createRequire(import.meta.url);
+const relayModule = () => require('./relay.ts') as typeof import('./relay.ts');
+const notifyModule = () => require('./shared/notify.ts') as typeof import('./shared/notify.ts');
 
 export { ownerPid };
 
@@ -300,7 +306,12 @@ export const HANDOFF_NOTICES = {
 /** A notification never changes the hook's outcome; a tool that could not start is logged as degraded. */
 function handoffNotice(send: Send | undefined, which: keyof typeof HANDOFF_NOTICES, input: HookInput, session: string, env: NodeJS.ProcessEnv): void {
   const n: Notice = { group: 'handoff', ...HANDOFF_NOTICES[which], session, cwd: str(input.cwd) };
-  const result = send ? send(n) : notify(n, { env });
+  let result: unknown;
+  try {
+    result = send ? send(n) : notifyModule().notify(n, { env });
+  } catch {
+    result = 'failed';
+  }
   if (result === 'failed') logEvent({ session: shortSession(session), plugin: 'af-handoff', hook: 'notify', kind: 'degraded', rule: 'notify-failed' }, str(input.cwd), env);
 }
 
@@ -339,20 +350,27 @@ export type StartRelay = (job: Job, env: NodeJS.ProcessEnv) => boolean;
  */
 function restartAfterHandoff(c: Ctx, input: HookInput, env: NodeJS.ProcessEnv, send: Send | undefined, start: StartRelay): HookOutcome {
   const cwd = str(input.cwd) ?? '';
-  const place = detectPlace(env);
   const name = path.basename(c.file);
+  const failed: HookOutcome = { kind: 'degrade', reason: `the handoff relay could not start; ${name} is saved, run /clear to continue from it`, rule: 'relay-spawn' };
+  let relay: ReturnType<typeof relayModule>;
+  try {
+    relay = relayModule();
+  } catch {
+    return failed;
+  }
+  const place = relay.detectPlace(env);
   if (place === 'other') {
     handoffNotice(send, 'saved', input, c.session, env);
-    return { kind: 'context', text: '', notice: `handoff saved (${name}). To continue, ${manualLine('restart', cwd, c.file)}` };
+    return { kind: 'context', text: '', notice: `handoff saved (${name}). To continue, ${relay.manualLine('restart', cwd, c.file)}` };
   }
   const job: Job = { mode: 'restart', place, file: c.file, cwd, session: c.session, owner: ownerPid(), terminal: env.HC_TERMINAL_ID };
-  if (!start(job, env)) return { kind: 'degrade', reason: `the handoff relay could not start; ${name} is saved, run /clear to continue from it`, rule: 'relay-spawn' };
+  if (!start(job, env)) return failed;
   handoffNotice(send, 'relay', input, c.session, env);
   const how = place === 'herdr' ? 'a fresh herdr terminal takes over and this one closes' : `/clear and the continue prompt are typed into this ${place} pane`;
   return { kind: 'context', text: '', notice: `handoff saved (${name}); ${how}.` };
 }
 
-export function stop(input: HookInput, env: NodeJS.ProcessEnv = process.env, send?: Send, start: StartRelay = startRelay): HookOutcome {
+export function stop(input: HookInput, env: NodeJS.ProcessEnv = process.env, send?: Send, start: StartRelay = (job, e) => relayModule().startRelay(job, e)): HookOutcome {
   const c = context(input, env);
   if (!c) return { kind: 'pass' };
   const cfg = loadHarnessConfig(env).handoff;

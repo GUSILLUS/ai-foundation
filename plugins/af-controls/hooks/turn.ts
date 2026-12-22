@@ -17,5 +17,5 @@ await runHook('af-controls/turn', (input) => {
   } catch {
     r = { kind: 'pass' } as const; // the trigger never costs the drift result
   }
-  return r.kind === 'block' ? r : d;
+  return r.kind === 'block' || (r.kind === 'degrade' && d.kind === 'pass') ? r : d;
 });
