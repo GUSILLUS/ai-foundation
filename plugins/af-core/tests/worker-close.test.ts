@@ -225,10 +225,12 @@ interface Term {
   rm?: boolean;
   state?: string;
   status?: unknown;
+  pid?: unknown;
+  foreground?: unknown;
 }
 
 /** A repo with a merged worker branch in a linked worktree, a fake hc and a Claude folder. */
-function setup(o: { terms?: (wt: string) => Term[]; lines?: Line[]; merged?: boolean; dirty?: boolean; hcDown?: boolean } = {}) {
+function setup(o: { terms?: (wt: string) => Term[]; lines?: Line[]; merged?: boolean; dirty?: boolean; hcDown?: boolean; ps?: string | null } = {}) {
   const base = mkdtempSync(path.join(tmp, 'case-'));
   const root = path.join(base, 'shop');
   mkdirSync(root);
@@ -254,6 +256,11 @@ function setup(o: { terms?: (wt: string) => Term[]; lines?: Line[]; merged?: boo
   }
   const calls: string[][] = [];
   const run: Run = (cmd, args, opts) => {
+    // `ps -A -o pid=,ppid=,comm=`: the given table, null for a failed lookup, by default each terminal's own process.
+    if (cmd === 'ps') {
+      const own = () => [...terms.values()].map((t) => `${String(t.pid)} 1 ${String((t.foreground as { argv?: unknown[] } | undefined)?.argv?.[0])}`);
+      return o.ps === null ? { ok: false } : { ok: true, stdout: o.ps ?? ['    1     0 systemd', ...own()].join('\n') + '\n' };
+    }
     if (cmd !== 'hc') return runTool(cmd, args, opts);
     calls.push(args);
     if (o.hcDown) return { ok: false };
@@ -263,7 +270,7 @@ function setup(o: { terms?: (wt: string) => Term[]; lines?: Line[]; merged?: boo
       case 'ls':
         return out({ terminals: [...terms.values()].map((x) => ({ address: x.address, cwd: path.join(wt, x.sub ?? ''), state: x.state })).concat([{ address: 't1', cwd: root, state: 'live' }]) });
       case 'get':
-        return t ? out({ address: t.address, name: t.name, parent: t.parent ?? null, template: t.template ?? null, rm: t.rm ?? false, state: t.state, status: t.status ?? null }) : out({ error: { kind: 'not_found' } });
+        return t ? out({ address: t.address, name: t.name, parent: t.parent ?? null, template: t.template ?? null, rm: t.rm ?? false, state: t.state, status: t.status ?? null, pid: t.pid, foreground: t.foreground }) : out({ error: { kind: 'not_found' } });
       case 'kill':
         if (t) t.state = 'finished';
         if (t?.rm) terms.delete(t.address);
@@ -305,6 +312,95 @@ describe('close', () => {
     const r = closeWorker({ branch: 'fix/a', cwd: s.root, claudeDir: s.claudeDir }, s.run);
     assert.match((r as { reason: string }).reason, /went into it after/);
     assert.ok(!s.calls.some((c) => c[0] === 'kill'));
+  });
+  describe('a terminal that is only an idle shell', () => {
+    const typed: Line[] = [...passed, { role: 'user', text: 'x', at: T(9) }];
+    const shell = (argv: unknown = ['/bin/bash'], pid: unknown = 627): Partial<Term> => ({ pid: 627, foreground: { argv, name: 'bash', pid } });
+    const close = (...terms: Term[]) => closePs(undefined, ...terms);
+    const closePs = (ps: string | null | undefined, ...terms: Term[]) => {
+      const s = setup({ terms: () => terms, lines: typed, ps });
+      return { s, r: closeWorker({ branch: 'fix/a', cwd: s.root, claudeDir: s.claudeDir }, s.run) };
+    };
+    const refused = ({ s, r }: ReturnType<typeof close>, re: RegExp, note?: string) => {
+      assert.equal(r.ok, false, note);
+      assert.match((r as { reason: string }).reason, re, note);
+      assert.ok(!s.calls.some((c) => ['keep', 'kill', 'rm'].includes(c[0] ?? '')), note);
+    };
+
+    test('closes whatever the old transcripts say', () => {
+      for (const argv of [['/bin/bash'], ['-bash'], ['bash', '-l'], ['zsh', '-il'], ['/usr/bin/fish'], ['sh'], ['dash'], ['nu', '--login']]) {
+        const { r } = close({ address: 't9', rm: true, ...shell(argv) });
+        assert.ok(r.ok, `${argv}: ${JSON.stringify(r)}`);
+        assert.deepEqual(r.closed.map((t) => t.address), ['t9']);
+      }
+    });
+    test('remove shares it', () => {
+      const s = setup({ terms: () => [{ address: 't9', rm: true, ...shell() }], lines: typed });
+      const r = removeWorker({ branch: 'fix/a', cwd: s.root, claudeDir: s.claudeDir, env: { AF_DATA_DIR: path.join(s.root, '..', 'data') } }, s.run);
+      assert.ok(r.ok, JSON.stringify(r));
+      assert.ok(!existsSync(s.wt));
+    });
+    test('Claude or another program in the foreground: the transcripts still decide', () => {
+      const programs: Partial<Term>[] = [
+        { pid: 627, foreground: { argv: ['claude'], name: 'claude', pid: 627 } },
+        { pid: 627, foreground: { argv: ['claude'], name: 'claude', pid: 700 } },
+        { pid: 627, foreground: { argv: ['sleep', '300'], name: 'sleep', pid: 700 } },
+        shell(['bash'], 700), // a shell started inside the terminal's program
+        shell(['bash', 'run.sh']), // a script and -c run in the shell's own process group: same pid
+        shell(['bash', '-c', 'claude; true']),
+      ];
+      for (const p of programs) refused(close({ address: 't9', rm: true, ...p }), /went into it after/, JSON.stringify(p));
+    });
+    test('a missing or malformed foreground or pid is not idle', () => {
+      const fg = { argv: ['bash'], name: 'bash', pid: 627 };
+      const unknown: Partial<Term>[] = [
+        {},
+        { pid: 627 },
+        { pid: 627, foreground: null },
+        { pid: 627, foreground: 'bash' },
+        { pid: 627, foreground: { argv: ['bash'], name: 'bash' } },
+        { foreground: { argv: ['bash'], name: 'bash' } },
+        { foreground: fg },
+        { pid: '627', foreground: { ...fg, pid: '627' } },
+        { pid: 627, foreground: { name: 'bash', pid: 627 } },
+        shell([]),
+        shell('bash'),
+        shell(['bash', 1]),
+      ];
+      for (const p of unknown) refused(close({ address: 't9', rm: true, ...p }), /went into it after/, JSON.stringify(p));
+    });
+    test('no child processes: closes; a background or stopped job of the shell: the transcripts still decide', () => {
+      const idle: Term = { address: 't9', rm: true, ...shell() };
+      const { r } = closePs('  1 0 systemd\n627 1 bash\n700 6270 claude\n', idle);
+      assert.ok(r.ok, JSON.stringify(r));
+      refused(closePs('  1 0 systemd\n627 1 bash\n700 627 claude\n', idle), /went into it after/);
+      refused(closePs('700 627 sleep\n627 1 bash\n', idle), /went into it after/);
+    });
+    test('a process lookup that proves nothing is not idle', () => {
+      const idle: Term = { address: 't9', rm: true, ...shell() };
+      const tables: [string, string | null][] = [
+        ['ps failed or is missing', null],
+        ['no output', ''],
+        ['the pid is not a process here', '1 0 systemd\n'],
+        ['the pid is another program here', '1 0 systemd\n627 1 node\n'],
+        ['unreadable output', '627 1 bash\nPID PPID COMMAND\n'],
+      ];
+      for (const [note, ps] of tables) refused(closePs(ps, idle), /went into it after/, note);
+      refused(close({ ...idle, address: 'vps/t9' }), /went into it after/, 'a terminal on another machine');
+    });
+    test('next to a live Claude in the same folder nothing is closed', () => {
+      const idle: Term = { address: 't8', rm: true, ...shell() };
+      const claude: Term = { address: 't9', parent: 't3', pid: 800, foreground: { argv: ['claude'], name: 'claude', pid: 800 } };
+      refused(close(idle, claude), /went into it after/);
+      refused(close(claude, idle), /went into it after/);
+    });
+    test('working and blocked still refuse; one opened by hand is still left', () => {
+      for (const state of ['working', 'blocked']) refused(close({ address: 't9', rm: true, status: { state }, ...shell() }), new RegExp(`is ${state}`));
+      const { s, r } = close({ address: 't5', name: 'mine', ...shell() });
+      assert.ok(r.ok);
+      assert.deepEqual(r.left.map((t) => t.address), ['t5']);
+      assert.ok(!s.calls.some((c) => c[0] === 'kill'));
+    });
   });
   test('refuses when herdr does not answer, for the main checkout and an unknown branch', () => {
     const gone = setup({ terms: () => [{ address: 't9', parent: 't3' }] });
