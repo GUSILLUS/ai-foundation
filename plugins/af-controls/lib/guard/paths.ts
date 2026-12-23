@@ -1,6 +1,7 @@
 /**
  * Path helpers for the guard. Paths are compared as normalized forward-slash strings so the
- * same rules hold on Linux, macOS and Windows; Windows drive letters compare case-insensitively.
+ * same rules hold on Linux, macOS and Windows. A path with a drive letter is a Windows path and compares
+ * case-insensitively; in a Windows context (a drive letter in home or cwd) Git Bash `/c/…` is `c:/…`.
  */
 import { readFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -15,8 +16,9 @@ export interface PathContext {
 }
 
 export function pathContext(cwd: string, env: NodeJS.ProcessEnv = process.env): PathContext {
-  const ctx: PathContext = { cwd: norm(cwd), home: norm(env.HOME || env.USERPROFILE || homedir()) };
-  ctx.accountTokens = { dir: norm(`${dataDir(env)}/accounts`), files: accountTokenFiles(env, ctx) };
+  const raw = { cwd, home: env.HOME || env.USERPROFILE || homedir() };
+  const ctx: PathContext = { cwd: normFor(raw.cwd, raw), home: normFor(raw.home, raw) };
+  ctx.accountTokens = { dir: normFor(`${dataDir(env)}/accounts`, ctx), files: accountTokenFiles(env, ctx) };
   return ctx;
 }
 
@@ -55,6 +57,22 @@ export function norm(p: string): string {
   return prefix + (abs ? '/' : '') + parts.join('/') || (abs ? '/' : '.');
 }
 
+const DRIVE = /^[A-Za-z]:/;
+
+/** `norm` for a path of this context: on Windows the Git Bash form `/c/…` becomes `c:/…`. */
+export function normFor(p: string, ctx: Pick<PathContext, 'cwd' | 'home'>): string {
+  const windows = DRIVE.test(ctx.home) || DRIVE.test(ctx.cwd);
+  return norm(windows ? p.replace(/^\/([A-Za-z])(?=\/|$)/, '$1:') : p);
+}
+
+/** The form paths are compared in: Windows paths ignore case, POSIX paths do not. */
+export function comparable(p: string): string {
+  const s = norm(p);
+  return DRIVE.test(s) ? s.toLowerCase() : s;
+}
+
+export const samePath = (a: string, b: string) => comparable(a) === comparable(b);
+
 export const isAbsolute = (p: string) => /^([A-Za-z]:)?[\\/]/.test(p);
 
 /** Resolves `~`, `~/x`, `$HOME/x` and relative paths against the context. */
@@ -63,13 +81,13 @@ export function resolvePath(p: string, ctx: PathContext): string {
   if (s === '~' || s.startsWith('~/') || s.startsWith('~\\')) s = ctx.home + s.slice(1);
   else if (/^\$\{?HOME\}?([\\/]|$)/.test(s)) s = s.replace(/^\$\{?HOME\}?/, ctx.home);
   if (!isAbsolute(s)) s = `${ctx.cwd}/${s}`;
-  return norm(s);
+  return normFor(s, ctx);
 }
 
 /** True if `p` is `dir` or lies inside it (both normalized). */
 export function isInside(p: string, dir: string): boolean {
-  const a = norm(p);
-  const b = norm(dir);
+  const a = comparable(p);
+  const b = comparable(dir);
   return a === b || a.startsWith(b.endsWith('/') ? b : `${b}/`);
 }
 
@@ -108,9 +126,9 @@ export function secretKind(resolved: string, ctx: PathContext): string | null {
   if (isInside(resolved, `${ctx.home}/.config/ai-foundation/secrets`)) return 'AI Foundation secrets folder';
   if (base === '.git-credentials' || base === '.netrc' || base === '_netrc' || base === '.pgpass') return 'credentials file';
   if (/^\/proc\/[^/]+\/environ$/.test(resolved)) return 'process environment';
-  if (ctx.accountTokens && (isInside(resolved, ctx.accountTokens.dir) || ctx.accountTokens.files.includes(resolved))) return 'Claude account token file';
+  if (ctx.accountTokens && (isInside(resolved, ctx.accountTokens.dir) || ctx.accountTokens.files.some((f) => samePath(resolved, f)))) return 'Claude account token file';
   if (/\.(jks|keystore)$/i.test(base)) return 'key store';
-  for (const f of HOME_CREDENTIALS) if (resolved === `${ctx.home}/${f}`) return 'credentials file';
+  for (const f of HOME_CREDENTIALS) if (samePath(resolved, `${ctx.home}/${f}`)) return 'credentials file';
   for (const d of HOME_CREDENTIAL_DIRS) if (isInside(resolved, `${ctx.home}/${d}`)) return 'credentials file';
   return null;
 }
@@ -118,12 +136,12 @@ export function secretKind(resolved: string, ctx: PathContext): string | null {
 /** Folders a worker may write to besides its worktree (stage-3-plan §7, `worktree-scope`). */
 export function scratchDirs(ctx: PathContext, env: NodeJS.ProcessEnv): string[] {
   const dirs = ['/tmp', norm(tmpdir()), `${ctx.home}/.claude/projects`];
-  if (env.TMPDIR) dirs.push(norm(env.TMPDIR));
+  if (env.TMPDIR) dirs.push(normFor(env.TMPDIR, ctx));
   return dirs;
 }
 
 /** A handoff file of any project in the data folder — the only part of it a worker may write (not the registry, config or knowledge). */
 export function isHandoffPath(resolved: string, dataDir: string): boolean {
   const root = norm(dataDir);
-  return isInside(resolved, root) && resolved.slice(root.length).split('/').includes('handoff');
+  return isInside(resolved, root) && comparable(resolved).slice(root.length).split('/').includes('handoff');
 }
