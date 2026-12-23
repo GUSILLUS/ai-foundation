@@ -10,7 +10,7 @@ import { MANAGED_KEYS } from '../shared/managed-settings.ts';
 import { dataDir } from '../shared/project-registry.ts';
 import { isWorker, terminalInfo, type TerminalInfo } from './herdr.ts';
 import { checkCommit, parseGitCommit } from './review-gate.ts';
-import { isHandoffPath, isInside, norm, pathContext, resolvePath, scratchDirs, secretKind, type PathContext } from './paths.ts';
+import { comparable, isHandoffPath, isInside, norm, normFor, pathContext, resolvePath, samePath, scratchDirs, secretKind, type PathContext } from './paths.ts';
 import { allCommands, allRawSegments, allScripts, commandWords, onlyNames, pathCandidates, programName, redirectTargets, splitRedirects, splitSegments, stripHeredocs } from './shell.ts';
 
 export interface Call {
@@ -274,10 +274,11 @@ function protectedFile(call: Call, target: string): { locked: string } | { kind:
   const dir = claudeDir(call);
   if (isInside(target, `${dir}/plugins/cache`)) return { locked: 'files under ~/.claude/plugins/cache are installed plugin copies and are replaced on update. Change the plugin source and reinstall instead.' };
   if (isInside(target, `${dir}/hooks`)) return { locked: 'scripts in ~/.claude/hooks are installed by herdr and other installers; editing them changes what runs on every session.' };
-  if (target === norm(`${dataDir(call.env)}/config/harness.json`)) return { locked: 'the harness config decides what the guard denies; only the user changes it.' };
-  if (target === `${dir}/settings.json` || target === `${dir}/settings.local.json` || /\/\.claude\/settings(\.local)?\.json$/.test(target)) return { kind: 'settings' };
-  if (target === `${call.ctx.home}/.claude.json` || (call.env.CLAUDE_CONFIG_DIR && target === `${dir}/.claude.json`)) return { kind: 'claude-json' };
-  if (/\/\.mcp\.json$/.test(target)) return { kind: 'mcp' };
+  if (samePath(target, normFor(`${dataDir(call.env)}/config/harness.json`, call.ctx))) return { locked: 'the harness config decides what the guard denies; only the user changes it.' };
+  const file = comparable(target);
+  if (samePath(target, `${dir}/settings.json`) || samePath(target, `${dir}/settings.local.json`) || /\/\.claude\/settings(\.local)?\.json$/.test(file)) return { kind: 'settings' };
+  if (samePath(target, `${call.ctx.home}/.claude.json`) || (call.env.CLAUDE_CONFIG_DIR && samePath(target, `${dir}/.claude.json`))) return { kind: 'claude-json' };
+  if (/\/\.mcp\.json$/.test(file)) return { kind: 'mcp' };
   return null;
 }
 
@@ -401,7 +402,7 @@ export const managedConfig: Rule = (call) => {
 /** The worktree root when `cwd` is inside `<worktreeDir>/<repo>/<name>`. */
 export function worktreeOf(cwd: string, call: Call): string | null {
   const root = resolvePath(expandHome(call.config.worktreeDir, call.ctx.home), call.ctx);
-  if (!isInside(cwd, root) || norm(cwd) === root) return null;
+  if (!isInside(cwd, root) || samePath(cwd, root)) return null;
   const parts = norm(cwd).slice(root.length + 1).split('/');
   return parts.length >= 2 ? `${root}/${parts[0]}/${parts[1]}` : null;
 }
@@ -414,7 +415,7 @@ export const worktreeScope: Rule = (call) => {
   if (!p) return null;
   const target = resolvePath(p, call.ctx);
   if (isInside(target, wt)) return null;
-  if (scratchDirs(call.ctx, call.env).some((d) => isInside(target, d)) || isHandoffPath(target, dataDir(call.env))) return null;
+  if (scratchDirs(call.ctx, call.env).some((d) => isInside(target, d)) || isHandoffPath(target, normFor(dataDir(call.env), call.ctx))) return null;
   return { rule: 'worktree-scope', reason: `worktree-scope: this session works in the worktree ${wt}; ${p} is outside it. Change files only inside your worktree; report anything else to the lead.` };
 };
 
