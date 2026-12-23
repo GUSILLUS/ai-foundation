@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, mkdirSync, writeFileSync, rmSync } from 'nod
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { missingTwins, readCases, runCase } from '../../../scripts/lib/hook-cases.ts';
-import { applyEdits, changesGrants, matchesPrefix } from '../lib/guard/rules.ts';
+import { applyEdits, changesGrants, makeCall, matchesPrefix, worktreeScope } from '../lib/guard/rules.ts';
 import { norm, resolvePath, secretKind } from '../lib/guard/paths.ts';
 import { allCommands, commandWords, pathCandidates, redirectTargets, splitSegments, stripHeredocs } from '../lib/guard/shell.ts';
 
@@ -73,6 +73,19 @@ describe('paths', () => {
     assert.equal(secretKind('/h/.ssh/id_rsa.pub', ctx), null);
     assert.equal(secretKind('/w/tls.KEY', ctx), 'key or certificate');
   });
+});
+
+test('worktree-scope: Windows path forms', () => {
+  const home = 'C:\\Users\\u';
+  const env = { HOME: home, HC_TERMINAL_ID: 't1', AF_DATA_DIR: path.win32.join(home, 'data') };
+  const wt = path.win32.join(home, '.herdr', 'worktrees', 'app', 'feat-x');
+  const rule = (file: string) => {
+    const r = worktreeScope(makeCall('Write', { file_path: file }, wt, env));
+    return r && 'rule' in r ? r.rule : null;
+  };
+  assert.equal(rule(path.win32.join(home, 'data', 'projects.json')), 'worktree-scope');
+  assert.equal(rule(path.win32.join(home, 'app', 'src', 'x.ts')), 'worktree-scope');
+  assert.equal(rule(path.win32.join(wt, 'src', 'x.ts')), null);
 });
 
 test('changesGrants: settings', () => {

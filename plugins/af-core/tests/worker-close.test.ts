@@ -187,7 +187,11 @@ describe('transcriptVerdict', () => {
     assert.deepEqual(transcriptVerdict(transcripts({ a: passed, old: [{ role: 'user', text: 'x', at: T(-30) }] })), { ok: true });
   });
   test('missing folder: refuses', () => assert.equal(transcriptVerdict(path.join(tmp, 'nope')).ok, false));
-  test('transcriptDir encodes like Claude', () => assert.equal(transcriptDir('/c', '/home/u/.herdr/wt/shop/fix-a'), path.join('/c', 'projects', '-home-u--herdr-wt-shop-fix-a')));
+  test('transcriptDir encodes like Claude', () => {
+    // The root is `/` on POSIX and a drive (`D:\\`) on Windows; Claude encodes it with the rest of the folder.
+    const root = path.resolve('/').replace(/[^A-Za-z0-9]/g, '-');
+    assert.equal(transcriptDir('/c', '/home/u/.herdr/wt/shop/fix-a'), path.join('/c', 'projects', `${root}home-u--herdr-wt-shop-fix-a`));
+  });
 });
 
 test('fromAgent follows the reference harness rule', () => {
