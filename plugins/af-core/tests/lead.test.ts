@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, test } from 'node:test';
@@ -173,7 +173,7 @@ describe('lead context', () => {
   test('a registered project keeps its lead folder in the project data folder', () => {
     const data = path.join(base, 'data');
     mkdirSync(data, { recursive: true });
-    writeFileSync(path.join(data, 'projects.json'), JSON.stringify({ version: 1, projects: [{ client: 'acme', project: 'shop', paths: ['/r/shop'] }] }));
+    writeFileSync(path.join(data, 'projects.json'), JSON.stringify({ version: 1, projects: [{ client: 'acme', project: 'shop', paths: [path.resolve('/r/shop')] }] }));
     assert.equal(leadPaths('/r/shop', '/w.ts', { AF_DATA_DIR: data }).ledger, path.join(data, 'projects', 'acme', 'shop', 'lead', 'ledger.md'));
   });
   test('housekeeping lines and the takeover note appear only when there is something', () => {
@@ -243,12 +243,18 @@ describe('session-start hook title', () => {
     const r = repo();
     const bin = path.join(base, 'bin');
     mkdirSync(bin);
-    const hc = path.join(bin, 'hc');
-    writeFileSync(hc, '#!/bin/sh\necho \'{"address":"t5","parent":null,"labels":{},"state":"live"}\'\n', { mode: 0o755 });
+    // A fake `hc` that both Linux and Windows can start: a copy of node named `hc`, answered by a preload (Windows
+    // runs no shell script, and execFile finds only an `.exe`).
+    copyFileSync(process.execPath, path.join(bin, process.platform === 'win32' ? 'hc.exe' : 'hc'));
+    const preload = path.join(base, 'fake-hc.cjs');
+    writeFileSync(
+      preload,
+      `if (require('node:path').basename(process.execPath, '.exe') === 'hc') {\n  require('node:fs').writeSync(1, '{"address":"t5","parent":null,"labels":{},"state":"live"}');\n  process.exit(0);\n}\n`,
+    );
     const hook = path.join(import.meta.dirname, '..', 'hooks', 'session-start.ts');
     const go = (env: NodeJS.ProcessEnv, cwd = r.root) =>
       spawnSync(process.execPath, [hook], { input: JSON.stringify({ hook_event_name: 'SessionStart', source: 'startup', cwd, session_id: 's' }), encoding: 'utf8', env });
-    const env = { PATH: `${bin}:${process.env.PATH}`, HOME: base, HC_TERMINAL_ID: 't5', AF_DATA_DIR: path.join(base, 'data') };
+    const env = { PATH: `${bin}${path.delimiter}${process.env.PATH}`, NODE_OPTIONS: `--require "${preload.replaceAll('\\', '/')}"`, HOME: base, USERPROFILE: base, HC_TERMINAL_ID: 't5', AF_DATA_DIR: path.join(base, 'data') };
     const ok = go(env);
     assert.equal(ok.status, 0);
     assert.equal(JSON.parse(ok.stdout).hookSpecificOutput.sessionTitle, 'lead t5');

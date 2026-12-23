@@ -6,6 +6,8 @@ Format — [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), plugin vers
 
 ### Fixed
 
+- `af-core` 0.18.5 — on Windows the lead's script commands (`node …/worker.ts`, `node …/lead-title.ts`) are written with forward slashes. With backslashes the unquoted path lost them in Git Bash, so the command could not run.
+- Repository — the remaining Windows test failures on the `dev` → `main` pull request (test-only). The guard case runner also sets `TEMP` / `TMP`: the Windows sandbox lies under `%TEMP%`, which the guard allows as scratch space, so two worker write denials looked allowed. Tests build expected paths with `path.resolve` (drive letter), and the fake `hc` of the session-title test is a copy of `node` that Windows can start. A new guard test runs `worktree-scope` with Windows path forms on every OS.
 - `af-core` 0.18.4 — paths read from `git worktree list` are in the native form. git prints `C:/…` on Windows, and the main checkout and the herdr worktree list kept that form while every other path used backslashes. Both now go through `path.resolve`, as `af-handoff` already did. No broken behaviour was found: the consumers normalise; the difference showed in printed paths, in `hc run --cwd`, and in three tests on Windows.
 - Repository — a failed `tests` check names every failing test. It printed only the last 40 lines of the test output, so early failures were lost in CI; it now lists the names first, then the same tail.
 - Repository — the `stop gate` test expects the template path as `path.join` builds it (backslashes on Windows, also in the plugin root).

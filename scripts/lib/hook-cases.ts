@@ -74,7 +74,11 @@ export function runCase(hook: string, c: HookCase): CaseResult {
     Object.assign(env, {
       HOME: home,
       USERPROFILE: home,
+      // os.tmpdir() reads TMPDIR on POSIX and TEMP on Windows. The guard allows it as scratch space, and the Windows
+      // sandbox itself lies under %TEMP%: without this every `@HOME@` path there looks allowed.
       TMPDIR: tmp,
+      TEMP: tmp,
+      TMP: tmp,
       AF_DATA_DIR: path.join(sandbox, 'data'),
       CLAUDE_PLUGIN_DATA: path.join(sandbox, 'plugin-data'),
     });

@@ -17,7 +17,7 @@ describe('parseGitCommit', () => {
     assert.deepEqual(p('git commit -m msg'), { dir: undefined, unstaged: false, dryRun: false });
   });
   test('global options before the subcommand', () => {
-    assert.deepEqual(p('git -C sub -c user.name=x commit -m msg'), { dir: '/repo/sub', unstaged: false, dryRun: false });
+    assert.deepEqual(p('git -C sub -c user.name=x commit -m msg'), { dir: path.resolve('/repo', 'sub'), unstaged: false, dryRun: false });
     assert.equal(p('git --no-pager log')?.dryRun, undefined);
   });
   test('a redirection is not a pathspec', () => {

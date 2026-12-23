@@ -98,6 +98,14 @@ export function promptTopic(prompt: string): string | undefined {
 
 export const composeTitle = (terminal: string, topic: string | undefined) => (topic ? `lead - ${topic}` : `lead ${terminal}`);
 
+// ---------- script paths ----------
+
+/**
+ * A plugin script as a lead runs it in `node <path>`: forward slashes, because the Bash tool on Windows (Git Bash)
+ * drops the backslashes of an unquoted path.
+ */
+export const commandPath = (pluginRoot: string, script: string, p: path.PlatformPath = path) => p.join(pluginRoot, 'scripts', script).replaceAll('\\', '/');
+
 // ---------- theme ----------
 
 const safeId = (id: string) => id.replace(/[^\w-]/g, '_');

@@ -4,13 +4,13 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { resetState } from '../lib/hints.ts';
 import { housekeeping, leadContext, leadPaths, renderLeadRules, researchContext, sessionRole, unknownRoleContext } from '../lib/lead.ts';
-import { startLeadTitle } from '../lib/lead-title.ts';
+import { commandPath, startLeadTitle } from '../lib/lead-title.ts';
 import { buildSessionContext } from '../lib/session-context.ts';
 import { loadHarnessConfig } from '../lib/shared/harness-config.ts';
 import { herdrTerminal, runHook, runTool } from '../lib/shared/hook-runtime.ts';
 
 const contextDir = path.join(import.meta.dirname, '..', 'context');
-const workerScript = path.join(import.meta.dirname, '..', 'scripts', 'worker.ts');
+const workerScript = commandPath(path.join(import.meta.dirname, '..'), 'worker.ts');
 
 await runHook('af-core/session-start', (input) => {
   // After /clear or compaction the agent no longer remembers hinted records — hints are useful again.

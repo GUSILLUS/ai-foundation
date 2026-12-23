@@ -4,7 +4,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, test } from 'node:test';
-import { cleanTheme, handoffTopic, ledgerPieces, piecesTopic, promptLeadTitle, promptTopic, readTheme, startLeadTitle, themeReminder, writeTheme } from '../lib/lead-title.ts';
+import { cleanTheme, commandPath, handoffTopic, ledgerPieces, piecesTopic, promptLeadTitle, promptTopic, readTheme, startLeadTitle, themeReminder, writeTheme } from '../lib/lead-title.ts';
 
 // Synthetic ledgers, prompts and terminals only.
 let base: string;
@@ -20,6 +20,11 @@ afterEach(() => rmSync(base, { recursive: true, force: true }));
 const section = (name: string, state: string) => `## ${name}\n- worker: w (terminal t9)\n- worktree: /w\n- brief: /b.md\n- verify: npm test\n- state: ${state}\n\n`;
 const start = (extra: Record<string, unknown> = {}, e = env) => startLeadTitle({ session_id: 's1', source: 'startup', ...extra }, 't5', ledger, e);
 const prompt = (text: string, extra: Record<string, unknown> = {}, e = env) => promptLeadTitle({ session_id: 's1', prompt: text, ...extra }, e);
+
+test('a script command path has no backslashes on Windows', () => {
+  assert.equal(commandPath('C:\\plugins\\af-core', 'worker.ts', path.win32), 'C:/plugins/af-core/scripts/worker.ts');
+  assert.equal(commandPath('/plugins/af-core', 'worker.ts', path.posix), '/plugins/af-core/scripts/worker.ts');
+});
 
 describe('topic sources', () => {
   test('ledger pieces: active ones only, the type prefix dropped', () => {
