@@ -115,7 +115,8 @@ describe('stop gate', () => {
     assert.equal(o.kind, 'block');
     assert.match(text(o), /handoffs[\\/]fix-the-checkout-flow-abcdef12\.md/);
     assert.match(text(o), /No secrets/);
-    assert.match(text(o), /template \(\/plugins\/af-handoff[\\/]templates[\\/]handoff\.md\)/);
+    // The hook joins with node:path, which on Windows also turns the separators of the plugin root into backslashes.
+    assert.ok(text(o).includes(`template (${path.join('/plugins/af-handoff', 'templates', 'handoff.md')})`), text(o));
     assert.equal(stop(input('Stop', { stop_hook_active: true }), env).kind, 'degrade');
     assert.equal(stop(input('Stop', { stop_hook_active: true }), env).kind, 'pass');
   });

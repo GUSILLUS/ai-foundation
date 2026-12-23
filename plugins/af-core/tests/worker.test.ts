@@ -37,7 +37,9 @@ describe('names and paths', () => {
   });
 
   test('main checkout is the first worktree line', () => {
-    assert.equal(mainCheckout('worktree /r/main\nHEAD abc\nbranch refs/heads/main\n\nworktree /w/x\nHEAD def\n'), '/r/main');
+    // git prints forward slashes on Windows too; the result is the native form, as node:path builds every other path.
+    assert.equal(mainCheckout('worktree /r/main\nHEAD abc\nbranch refs/heads/main\n\nworktree /w/x\nHEAD def\n'), path.resolve('/r/main'));
+    assert.equal(mainCheckout('worktree /r/./main/\n'), path.resolve('/r/main'));
     assert.equal(mainCheckout(''), undefined);
   });
 

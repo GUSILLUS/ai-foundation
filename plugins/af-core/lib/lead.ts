@@ -79,7 +79,7 @@ function linkedWorktrees(porcelain: string): { worktree: string; branch: string 
       const lines = block.split(/\r?\n/);
       const wt = lines.find((l) => l.startsWith('worktree '));
       const br = lines.find((l) => l.startsWith('branch '));
-      return wt ? { worktree: wt.slice('worktree '.length).trim(), branch: br?.slice('branch refs/heads/'.length).trim() } : undefined;
+      return wt ? { worktree: path.resolve(wt.slice('worktree '.length).trim()), branch: br?.slice('branch refs/heads/'.length).trim() } : undefined;
     })
     .filter((x): x is { worktree: string; branch: string | undefined } => x !== undefined);
 }
