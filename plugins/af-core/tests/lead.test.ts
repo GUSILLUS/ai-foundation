@@ -112,6 +112,14 @@ describe('housekeeping', () => {
     assert.deepEqual(hk.dirty, [{ worktree: dirty, branch: 'fix/a', changed: 2 }]);
     assert.deepEqual(hk.skipped, []);
   });
+  test('a worktree path is reported in the native form, whatever form git printed', () => {
+    const r = repo();
+    const dirty = path.join(r.wtDir, 'shop', 'fix-a');
+    git(r.root, 'worktree', 'add', '-q', '-b', 'fix/a', dirty);
+    writeFileSync(path.join(dirty, 'x.ts'), 'x\n');
+    const printed = r.porcelain().replace(/^(worktree .*fix-a)$/m, '$1/./');
+    assert.deepEqual(housekeeping(printed, r.wtDir, fakeHc([]).run).dirty, [{ worktree: dirty, branch: 'fix/a', changed: 1 }]);
+  });
   test('removes finished harness terminals only; hand-opened, live and remote ones stay', () => {
     const r = repo();
     const h = fakeHc([

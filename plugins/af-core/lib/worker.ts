@@ -40,10 +40,10 @@ export function nameProblem(name: string): string | undefined {
   return undefined;
 }
 
-/** The main checkout from `git worktree list --porcelain`. */
+/** The main checkout from `git worktree list --porcelain`, in the native form (git prints `C:/…` on Windows). */
 export function mainCheckout(porcelain: string): string | undefined {
   const line = porcelain.split(/\r?\n/).find((l) => l.startsWith('worktree '));
-  return line ? line.slice('worktree '.length).trim() : undefined;
+  return line ? path.resolve(line.slice('worktree '.length).trim()) : undefined;
 }
 
 export function piece(root: string, type: PieceType, name: string, worktreeDir: string): Piece {
