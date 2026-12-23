@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
 import { collectHooks, measureHooks, median, syntheticInput } from '../checks/latency.ts';
 import { makeFakeRepo, runValidate, type FakeRepo } from './helpers/fake-repo.ts';
 
@@ -36,6 +38,14 @@ describe('measuring hooks', () => {
       { plugin: 'af-core', event: 'PreToolUse', script: 'hooks/fast.ts', matcher: 'Read' },
       { plugin: 'af-core', event: 'Stop', script: 'hooks/slow.ts' },
     ]);
+  });
+
+  test('hooks run from a copy outside the repository, and the copy is removed', () => {
+    repo.write('plugins/af-core/hooks/fast.ts', "import { writeFileSync } from 'node:fs';\nwriteFileSync('ran-from.txt', import.meta.dirname);\n");
+    measureHooks(repo.root, 1);
+    const ranFrom = readFileSync(path.join(repo.root, 'ran-from.txt'), 'utf8');
+    assert.ok(path.relative(repo.root, ranFrom).startsWith('..'), ranFrom);
+    assert.equal(existsSync(path.join(ranFrom, '..', '..', '..')), false, ranFrom);
   });
 
   test('a slow hook is over budget; validate only warns', () => {

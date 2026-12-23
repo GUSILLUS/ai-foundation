@@ -63,6 +63,15 @@ describe('context', () => {
     });
   });
 
+  test('sessionTitle goes into hookSpecificOutput for SessionStart and UserPromptSubmit, is dropped elsewhere', async () => {
+    const r = await processHook('t', start, () => ({ kind: 'context', text: 'rules', sessionTitle: 'lead t1' }));
+    assert.deepEqual(parse(r.stdout).hookSpecificOutput, { hookEventName: 'SessionStart', additionalContext: 'rules', sessionTitle: 'lead t1' });
+    const only = await processHook('t', start, () => ({ kind: 'context', text: '', sessionTitle: 'lead t1' }));
+    assert.deepEqual(parse(only.stdout).hookSpecificOutput, { hookEventName: 'SessionStart', sessionTitle: 'lead t1' });
+    const stopped = await processHook('t', JSON.stringify({ hook_event_name: 'Stop' }), () => ({ kind: 'context', text: '', notice: 'n', sessionTitle: 'x' }));
+    assert.equal(parse(stopped.stdout).hookSpecificOutput, undefined);
+    assert.match(parse(stopped.stdout).systemMessage, /n/);
+  });
   test('empty context — no output', async () => {
     const r = await processHook('t', start, () => ({ kind: 'context', text: '' }));
     assert.equal(r.stdout, '');

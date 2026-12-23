@@ -38,6 +38,7 @@ export function makeFakeRepo(): FakeRepo {
       author: { name: 'Test' },
       license: 'MIT',
     });
+    write(`plugins/${name}/package.json`, { private: true, type: 'module' });
     write(`plugins/${name}/README.md`, `# ${name}\n`);
   }
   const cleanup = () => {

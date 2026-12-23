@@ -12,14 +12,19 @@
  * lookup runs last, only when the hook would otherwise block.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { loadHarnessConfig } from './shared/harness-config.ts';
 import { isWorker, terminalInfo } from './guard/herdr.ts';
 import { herdrTerminal, type HookInput, type HookOutcome } from './shared/hook-runtime.ts';
-import { levelOf, parseDiff, type Level } from './shared/review-diff.ts';
+import type { Level } from './shared/review-diff.ts';
 import { currentBranch, diffTrees, headSha, repoRoot, worktreeTree } from './shared/review-git.ts';
-import { passedOrMinor, readRecord, recordPath } from './shared/review-record.ts';
+
+// Only Stop judges a diff: UserPromptSubmit, on the path of every prompt, does not load this code.
+const require = createRequire(import.meta.url);
+const reviewDiff = () => require('./shared/review-diff.ts') as typeof import('./shared/review-diff.ts');
+const reviewRecord = () => require('./shared/review-record.ts') as typeof import('./shared/review-record.ts');
 
 interface TurnState {
   /** Working tree id when the current turn started. */
@@ -54,6 +59,7 @@ function save(file: string, s: TurnState): void {
 }
 
 function maxLevel(diff: string): { level: Level; reasons: string[]; paths: string[] } {
+  const { parseDiff, levelOf } = reviewDiff();
   const files = parseDiff(diff).map(levelOf);
   const level = files.reduce<Level>((m, f) => (f.level > m ? f.level : m), 0);
   const top = files.filter((f) => f.level === level);
@@ -63,6 +69,7 @@ function maxLevel(diff: string): { level: Level; reasons: string[]; paths: strin
 const minorDelta = (root: string, from: string, to: string): boolean => {
   if (from === to) return true;
   const d = diffTrees(root, from, to);
+  const { parseDiff, levelOf } = reviewDiff();
   return d !== undefined && parseDiff(d).every((f) => levelOf(f).level < 2);
 };
 
@@ -102,12 +109,19 @@ export function makeReviewStop(env: NodeJS.ProcessEnv = process.env, inWorker: (
     if (!tree) return { kind: 'pass' };
     if (state.start === tree) return { kind: 'pass' }; // this turn changed nothing
     if (!headSha(root)) return { kind: 'pass' };
+    try {
+      reviewDiff();
+      reviewRecord();
+    } catch {
+      return { kind: 'degrade', reason: 'review trigger: the review code could not be loaded', rule: 'internal-error' };
+    }
     const diff = diffTrees(root, 'HEAD', tree);
     if (diff === undefined) return { kind: 'pass' };
     const { level, reasons, paths } = maxLevel(diff);
     if (level < 2) return { kind: 'pass' };
     if (state.asked.some((t) => minorDelta(root, t, tree))) return { kind: 'pass' };
     const branch = currentBranch(root) ?? 'detached';
+    const { passedOrMinor, readRecord, recordPath } = reviewRecord();
     const record = readRecord(recordPath(root, branch, env), branch);
     if (!record || passedOrMinor(root, record, tree)) return { kind: 'pass' };
     if (inWorker()) return { kind: 'pass' };

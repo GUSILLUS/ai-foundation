@@ -1,7 +1,7 @@
 import { after, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { makeReviewStop } from '../lib/review-stop.ts';
@@ -11,7 +11,8 @@ import { emptyRecord, recordPath, writeRecord } from '../lib/shared/review-recor
 const HOOK = path.join(import.meta.dirname, '..', 'hooks', 'turn.ts');
 
 function setup() {
-  const root = mkdtempSync(path.join(tmpdir(), 'af-rstop-'));
+  // The canonical path, as git prints it: on Windows the temp folder can be an 8.3 short path, which only `.native` expands.
+  const root = realpathSync.native(mkdtempSync(path.join(tmpdir(), 'af-rstop-')));
   const data = mkdtempSync(path.join(tmpdir(), 'af-rstop-data-'));
   const env: NodeJS.ProcessEnv = { ...process.env, AF_DATA_DIR: data, CLAUDE_PLUGIN_DATA: path.join(data, 'plugin') };
   delete env.HC_TERMINAL_ID; // tests never ask the real herdr
@@ -44,6 +45,25 @@ describe('worktreeTree', () => {
     git('reset', '-q');
   });
   test('from a subfolder too', () => assert.equal(worktreeTree(path.join(root, 'src')), worktreeTree(root)));
+  test('sees a same-size rewrite made in the same clock tick as the last index write (racy git)', () => {
+    // The race, made deterministic: the file and the index share one timestamp, the rewrite keeps size, inode
+    // and mtime; ctime is ignored so only git's racy-git check can catch it.
+    git('config', 'core.trustctime', 'false');
+    const file = path.join(root, 'src', 'a.ts');
+    const index = path.join(root, '.git', 'index');
+    const tick = Math.floor(Date.now() / 1000) - 60; // whole seconds: no sub-second rounding in utimes
+    utimesSync(file, tick, tick);
+    git('update-index', '--refresh'); // index entry now records mtime = tick
+    const before = worktreeTree(root);
+    writeFileSync(file, 'export const a = 2;\n'); // same size, same inode
+    utimesSync(file, tick, tick);
+    utimesSync(index, tick, tick); // the index was written in the same tick
+    const after = worktreeTree(root);
+    assert.ok(before && after);
+    assert.notEqual(after, before, 'the rewrite must change the tree');
+    git('checkout', '--', 'src/a.ts');
+    git('config', '--unset', 'core.trustctime');
+  });
 });
 
 describe('review trigger on Stop', () => {

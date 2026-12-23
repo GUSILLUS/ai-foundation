@@ -11,7 +11,7 @@
 import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { HookInput, HookOutcome } from './shared/hook-runtime.ts';
-import { dataDir, findGitDir, findRepoRoot, projectDir, readRegistry, resolveProject } from './shared/project-registry.ts';
+import { dataDir, findGitDir, projectData } from './shared/project-registry.ts';
 
 export const SNAPSHOT_LIMIT = 4_000;
 export const KEEP_AUTO = 20;
@@ -28,17 +28,48 @@ export type Trigger = 'compact' | 'clear' | 'manual';
 export interface Place {
   dir: string;
   label: string; // `client/project` or `unregistered folder`
+  /** Root of the linked worktree this folder is in; undefined in the main checkout and outside git. */
+  worktree?: string;
+  /** The worktree shares `dir` with the main checkout and the other worktrees. */
+  shared: boolean;
 }
 
-/** Handoff folder: the project's from the registry, or `unregistered/<repo root>` — so it does not mix with clients. */
+/**
+ * Handoff folder: the project's from the registry, or `unregistered/<main checkout>` — so it does not mix with
+ * clients. A linked worktree uses the main checkout's (`projectData`).
+ */
 export function handoffPlace(cwd: string, env: NodeJS.ProcessEnv = process.env): Place {
-  const reg = readRegistry(dataDir(env));
-  if (reg.ok) {
-    const res = resolveProject(cwd, reg.projects);
-    if (res.kind === 'found') return { dir: path.join(projectDir(res.entry, env), 'handoff'), label: `${res.entry.client}/${res.entry.project}` };
+  const d = projectData(cwd, env, 'handoff');
+  const label = d.entry ? `${d.entry.client}/${d.entry.project}` : 'unregistered folder';
+  return { dir: path.join(d.dir, 'handoff'), label, worktree: d.worktree, shared: d.worktree !== undefined && !d.own };
+}
+
+// ---------- the owning Claude process ----------
+
+const SHELLS = new Set(['sh', 'bash', 'dash', 'zsh', 'fish']);
+
+/** Parent pid and command name from /proc (Linux, WSL); undefined elsewhere. */
+function procInfo(pid: number): { ppid: number; name: string } | undefined {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+    const close = stat.lastIndexOf(')');
+    const name = stat.slice(stat.indexOf('(') + 1, close);
+    const ppid = Number(stat.slice(close + 2).split(' ')[1]);
+    return Number.isInteger(ppid) ? { ppid, name } : undefined;
+  } catch {
+    return undefined;
   }
-  const root = findRepoRoot(cwd) ?? path.resolve(cwd);
-  return { dir: path.join(dataDir(env), 'unregistered', root.replace(/[^a-zA-Z0-9]/g, '-').slice(-120), 'handoff'), label: 'unregistered folder' };
+}
+
+/** The Claude process that runs this hook: the nearest ancestor that is not a shell (hooks run in exec form, so usually the parent). */
+export function ownerPid(start: number = process.ppid): number {
+  let pid = start;
+  for (let i = 0; i < 4; i++) {
+    const info = procInfo(pid);
+    if (!info || !SHELLS.has(info.name.replace(/^-/, ''))) return pid;
+    pid = info.ppid;
+  }
+  return pid;
 }
 
 // ---------- transcript ----------
@@ -204,7 +235,9 @@ function countCandidates(place: Place): number {
   return existsSync(inbox) ? readdirSync(inbox).filter((x) => x.endsWith('.md')).length : 0;
 }
 
-export function saveSnapshot(input: HookInput, trigger: Exclude<Trigger, 'manual'>, env: NodeJS.ProcessEnv = process.env, now = new Date()): HookOutcome {
+const clearedMarker = (dir: string, pid: number) => path.join(dir, 'state', `cleared-${pid}`);
+
+export function saveSnapshot(input: HookInput, trigger: Exclude<Trigger, 'manual'>, env: NodeJS.ProcessEnv = process.env, now = new Date(), pid: number = ownerPid()): HookOutcome {
   const cwd = typeof input.cwd === 'string' ? input.cwd : undefined;
   const transcript = typeof input.transcript_path === 'string' ? input.transcript_path : undefined;
   if (!cwd || !transcript) return { kind: 'degrade', reason: 'no cwd or transcript_path in input — snapshot not saved' };
@@ -215,6 +248,11 @@ export function saveSnapshot(input: HookInput, trigger: Exclude<Trigger, 'manual
   mkdirSync(place.dir, { recursive: true });
   writeFileSync(path.join(place.dir, `${stamp(now)}-${trigger}-${shortId(String(input.session_id ?? ''))}.md`), text);
   prune(place.dir);
+  if (trigger === 'clear') {
+    // Which session this process just cleared: /clear keeps the process, so SessionStart finds its own snapshot.
+    mkdirSync(path.join(place.dir, 'state'), { recursive: true, mode: 0o700 });
+    writeFileSync(clearedMarker(place.dir, pid), shortId(String(input.session_id ?? '')), { mode: 0o600 });
+  }
   return { kind: 'pass' };
 }
 
@@ -233,14 +271,19 @@ function latest(dir: string, re: RegExp, maxAgeMs: number, now: Date): string | 
   return now.getTime() - statSync(file).mtimeMs <= maxAgeMs ? file : undefined;
 }
 
-/** The newest `-clear-<session8>` snapshot younger than CLEAR_WINDOW_MS: the session /clear just ended, and its short id. */
-export function latestClear(dir: string, now = new Date()): { file: string; session: string } | undefined {
-  const file = latest(dir, /-clear-[\w-]+\.md$/, CLEAR_WINDOW_MS, now);
-  const session = file && /-clear-([\w-]+)\.md$/.exec(path.basename(file))?.[1];
-  return file && session ? { file, session } : undefined;
+/**
+ * The snapshot of the session this process just cleared, when younger than CLEAR_WINDOW_MS, and its short id. Never
+ * another session's: the folder is shared by a lead and its workers.
+ */
+export function latestClear(dir: string, now = new Date(), pid: number = ownerPid()): { file: string; session: string } | undefined {
+  const marker = clearedMarker(dir, pid);
+  if (!existsSync(marker)) return undefined;
+  const session = readFileSync(marker, 'utf8').trim().replace(/[^\w-]/g, '');
+  const file = session ? latest(dir, new RegExp(`-clear-${session}\\.md$`), CLEAR_WINDOW_MS, now) : undefined;
+  return file ? { file, session } : undefined;
 }
 
-export function restore(input: HookInput, env: NodeJS.ProcessEnv = process.env, now = new Date()): HookOutcome {
+export function restore(input: HookInput, env: NodeJS.ProcessEnv = process.env, now = new Date(), pid: number = ownerPid()): HookOutcome {
   const cwd = typeof input.cwd === 'string' ? input.cwd : undefined;
   if (!cwd) return { kind: 'pass' };
   const place = handoffPlace(cwd, env);
@@ -252,9 +295,11 @@ export function restore(input: HookInput, env: NodeJS.ProcessEnv = process.env, 
     return { kind: 'context', text: `af-handoff snapshot saved before compaction (complements the compaction summary):\n\n${readFileSync(file, 'utf8').trim()}` };
   }
   if (source === 'clear') {
-    const file = latestClear(place.dir, now)?.file;
+    const file = latestClear(place.dir, now, pid)?.file;
     return file ? { kind: 'context', text: `There is a snapshot of the previous session before /clear: ${file}. Read it only if the user continues the same work.` } : { kind: 'pass' };
   }
+  // In a shared folder a manual handoff is most likely the lead's: a worker is not pointed at it.
+  if (place.shared) return { kind: 'pass' };
   const manual = latest(place.dir, /-manual(-[\w-]+)?\.md$/, MANUAL_WINDOW_MS, now);
   return manual ? { kind: 'context', text: `Latest project handoff: ${manual}. Read it if the user returns to unfinished work.` } : { kind: 'pass' };
 }

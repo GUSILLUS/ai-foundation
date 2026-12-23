@@ -4,7 +4,7 @@
  * Every call fails soft: undefined instead of a throw.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -34,6 +34,16 @@ export type DiffSource = { kind: 'staged' } | { kind: 'base'; ref: string };
 /** `git diff` for the source: staged changes, or everything since `ref` up to the working tree. */
 export function diffText(cwd: string, src: DiffSource): string | undefined {
   return src.kind === 'staged' ? git(cwd, ['diff', '--cached', ...DIFF_FLAGS], 15000) : git(cwd, ['diff', ...DIFF_FLAGS, src.ref], 15000);
+}
+
+/** Whole content of a file as `diffText` saw it: the staged version, or the working tree for a base diff. `cwd` is the repository root. */
+export function fileContent(cwd: string, src: DiffSource, file: string): string | undefined {
+  if (src.kind === 'staged') return git(cwd, ['show', `:0:${file}`]);
+  try {
+    return readFileSync(path.join(cwd, file), 'utf8');
+  } catch {
+    return undefined;
+  }
 }
 
 /** Tracked changes not staged yet; true when git fails, so callers stay careful. */
@@ -66,7 +76,8 @@ export function stagedTree(cwd: string): string | undefined {
 
 /**
  * The tree `git add -A` would stage: tracked changes and untracked files that are not ignored. Built in a copy
- * of the index, so the real index is untouched; equals `stagedTree` once everything is staged.
+ * of the index, so the real index is untouched; equals `stagedTree` once everything is staged. The copy keeps
+ * the index's mtime, so a racily clean file is re-hashed and the tree always reflects real content.
  */
 export function worktreeTree(cwd: string): string | undefined {
   const indexRel = git(cwd, ['rev-parse', '--git-path', 'index'])?.trim();
@@ -76,7 +87,15 @@ export function worktreeTree(cwd: string): string | undefined {
   try {
     dir = mkdtempSync(path.join(tmpdir(), 'af-tree-'));
     const tmp = path.join(dir, 'index');
-    if (existsSync(index)) copyFileSync(index, tmp);
+    if (existsSync(index)) {
+      copyFileSync(index, tmp);
+      // Keep git's racy-git check alive: an entry is re-hashed when its mtime is not older than the index file's.
+      // A fresh copy is newer than every entry, so a same-size rewrite in the tick of the last index write would
+      // keep its stale stat and the tree would not change. The mtime is floored to whole seconds: never later than
+      // the original, so at worst a few more entries are re-hashed.
+      const mtime = Math.floor(statSync(index).mtimeMs / 1000);
+      utimesSync(tmp, mtime, mtime);
+    }
     const env = { GIT_INDEX_FILE: tmp };
     if (git(cwd, ['add', '-A'], 5000, env) === undefined) return undefined;
     return git(cwd, ['write-tree'], 5000, env)?.trim() || undefined;

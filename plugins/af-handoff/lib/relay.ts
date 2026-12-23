@@ -5,8 +5,10 @@
  * | Where    | Restart                                                                                     | Fork                         |
  * | -------- | ------------------------------------------------------------------------------------------- | ---------------------------- |
  * | herdr    | `hc get` the old terminal → `hc run --bg --keep --rm --json` with its cwd, labels, parent,   | the same `hc run`, the old   |
+ * |          | (the cwd only in the session's own checkout, else the hook's cwd, else no start: relayCwd)  |                              |
  * |          | running `env AF_HANDOFF_FILE=<file> claude <kept flags> "<prompt>"` → wait until its Claude  | terminal stays               |
- * |          | is up → `hc keep --off`, `hc kill`, `hc rm` the old one                                      |                              |
+ * |          | is up (answering its add-dir prompt for kept `--add-dir` directories only) → `hc keep --off`,|                              |
+ * |          | `hc kill`, `hc rm` the old one (a step that fails because the terminal is gone is no failure)|                              |
  * | tmux     | type `/clear`, then the continue prompt, into the same pane                                 | a new window with the command|
  * | kitty    | the same through `kitty @ send-text`                                                        | a new tab with the command   |
  * | other    | one line: start a fresh session in the same folder                                         | the same line                |
@@ -15,9 +17,11 @@
  * herdr identity), so tests drive the whole sequence with a fake. Nothing here reads transcript content.
  */
 import { spawn } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { accessSync, constants, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { dataDir, findRepoRoot } from './shared/project-registry.ts';
+import { handoffPlace } from './snapshot.ts';
 
 export type Run = (cmd: string, args: string[], opts?: { cwd?: string; timeoutMs?: number }) => { ok: true; stdout: string } | { ok: false };
 
@@ -52,11 +56,22 @@ const BOOL_FLAGS = new Set(['--verbose', '--strict-mcp-config']);
 /** A restart must not widen what the session may do. */
 const BYPASS_MODES = new Set(['bypassPermissions']);
 
+/** Whether a path is an existing directory; relative paths resolve against the process's working folder. */
+export function isDirectory(p: string): boolean {
+  try {
+    return statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 /**
  * The §11 allow-list taken from a Claude command line (argv without the program). Everything else — unknown flags,
  * their values, positional prompts, `--dangerously-skip-permissions`, `--permission-mode bypassPermissions` — is dropped.
+ * `--add-dir` keeps only values that are existing directories (`isDir`): Claude's variadic parsing reads a prompt
+ * after `--add-dir` as one more directory (`--add-dir /d "Say hi"`), and that prompt must not travel as a directory.
  */
-export function keptFlags(args: string[]): string[] {
+export function keptFlags(args: string[], isDir: (p: string) => boolean = isDirectory): string[] {
   const out: string[] = [];
   let i = 0;
   /** The next argument when it is a value (not a flag), consumed. */
@@ -82,7 +97,8 @@ export function keptFlags(args: string[]): string[] {
     } else if (LIST_FLAGS.has(flag)) {
       const values = inline !== undefined ? [inline] : [];
       for (let v = inline === undefined ? value() : undefined; v !== undefined; v = value()) values.push(v);
-      if (values.length) out.push(flag, ...values);
+      const kept = flag === '--add-dir' ? values.filter((v) => isDir(v)) : values;
+      if (kept.length) out.push(flag, ...kept);
     }
   }
   return out;
@@ -123,9 +139,69 @@ export const CONTINUE_PROMPT = {
  * `env AF_HANDOFF_FILE=<file> <claude> "<prompt>" <kept flags>` — argv, no shell. The prompt comes before the flags:
  * list flags (`--add-dir <directories...>`) take every value after them, so a prompt after them would become a value.
  */
-export function sessionCommand(file: string, argv: string[] | undefined, mode: Mode): string[] {
-  const { program, args } = claudeProgram(argv ?? []);
-  return ['env', `AF_HANDOFF_FILE=${file}`, ...program, CONTINUE_PROMPT[mode], ...keptFlags(args)];
+export function sessionCommand(file: string, argv: string[] | undefined, mode: Mode, isDir?: (p: string) => boolean, launcher?: string): string[] {
+  const found = claudeProgram(argv ?? []);
+  // A bare `claude` is looked up on the PATH of the herdr server or tmux, which lacks the shell profile's launcher folder.
+  const program = launcher && found.program.length === 1 && found.program[0] === 'claude' ? [launcher] : found.program;
+  return ['env', `AF_HANDOFF_FILE=${file}`, ...program, CONTINUE_PROMPT[mode], ...keptFlags(found.args, isDir)];
+}
+
+/**
+ * The af-core account launcher (ADR 0009), `<data>/launcher/claude`, when it is installed and executable. A Claude
+ * started through it shows `claude` as its program, so a restart has to name the launcher to pick the account again.
+ */
+export function claudeLauncher(env: NodeJS.ProcessEnv): string | undefined {
+  const file = path.join(dataDir(env), 'launcher', 'claude');
+  try {
+    if (!statSync(file).isFile()) return undefined;
+    accessSync(file, constants.X_OK);
+    return file;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The `--add-dir` values of kept flags (as `keptFlags` writes them: a flag, then its values up to the next flag). */
+export function addDirValues(flags: string[]): string[] {
+  const out: string[] = [];
+  let inside = false;
+  for (const a of flags) {
+    if (a.startsWith('--')) inside = a === '--add-dir';
+    else if (inside) out.push(a);
+  }
+  return out;
+}
+
+export const ADD_DIR_HEADER = 'Adding a new directory:';
+export const ADD_DIR_YES = 'Yes, add it';
+
+/**
+ * Claude's per-session `--add-dir` trust prompt on this screen: the directory it names and, when that directory is one
+ * of `allowed` (relative ones resolve against `cwd`), the keys that answer "Yes, add it". The cursor (`❯`) starts on
+ * "No, exit"; the keys move it to the "Yes" option by position, then press enter. Undefined when the screen does not
+ * show the prompt; no keys when the directory is not allowed or the options are not recognised (no cursor yet).
+ * Claude asks once per directory, so the relay answers one screen at a time.
+ */
+export function addDirPrompt(screen: string, allowed: string[], cwd: string): { dir: string; allowed: boolean; keys?: string[] } | undefined {
+  const lines = screen.split(/\r?\n/);
+  const head = lines.findIndex((l) => l.trim() === ADD_DIR_HEADER);
+  if (head < 0) return undefined;
+  // The directory: the first block of non-empty lines after the header (a long path may wrap over several lines).
+  let i = head + 1;
+  while (i < lines.length && lines[i]?.trim() === '') i++;
+  const parts: string[] = [];
+  for (; i < lines.length && lines[i]?.trim() !== ''; i++) parts.push(lines[i]?.trim() ?? '');
+  const dir = parts.join('');
+  if (!dir) return undefined;
+  if (!allowed.some((a) => path.resolve(cwd, a) === path.resolve(cwd, dir))) return { dir, allowed: false };
+  const yes = lines.findIndex((l, n) => n > head && l.includes(ADD_DIR_YES));
+  if (yes < 0) return { dir, allowed: true };
+  const from = Math.max(head + 1, yes - 3);
+  const cur = lines.slice(from, yes + 4).findIndex((l) => /^\s*❯/.test(l));
+  if (cur < 0) return { dir, allowed: true };
+  const offset = from + cur - yes;
+  const move = offset < 0 ? Array<string>(-offset).fill('down') : Array<string>(offset).fill('up');
+  return { dir, allowed: true, keys: [...move, 'enter'] };
 }
 
 // ---------- herdr ----------
@@ -161,16 +237,20 @@ export function parseTerminal(v: unknown): Terminal | undefined {
 
 /**
  * Who the new terminal reports to:
- * - `none` — the old one had no parent (a lead or a plain session): neither has the new one;
+ * - `none` — the old one had no parent and is no worker (a lead or a plain session): neither has the new one;
  * - `same` — the old parent is still live;
- * - `lead` — the old parent is gone and a live lead of the same repository exists: the new one becomes its worker;
+ * - `lead` — the old parent is gone, or the old one is a parentless worker (orphaned by an earlier relay), and a live lead
+ *   of the same repository exists: the new one becomes its worker;
  * - `orphan` — no parent left and no lead: a parentless worker (`harness.role=worker`), so it never acts as a lead.
  */
 export type ParentPlan = { kind: 'none' } | { kind: 'same'; parent: string } | { kind: 'lead'; parent: string } | { kind: 'orphan' };
 
+/** A parentless worker: an earlier relay found no lead for it. It looks for one again on every restart. */
+export const orphanedWorker = (t: Terminal): boolean => !t.parent && t.labels[ROLE_LABEL] === 'worker';
+
 export function decideParent(old: Terminal, parentLive: boolean, lead: string | undefined): ParentPlan {
-  if (!old.parent) return { kind: 'none' };
-  if (parentLive) return { kind: 'same', parent: old.parent };
+  if (!old.parent && !orphanedWorker(old)) return { kind: 'none' };
+  if (old.parent && parentLive) return { kind: 'same', parent: old.parent };
   if (lead) return { kind: 'lead', parent: lead };
   return { kind: 'orphan' };
 }
@@ -239,6 +319,30 @@ export function closeSteps(address: string): string[][] {
   ];
 }
 
+/**
+ * Runs the close steps; returns the first step that failed while the terminal still exists, undefined once it is gone.
+ * A terminal started with `--rm` (every relayed one) is removed the moment its program ends, so `hc kill` itself exits
+ * non-zero (`not_found`, "tN was removed") although it did its job, and `hc rm` finds nothing: after a failed step
+ * `hc ls --all` decides — a terminal missing from a list herdr did return is closed, and the remaining steps are skipped.
+ * Only that proof counts: a failed or unreadable `hc ls` (a herdr hiccup) keeps the step failed, so it is logged.
+ * `hc ls`, not `hc get`: `Run` drops the output of a non-zero exit, so `hc get`'s `not_found` error cannot be read.
+ */
+export function closeOld(address: string, run: Run): string | undefined {
+  let failed: string | undefined;
+  for (const a of closeSteps(address)) {
+    if (run('hc', a).ok) continue;
+    if (listedGone(address, run)) return undefined;
+    failed ??= a[0];
+  }
+  return failed;
+}
+
+/** True only when `hc ls --all` answered with a terminals list that has no entry for the address. */
+function listedGone(address: string, run: Run): boolean {
+  const terminals = obj(parse(run('hc', ['ls', '--all', '--json']))).terminals;
+  return Array.isArray(terminals) && !terminals.some((t) => obj(t).address === address);
+}
+
 // ---------- tmux / kitty ----------
 
 /** Typing `/clear`, then the prompt, into the session's own pane. Each entry: program, args, pause before it in ms. */
@@ -297,9 +401,47 @@ export interface RelayDeps {
   now: () => number;
   env: NodeJS.ProcessEnv;
   cmdline: (pid: number) => string[] | undefined;
+  /** Whether a kept `--add-dir` value is an existing directory; default: the file system, relative to the old cwd. */
+  isDir?: (p: string) => boolean;
+  /** The handoff folder of the project a folder belongs to; default: the af-handoff place (registry, else the repository). */
+  handoffs?: (cwd: string) => string;
 }
 
-export type RelayResult = { ok: true; detail: string } | { ok: false; rule: string; reason: string };
+/**
+ * `tool` names the failing step (`hc kill`) when the rule alone does not. `warn` on a success: a rule worth a `degraded`
+ * event although the new session started (the old terminal's folder was not usable).
+ */
+export type RelayResult = { ok: true; detail: string; warn?: string } | { ok: false; rule: string; reason: string; tool?: string };
+
+/** Both folders are in one checkout (or both outside git); a linked worktree and its main checkout are two. */
+const sameCheckout = (a: string, b: string) => findRepoRoot(a) === findRepoRoot(b);
+
+/**
+ * The folder the new herdr terminal starts in: the old terminal's folder when it is in the same checkout as the hook's
+ * `cwd`, else the hook's `cwd`. Either must belong to a project that keeps its handoffs where the handoff is — the folder
+ * the new session's SessionStart accepts `AF_HANDOFF_FILE` from. That test alone is not enough: a linked worktree shares
+ * the handoff folder with the main checkout, and a session working in one must not continue in the other.
+ * `hc get`'s top-level `cwd` is the folder the terminal was *started* in, not where its program runs now (checked on a
+ * scratch terminal 2026-12-20: `--cwd a` then `cd b` still reports `a`; only `foreground.cwd` follows): a shell opened in
+ * one project where the user then ran `cd <other project> && claude` reports the first project. Undefined when neither
+ * will do: the relay must not start the session in another project.
+ */
+export function relayCwd(job: Job, old: Terminal, handoffs: (cwd: string) => string): string | undefined {
+  const want = path.resolve(path.dirname(job.file));
+  const candidates = old.cwd && sameCheckout(old.cwd, job.cwd) ? [old.cwd, job.cwd] : [job.cwd];
+  return candidates.find((c) => path.resolve(handoffs(c)) === want);
+}
+
+/** The rule of a herdr relay that found no folder of the handoff's project to start the new session in. */
+export const CWD_MISMATCH = 'relay-cwd-mismatch';
+/** The rule of a herdr relay that started in the hook's folder because the old terminal's folder is another project's or another checkout. */
+export const CWD_FALLBACK = 'relay-cwd-fallback';
+
+/** The desktop notification body after a failed relay: a cwd refusal names the folder to start in. Never transcript content. */
+export function failureBody(r: { rule: string }, job: Job): string {
+  if (r.rule === CWD_MISMATCH) return `The handoff is saved, but the relay found no folder of its project to start in. To continue, ${manualLine(job.mode, job.cwd, job.file)}`;
+  return 'The handoff is saved, but the fresh session did not start. Run /clear to continue.';
+}
 
 const parse = (r: ReturnType<Run>): unknown => {
   if (!r.ok) return undefined;
@@ -339,14 +481,27 @@ async function herdr(job: Job, d: RelayDeps): Promise<RelayResult> {
   const old = parseTerminal(parse(d.run('hc', ['get', job.terminal, '--json'])));
   if (!old) return { ok: false, rule: 'relay-hc-get', reason: `herdr did not describe terminal ${job.terminal}` };
   const parentLive = old.parent ? parseTerminal(parse(d.run('hc', ['get', old.parent, '--json'])))?.state === 'live' : false;
-  const plan = decideParent(old, parentLive, old.parent && !parentLive ? findLead(old, d.run) : undefined);
-  const command = sessionCommand(job.file, d.cmdline(job.owner), job.mode);
-  const started = parseTerminal(parse(d.run('hc', herdrRunArgs({ old: { ...old, cwd: old.cwd ?? job.cwd }, mode: job.mode, parent: plan, command, focus: job.focus }), { timeoutMs: 30_000 })));
+  const base = relayCwd(job, old, d.handoffs ?? ((c) => path.join(handoffPlace(c, d.env).dir, 'handoffs')));
+  if (!base) {
+    return { ok: false, rule: CWD_MISMATCH, reason: `no folder of the handoff's project to start in: the terminal's folder is ${old.cwd ?? '(none)'}, the session's ${job.cwd}, the handoff in ${path.dirname(job.file)}; ${old.address} kept. To continue, ${manualLine(job.mode, job.cwd, job.file)}` };
+  }
+  const moved = old.cwd !== undefined && old.cwd !== base;
+  const warn = moved ? { warn: CWD_FALLBACK } : {};
+  const why = moved && sameCheckout(old.cwd ?? '', job.cwd) ? 'belongs to another project' : "is outside the session's checkout";
+  const cwdNote = moved ? `; started in ${base}: the terminal's folder ${old.cwd} ${why}` : '';
+  const plan = decideParent(old, parentLive, (old.parent && !parentLive) || orphanedWorker(old) ? findLead({ ...old, cwd: base }, d.run) : undefined);
+  const command = sessionCommand(job.file, d.cmdline(job.owner), job.mode, d.isDir ?? ((p) => isDirectory(path.resolve(base, p))), claudeLauncher(d.env));
+  // The old session already accepted these directories: only they may be answered "yes" on the new one.
+  const dirs = addDirValues(command);
+  const started = parseTerminal(parse(d.run('hc', herdrRunArgs({ old: { ...old, cwd: base }, mode: job.mode, parent: plan, command, focus: job.focus }), { timeoutMs: 30_000 })));
   if (!started) return { ok: false, rule: 'relay-hc-run', reason: 'hc run did not start the new terminal' };
 
   // The new terminal is live at once; wait until its Claude reports itself.
+  // Claude asks once per --add-dir directory before it comes up; a prompt naming a kept directory is answered once.
   const deadline = d.now() + LIVE_WAIT_MS;
   let up = false;
+  const answered: string[] = [];
+  let refused: string | undefined;
   while (d.now() < deadline) {
     const t = parseTerminal(parse(d.run('hc', ['get', started.address, '--json'])));
     if (t && t.state !== 'live') return { ok: false, rule: 'relay-new-ended', reason: `new terminal ${started.address} ended before its Claude came up; ${old.address} kept` };
@@ -354,33 +509,43 @@ async function herdr(job: Job, d: RelayDeps): Promise<RelayResult> {
       up = true;
       break;
     }
+    if (dirs.length) {
+      const screen = d.run('hc', ['read', started.address], { timeoutMs: 10_000 });
+      const prompt = screen.ok ? addDirPrompt(screen.stdout, dirs, base) : undefined;
+      if (prompt && !prompt.allowed) refused = prompt.dir;
+      if (prompt?.keys && !answered.includes(prompt.dir) && d.run('hc', ['keys', started.address, ...prompt.keys], { timeoutMs: 10_000 }).ok) answered.push(prompt.dir);
+    }
     await d.sleep(1000);
   }
-  if (!up) return { ok: false, rule: 'relay-not-live', reason: `new terminal ${started.address} did not bring Claude up in ${LIVE_WAIT_MS / 1000}s; ${old.address} kept` };
+  const note = `${cwdNote}${answered.length ? `; answered the add-dir prompt for ${answered.join(', ')}` : ''}${refused ? `; left the add-dir prompt for ${refused} unanswered: not a kept --add-dir` : ''}`;
+  if (!up) return { ok: false, rule: 'relay-not-live', reason: `new terminal ${started.address} did not bring Claude up in ${LIVE_WAIT_MS / 1000}s; ${old.address} kept${note}` };
   const parentNote = plan.kind === 'lead' ? `, now a worker of lead ${plan.parent}` : plan.kind === 'orphan' ? ', a parentless worker' : '';
   const tell = (text: string) => {
     if (plan.kind === 'same' || plan.kind === 'lead') d.run('hc', parentMessageArgs(plan.parent, text));
   };
   if (job.mode === 'fork') {
-    tell(forkMessage(old, started));
-    return { ok: true, detail: `fork started in ${started.address}${parentNote}` };
+    tell(forkMessage(old, started, answered));
+    return { ok: true, detail: `fork started in ${started.address}${parentNote}${note}`, ...warn };
   }
 
-  const failed = closeSteps(old.address).filter((a) => !d.run('hc', a).ok && a[0] !== 'rm'); // --rm may have removed it already
-  tell(restartMessage(old, started));
-  if (failed.length) return { ok: false, rule: 'relay-close-old', reason: `new session in ${started.address}, but closing ${old.address} failed at hc ${failed[0]?.[0] ?? '?'}` };
-  return { ok: true, detail: `restarted in ${started.address}${parentNote}` };
+  const failed = closeOld(old.address, d.run);
+  tell(restartMessage(old, started, answered));
+  if (failed) return { ok: false, rule: 'relay-close-old', tool: `hc ${failed}`, reason: `new session in ${started.address}, but closing ${old.address} failed at hc ${failed}` };
+  return { ok: true, detail: `restarted in ${started.address}${parentNote}${note}`, ...warn };
 }
 
 const label = (t: Terminal) => (t.name ? `${t.name} (${t.address})` : t.address);
 
 /** The one line a parent lead gets, so it can update its ledger. */
-export function restartMessage(old: Terminal, started: Terminal): string {
-  return `af-handoff relay: worker ${label(old)} restarted from its handoff as ${label(started)}; address it by the new name.`;
+/** The add-dir prompts the relay answered, for the parent's line: the only trace of them after a success. */
+const answeredNote = (answered: string[]) => (answered.length ? ` The relay answered its add-dir prompt for ${answered.join(', ')}.` : '');
+
+export function restartMessage(old: Terminal, started: Terminal, answered: string[] = []): string {
+  return `af-handoff relay: worker ${label(old)} restarted from its handoff as ${label(started)}; address it by the new name.${answeredNote(answered)}`;
 }
 
-export function forkMessage(old: Terminal, started: Terminal): string {
-  return `af-handoff relay: worker ${label(old)} forked a second session ${label(started)} from a handoff; the first keeps running.`;
+export function forkMessage(old: Terminal, started: Terminal, answered: string[] = []): string {
+  return `af-handoff relay: worker ${label(old)} forked a second session ${label(started)} from a handoff; the first keeps running.${answeredNote(answered)}`;
 }
 
 export function parentMessageArgs(parent: string, text: string): string[] {
@@ -393,7 +558,7 @@ export async function relay(job: Job, d: RelayDeps): Promise<RelayResult> {
     if (job.place === 'herdr') return await herdr(job, d);
     if (job.place === 'tmux' || job.place === 'kitty') {
       if (job.mode === 'fork') {
-        const s = forkStep(job.place, d.env, job.cwd, sessionCommand(job.file, d.cmdline(job.owner), 'fork'));
+        const s = forkStep(job.place, d.env, job.cwd, sessionCommand(job.file, d.cmdline(job.owner), 'fork', undefined, claudeLauncher(d.env)));
         return d.run(s.cmd, s.args).ok ? { ok: true, detail: `fork started in a new ${job.place} ${job.place === 'tmux' ? 'window' : 'tab'}` } : { ok: false, rule: 'relay-fork', reason: `${s.cmd} could not open the fork` };
       }
       for (const s of paneSteps(job.place, d.env, CONTINUE_PROMPT.restart)) {

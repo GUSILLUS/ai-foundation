@@ -23,6 +23,7 @@
     "hooks:install": "git config core.hooksPath .githooks",
     "metrics:inventory": "node plugins/af-metrics/scripts/analyze-history.ts --inventory",
     "metrics:baseline": "node plugins/af-metrics/scripts/analyze-history.ts",
+    "metrics:style": "node plugins/af-metrics/scripts/analyze-history.ts --style",
     "metrics:audit": "node plugins/af-metrics/scripts/plugin-audit.ts"
   },
   "devDependencies": {

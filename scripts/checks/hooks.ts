@@ -9,7 +9,9 @@ const ROOT_VAR = '${CLAUDE_PLUGIN_ROOT}/';
 
 /**
  * Plugin hooks: exec form only (`command` + `args`), an explicit short `timeout`,
- * for `node` — an existing `.ts` file inside the plugin via `${CLAUDE_PLUGIN_ROOT}`.
+ * for `node` — an existing `.ts` file inside the plugin via `${CLAUDE_PLUGIN_ROOT}`. A plugin with hooks
+ * ships a `package.json` with `"type": "module"`: installed, it has no repository `package.json` above it,
+ * and without its own each hook starts slower (stage-3-plan §6).
  */
 export const hooksCheck: Check = {
   id: 'hooks',
@@ -33,6 +35,10 @@ export const hooksCheck: Check = {
       if (!isObject(r.value) || !isObject(r.value.hooks)) {
         res.errors.push(`${file}: expected { "hooks": { "<Event>": [...] } }`);
         continue;
+      }
+      const pkg = readJson(path.join(base, 'package.json'));
+      if (!pkg.ok || !isObject(pkg.value) || pkg.value.type !== 'module') {
+        res.errors.push(`plugins/${plugin}/package.json: "type": "module" is required in a plugin with hooks — without it an installed hook starts slower`);
       }
       for (const [event, groups] of Object.entries(r.value.hooks)) {
         if (!Array.isArray(groups)) {

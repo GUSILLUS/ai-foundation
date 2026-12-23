@@ -2,15 +2,34 @@
  * Path helpers for the guard. Paths are compared as normalized forward-slash strings so the
  * same rules hold on Linux, macOS and Windows; Windows drive letters compare case-insensitively.
  */
+import { readFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
+import { configPath } from '../shared/harness-config.ts';
+import { dataDir } from '../shared/project-registry.ts';
 
 export interface PathContext {
   cwd: string;
   home: string;
+  /** Claude account token files (ADR 0009): the `accounts` folder of the data dir and the files `accounts.tokens` names. */
+  accountTokens?: { dir: string; files: string[] };
 }
 
 export function pathContext(cwd: string, env: NodeJS.ProcessEnv = process.env): PathContext {
-  return { cwd: norm(cwd), home: norm(env.HOME || env.USERPROFILE || homedir()) };
+  const ctx: PathContext = { cwd: norm(cwd), home: norm(env.HOME || env.USERPROFILE || homedir()) };
+  ctx.accountTokens = { dir: norm(`${dataDir(env)}/accounts`), files: accountTokenFiles(env, ctx) };
+  return ctx;
+}
+
+/** Token files named in harness.json `accounts.tokens`; none when the file or key is missing or invalid. Paths only, never contents. */
+function accountTokenFiles(env: NodeJS.ProcessEnv, ctx: PathContext): string[] {
+  try {
+    const raw = JSON.parse(readFileSync(configPath(env), 'utf8').replace(/^\uFEFF/, '')) as { accounts?: { tokens?: unknown } };
+    const tokens = raw.accounts?.tokens;
+    if (typeof tokens !== 'object' || tokens === null) return [];
+    return Object.values(tokens).filter((v): v is string => typeof v === 'string' && v !== '').map((v) => resolvePath(v, ctx));
+  } catch {
+    return [];
+  }
 }
 
 /** Forward slashes, no duplicate or trailing slashes, `.` and `..` collapsed; drive letter in lower case. */
@@ -89,6 +108,7 @@ export function secretKind(resolved: string, ctx: PathContext): string | null {
   if (isInside(resolved, `${ctx.home}/.config/ai-foundation/secrets`)) return 'AI Foundation secrets folder';
   if (base === '.git-credentials' || base === '.netrc' || base === '_netrc' || base === '.pgpass') return 'credentials file';
   if (/^\/proc\/[^/]+\/environ$/.test(resolved)) return 'process environment';
+  if (ctx.accountTokens && (isInside(resolved, ctx.accountTokens.dir) || ctx.accountTokens.files.includes(resolved))) return 'Claude account token file';
   if (/\.(jks|keystore)$/i.test(base)) return 'key store';
   for (const f of HOME_CREDENTIALS) if (resolved === `${ctx.home}/${f}`) return 'credentials file';
   for (const d of HOME_CREDENTIAL_DIRS) if (isInside(resolved, `${ctx.home}/${d}`)) return 'credentials file';

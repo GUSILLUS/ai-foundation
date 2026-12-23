@@ -1,11 +1,14 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { projectData, unregisteredDir } from './shared/project-registry.ts';
 import { mainCheckout, type Run } from './worker.ts';
+import { formatMove, moveInto, type Move } from './worktree-data.ts';
 
 /**
  * Cleanup of a worker's piece (docs/stage-3-plan.md §9): `close` ends the herdr terminals working in the branch's
- * worktree; `remove` also removes the worktree and the branch once the branch is merged. Every refusal names its
+ * worktree; `remove` also removes the worktree and the branch once the branch is merged, and then moves the
+ * worktree's transcripts (and old data folder) into the main checkout's. Every refusal names its
  * reason; the lead tells the user instead of forcing.
  *
  * A Claude transcript records a message sent with `hc send` like one a person typed, so the sender is read from the
@@ -14,6 +17,13 @@ import { mainCheckout, type Run } from './worker.ts';
  * an agent message whose first hc message starts with "Review passed" anchors (the worker template's own first
  * message mentions the words); a prompt that is not an agent message after the anchor means a person typed into it.
  * A prompt sent while Claude was busy may reach the transcript only as a queued command; it counts the same way.
+ *
+ * The af-handoff relay may restart the worker after "Review passed": a new session in the same folder that opens with
+ * its fixed restart prompt (after `/clear` in tmux and kitty). Such a session with no other prompt typed by a person
+ * does not block the close; any other newer session does.
+ *
+ * A terminal that is only an idle shell with no jobs (what herdr leaves after recovering a kept terminal) holds no
+ * Claude to protect, so the transcripts of its folder are not consulted for it.
  */
 
 export const REVIEW_PASSED = 'Review passed';
@@ -110,6 +120,40 @@ function queuedText(e: Entry): string | undefined {
   return a.type === 'queued_command' && a.isMeta !== true ? contentText(a.prompt) : undefined;
 }
 
+/**
+ * The relay's restart prompt — a copy of `CONTINUE_PROMPT.restart` in plugins/af-handoff/lib/relay.ts (core depends on
+ * nothing, so it cannot import it); a test reads relay.ts to keep the two in step. The fork prompt is not accepted: a
+ * fork is another worker.
+ */
+export const RELAY_RESTART_PROMPT = 'Continue the work from the handoff loaded at session start: begin with its next step.';
+/** The `/clear` without arguments the relay types before its restart prompt in tmux and kitty. */
+const CLEAR_COMMAND = /^<command-name>\/clear<\/command-name>\s*<command-message>clear<\/command-message>\s*<command-args><\/command-args>\s*$/;
+
+/**
+ * Prompts typed by a person among `list`: neither an agent message nor one that `skip` accepts. A queued prompt that
+ * later also shows up as a user entry is one prompt, not two.
+ */
+function typedPrompts(list: Entry[], skip: (text: string) => boolean = () => false): number {
+  const queued: string[] = [];
+  let typed = 0;
+  for (const e of list) {
+    const q = queuedText(e);
+    if (q !== undefined) {
+      if (!fromAgent(q) && !skip(q)) {
+        typed++;
+        queued.push(q);
+      }
+      continue;
+    }
+    const t = promptText(e);
+    if (t === undefined || fromAgent(t) || skip(t)) continue;
+    const i = queued.indexOf(t);
+    if (i >= 0) queued.splice(i, 1);
+    else typed++;
+  }
+  return typed;
+}
+
 function entries(file: string): Entry[] {
   const out: Entry[] = [];
   for (const line of readFileSync(file, 'utf8').split(/\r?\n/)) {
@@ -127,7 +171,8 @@ export type TranscriptVerdict = { ok: true } | { ok: false; reason: string };
 
 /**
  * Whether the Claude that worked in `cwd` may be closed: its last "Review passed" from an agent is followed by no
- * prompt a person typed, and no newer session started there after it. Only counts and timestamps are used, never the text itself.
+ * prompt a person typed, and no newer session started there after it other than a relay restart with no prompt typed
+ * by a person. Only counts, timestamps and the relay's fixed prompts are compared; no text is printed or kept.
  */
 export function transcriptVerdict(dir: string): TranscriptVerdict {
   let files: { file: string; first: number; list: Entry[] }[];
@@ -157,26 +202,15 @@ export function transcriptVerdict(dir: string): TranscriptVerdict {
   if (!anchor) return { ok: false, reason: `no "${REVIEW_PASSED}" message reached it; close it by hand (\`hc kill\`) if it is abandoned` };
   const a = anchor;
   const own = files.find((f) => f.file === a.file)!;
-  // A queued prompt that later also shows up as a user entry is one prompt, not two.
-  const queued: string[] = [];
-  let later = 0;
-  for (const e of own.list.slice(a.index + 1)) {
-    const q = queuedText(e);
-    if (q !== undefined) {
-      if (!fromAgent(q)) {
-        later++;
-        queued.push(q);
-      }
-      continue;
-    }
-    const t = promptText(e);
-    if (t === undefined || fromAgent(t)) continue;
-    const i = queued.indexOf(t);
-    if (i >= 0) queued.splice(i, 1);
-    else later++;
-  }
+  const later = typedPrompts(own.list.slice(a.index + 1));
   if (later > 0) return { ok: false, reason: `${later} message(s) went into it after "${REVIEW_PASSED}" (typed by a person)` };
-  if (files.some((f) => f.file !== a.file && f.first > a.at)) return { ok: false, reason: `Claude was started again in it after "${REVIEW_PASSED}"` };
+  const restarted = `Claude was started again in it after "${REVIEW_PASSED}"`;
+  const relay = (t: string) => t.trim() === RELAY_RESTART_PROMPT || CLEAR_COMMAND.test(t);
+  for (const f of files.filter((f) => f.file !== a.file && f.first > a.at)) {
+    if (!f.list.some((e) => (promptText(e) ?? queuedText(e))?.trim() === RELAY_RESTART_PROMPT)) return { ok: false, reason: restarted };
+    const typed = typedPrompts(f.list, relay);
+    if (typed > 0) return { ok: false, reason: `${restarted} and ${typed} message(s) went into the new session (typed by a person)` };
+  }
   return { ok: true };
 }
 
@@ -185,6 +219,7 @@ export interface CloseOptions {
   /** Any folder of the repository; the main checkout is found from it. */
   cwd: string;
   claudeDir: string;
+  env?: NodeJS.ProcessEnv;
 }
 
 export interface Closed {
@@ -192,7 +227,7 @@ export interface Closed {
   name?: string;
 }
 
-export type CloseResult = { ok: true; worktree: string | undefined; closed: Closed[]; left: Closed[] } | { ok: false; reason: string };
+export type CloseResult = { ok: true; worktree: string | undefined; closed: Closed[]; left: Closed[]; moves?: Move[] } | { ok: false; reason: string; moves?: Move[] };
 
 interface Found {
   address: string;
@@ -201,6 +236,45 @@ interface Found {
   live: boolean;
   managed: boolean;
   state?: string;
+  idle: boolean;
+}
+
+const SHELLS = new Set(['bash', 'zsh', 'fish', 'sh', 'dash', 'nu']);
+const SHELL_FLAGS = /^(-[il]+|--login|--interactive)$/;
+
+/**
+ * Whether a terminal holds only a shell at its prompt: in `hc get` the foreground program is the terminal's own process
+ * and a known shell, and that process has no children. A script or `-c` command runs in the shell's process group, so
+ * herdr reports the shell itself with the same pid; only login and interactive flags are accepted as arguments. A
+ * background or stopped job (a Claude suspended with ctrl+z) is not in `foreground` at all, hence the look at the
+ * children. Anything missing, malformed or not verifiable on this machine is not idle.
+ */
+function idleShell(g: Record<string, unknown>, run: Run): boolean {
+  if (typeof g.address !== 'string' || g.address.includes('/')) return false; // `machine/t7`: its pid is not ours
+  const { pid, argv } = obj(g.foreground);
+  if (typeof pid !== 'number' || pid !== g.pid || !Array.isArray(argv)) return false;
+  const [cmd, ...args] = argv as unknown[];
+  if (typeof cmd !== 'string' || !SHELLS.has(programName(cmd))) return false;
+  return args.every((a) => typeof a === 'string' && SHELL_FLAGS.test(a)) && childless(pid, programName(cmd), run);
+}
+
+const programName = (cmd: string) => path.basename(cmd).replace(/^-/, '');
+
+/**
+ * Whether `pid` is a live process `name` on this machine without children. The whole table is listed because
+ * `ps --ppid` exits 1 both for "no children" and for an error. No `ps`, a failure or an unreadable line: false.
+ */
+function childless(pid: number, name: string, run: Run): boolean {
+  const ps = run('ps', ['-A', '-o', 'pid=,ppid=,comm=']);
+  if (!ps.ok) return false;
+  let found = false;
+  for (const line of ps.stdout.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    const m = /^\s*(\d+)\s+(\d+)\s+(.+?)\s*$/.exec(line);
+    if (!m || Number(m[2]) === pid) return false;
+    if (Number(m[1]) === pid) found = programName(m[3]!) === name;
+  }
+  return found;
 }
 
 function terminalsIn(worktree: string, run: Run): Found[] | undefined {
@@ -222,6 +296,7 @@ function terminalsIn(worktree: string, run: Run): Found[] | undefined {
       // Started by a session (a parent), from a template or with --rm: ours to close. Opened by hand: never.
       managed: (typeof g.parent === 'string' && g.parent !== '') || (typeof g.template === 'string' && g.template !== '') || g.rm === true,
       state,
+      idle: idleShell(g, run),
     });
   }
   return out;
@@ -242,7 +317,7 @@ function closeIn(worktree: string, claudeDir: string, run: Run): CloseResult {
   for (const t of ours.filter((t) => t.live)) {
     if (t.state === 'working' || t.state === 'blocked') return { ok: false, reason: `terminal ${t.name ?? t.address} is ${t.state}; wait for its report first` };
   }
-  for (const cwd of new Set(ours.filter((t) => t.live).map((t) => t.cwd))) {
+  for (const cwd of new Set(ours.filter((t) => t.live && !t.idle).map((t) => t.cwd))) {
     const v = transcriptVerdict(transcriptDir(claudeDir, cwd));
     if (!v.ok) return { ok: false, reason: `${v.reason} — ${cwd}` };
   }
@@ -282,6 +357,7 @@ export function removeWorker(o: CloseOptions, run: Run): CloseResult {
     if (st.stdout.trim()) return { ok: false, reason: `the worktree has uncommitted changes: ${worktree}` };
   }
   let closed: Closed[] = [];
+  let moves: Move[] = [];
   if (worktree) {
     const c = closeIn(worktree, o.claudeDir, run);
     if (!c.ok) return c;
@@ -289,19 +365,31 @@ export function removeWorker(o: CloseOptions, run: Run): CloseResult {
       return { ok: false, reason: `terminals opened by hand still run in the worktree (${c.left.map((t) => t.name ?? t.address).join(', ')}); close them, then run remove again` };
     closed = c.closed;
     if (!run('git', ['-C', r.root, 'worktree', 'remove', worktree], { timeoutMs: 60_000 }).ok) return { ok: false, reason: `git worktree remove ${worktree} failed` };
+    moves = moveLeftovers(r.root, worktree, o);
   }
-  if (!run('git', ['-C', r.root, 'branch', '-d', o.branch]).ok) return { ok: false, reason: `git branch -d ${o.branch} failed` };
-  return { ok: true, worktree, closed, left: [] };
+  if (!run('git', ['-C', r.root, 'branch', '-d', o.branch]).ok) return { ok: false, reason: `git branch -d ${o.branch} failed`, moves };
+  return { ok: true, worktree, closed, left: [], moves };
+}
+
+/** The removed worktree's transcript folder and old data folder, moved into the main checkout's. */
+function moveLeftovers(root: string, worktree: string, o: CloseOptions): Move[] {
+  const env = o.env ?? process.env;
+  const moves = [moveInto(transcriptDir(o.claudeDir, worktree), transcriptDir(o.claudeDir, root))];
+  const data = unregisteredDir(worktree, env);
+  moves.push(moveInto(data, projectData(root, env).dir));
+  return moves.filter((m): m is Move => m !== undefined);
 }
 
 export function formatCleanup(command: 'close' | 'remove', branch: string, r: CloseResult): string {
-  if (!r.ok) return `Worker not ${command === 'close' ? 'closed' : 'removed'}: ${r.reason}\n`;
+  const moved = (r.moves ?? []).flatMap(formatMove);
+  if (!r.ok) return [`Worker not ${command === 'close' ? 'closed' : 'removed'}: ${r.reason}`, ...moved].join('\n') + '\n';
   const name = (t: Closed) => (t.name ? `${t.name} (${t.address})` : t.address);
   const L = [
     command === 'close' ? `Closed ${branch}: ${r.closed.length} terminal(s); worktree and branch kept` : `Removed ${branch}: worktree and branch deleted`,
     ...(r.worktree ? [`- worktree: ${r.worktree}`] : []),
     ...r.closed.map((t) => `- closed: ${name(t)}`),
     ...r.left.map((t) => `- left (opened by hand): ${name(t)}`),
+    ...moved,
   ];
   return L.join('\n') + '\n';
 }

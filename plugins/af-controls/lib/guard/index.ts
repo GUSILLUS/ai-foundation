@@ -34,6 +34,7 @@ export function makeGuard(env: NodeJS.ProcessEnv = process.env) {
       }
       return { kind: 'deny', reason: r.reason, rule: r.rule };
     }
-    return degraded ? { kind: 'degrade', reason: degraded, rule: 'check-skipped' } : { kind: 'pass' };
+    // Every rule's reason starts with its name: the event log must say which check was skipped.
+    return degraded ? { kind: 'degrade', reason: degraded, rule: degraded.slice(0, degraded.indexOf(':')) } : { kind: 'pass' };
   };
 }

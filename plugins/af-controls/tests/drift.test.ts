@@ -1,7 +1,7 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { DRIFT_TEXT, describeDrift, makeDriftHandler, statusPath, workerWorktree } from '../lib/drift.ts';
@@ -91,7 +91,8 @@ describe('drift handler', () => {
   });
 
   test('stranded worktree notice once per session', () => {
-    const base = mkdtempSync(path.join(tmpdir(), 'af-wtroot-'));
+    // The canonical path, as git prints it: on Windows the temp folder can be an 8.3 short path, which only `.native` expands.
+    const base = realpathSync.native(mkdtempSync(path.join(tmpdir(), 'af-wtroot-')));
     const dir = repo(path.join(base, 'app', 'feat-x'));
     const env = tempEnv();
     const cfgDir = path.join(env.AF_DATA_DIR!, 'config');

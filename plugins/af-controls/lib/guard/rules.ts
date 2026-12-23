@@ -11,7 +11,7 @@ import { dataDir } from '../shared/project-registry.ts';
 import { isWorker, terminalInfo, type TerminalInfo } from './herdr.ts';
 import { checkCommit, parseGitCommit } from './review-gate.ts';
 import { isHandoffPath, isInside, norm, pathContext, resolvePath, scratchDirs, secretKind, type PathContext } from './paths.ts';
-import { allCommands, allRawSegments, allScripts, commandWords, pathCandidates, programName, redirectTargets, splitSegments, stripHeredocs } from './shell.ts';
+import { allCommands, allRawSegments, allScripts, commandWords, onlyNames, pathCandidates, programName, redirectTargets, splitRedirects, splitSegments, stripHeredocs } from './shell.ts';
 
 export interface Call {
   tool: string;
@@ -91,8 +91,9 @@ export const secretsFile: Rule = (call) => {
 
 export const secretsBash: Rule = (call) => {
   if (call.tool !== 'Bash') return null;
+  const script = String(call.input.command);
   for (const words of bashCommands(call)) {
-    for (const w of pathCandidates(words)) {
+    for (const w of onlyNames(words, script) ? splitRedirects(words).targets : pathCandidates(words)) {
       if (/\s/.test(w)) continue; // a message or a pattern with spaces, not a path
       const kind = secretKind(resolvePath(w, call.ctx), call.ctx);
       if (kind) return { rule: 'secrets-bash', reason: `secrets-bash: the command touches ${a(kind)} (${programName(words[0])}). ${ASK_ME}` };
@@ -152,17 +153,65 @@ export const secretEnv: Rule = (call) => {
     reason: `secret-env: ${what} — environment variables hold tokens and must not reach the context. Check one variable by name with \`[ -n "$NAME" ] && echo set\`, or ${ASK_ME.charAt(0).toLowerCase()}${ASK_ME.slice(1)}`,
   });
   for (const seg of rawSegments(call)) {
-    const prog = programName(seg[0]);
-    const rest = seg.slice(1);
+    // a dump is judged without redirections (`env 2>/dev/null`); what is printed, with every word
+    const words = splitRedirects(seg).plain;
+    const prog = programName(words[0]);
+    const rest = words.slice(1);
     if (prog === 'env') {
       let k = 0;
       while (k < rest.length && (ENV_FLAGS_ONLY.test(rest[k]!) || /^[A-Za-z_][A-Za-z0-9_]*=/.test(rest[k]!))) k += rest[k] === '-u' || rest[k] === '--unset' ? 2 : 1;
       if (k >= rest.length) return deny('`env` without a command prints the whole environment');
     }
     if (prog === 'printenv' && (rest.length === 0 || rest.some((w) => SECRET_VAR.test(`$${w}`)))) return deny('`printenv` prints environment values');
-    if ((prog === 'export' || prog === 'declare' || prog === 'typeset') && (rest.length === 0 || rest.every((w) => /^-[pxr]+$/.test(w)))) return deny(`\`${seg.join(' ')}\` prints the environment`);
+    if ((prog === 'export' || prog === 'declare' || prog === 'typeset') && (rest.length === 0 || rest.every((w) => /^-[pxr]+$/.test(w)))) return deny(`\`${words.join(' ')}\` prints the environment`);
     if (prog === 'set' && rest.length === 0) return deny('bare `set` prints every variable');
-    if ((prog === 'echo' || prog === 'printf' || prog === 'print') && rest.some((w) => SECRET_VAR.test(w))) return deny('this prints a variable whose name says it holds a secret');
+    if ((prog === 'echo' || prog === 'printf' || prog === 'print') && seg.slice(1).some((w) => SECRET_VAR.test(w))) return deny('this prints a variable whose name says it holds a secret');
+  }
+  return null;
+};
+
+// ---------- account-token ----------
+
+const TOKEN_VAR = 'CLAUDE_CODE_OAUTH_TOKEN';
+/** Uses of the variable that never print it: unset, `env -u`, an empty assignment, `${X:+…}`, a `-n` / `-z` test. */
+const TOKEN_SAFE = [
+  new RegExp(`\\bunset\\s+(-v\\s+)?${TOKEN_VAR}\\b`, 'g'),
+  new RegExp(`(-u\\s*|--unset[=\\s])${TOKEN_VAR}\\b`, 'g'),
+  new RegExp(`(^|[\\s;&|(])${TOKEN_VAR}=(?=\\s|$)`, 'g'),
+  new RegExp(`\\$\\{${TOKEN_VAR}:?\\+[^}$]*\\}`, 'g'),
+  new RegExp(`(\\[\\[?|\\btest)\\s+-[nz]\\s+"?\\$\\{?${TOKEN_VAR}\\}?"?`, 'g'),
+];
+/** Reads of the variable: a shell expansion, or a script's environment accessor (`env.X`, `env['X']`, `environ[`, `getenv(`, `ENV[`). */
+const TOKEN_READ = new RegExp(`(\\$\\{?!?|\\benv\\s*(\\??\\.|\\[\\s*['"\`])\\s*|environ\\s*(\\.get\\s*\\(|\\[)\\s*['"]|getenv\\s*\\(\\s*['"]|\\bENV\\s*(\\[|\\.fetch\\s*\\()\\s*['"])${TOKEN_VAR}\\b`);
+/** Programs that, given the variable's name, can print its value. */
+const NAME_READERS = new Set(['node', 'deno', 'bun', 'python', 'python3', 'ruby', 'perl', 'php', 'awk', 'gawk', 'sh', 'bash', 'zsh', 'dash', 'fish', 'declare', 'typeset', 'export', 'readonly', 'jq']);
+/** Whole-environment dumps inside a script: `process.env` without a property, `os.environ` without `[` / `.get(`. */
+const ENV_DUMP = [/\bprocess\.env\b(?!\s*(\??\.\s*[A-Za-z_$]|\[))/, /\bos\.environ\b(?!\s*(\[|\.get\s*\())/];
+
+/**
+ * ADR 0009: a session started by the account launcher holds a Claude account token in `CLAUDE_CODE_OAUTH_TOKEN`, and
+ * Claude Code passes it to tool processes. While it is set, a Bash command may not read it (an expansion or an
+ * environment accessor, except the forms in TOKEN_SAFE), hand its name to an interpreter or `declare -p`, dump a
+ * script's whole environment, or run `ps` with the environment shown (BSD `e`). Text that only mentions the name
+ * (a commit message, a heredoc without expansion) passes. `env`, `printenv`, `echo $…TOKEN` and `/proc/<pid>/environ`
+ * are denied by `secret-env` and `secrets-bash` in any session.
+ */
+export const accountToken: Rule = (call) => {
+  if (call.tool !== 'Bash' || !call.env[TOKEN_VAR]) return null;
+  const cmd = call.input.command;
+  if (typeof cmd !== 'string') return null;
+  const deny = (what: string): Denial => ({
+    rule: 'account-token',
+    reason: `account-token: ${what} — this session runs on a Claude account token (${TOKEN_VAR}) that must not reach the context. Check it with \`[ -n "$${TOKEN_VAR}" ] && echo set\`, or ${ASK_ME.charAt(0).toLowerCase()}${ASK_ME.slice(1)}`,
+  });
+  const rest = TOKEN_SAFE.reduce((t, re) => t.replace(re, ' '), cmd);
+  if (TOKEN_READ.test(rest)) return deny(`the command reads ${TOKEN_VAR}`);
+  if (ENV_DUMP.some((re) => re.test(cmd))) return deny('the script reads the whole environment');
+  for (const words of rawSegments(call)) {
+    if (NAME_READERS.has(programName(words[0])) && TOKEN_SAFE.reduce((t, re) => t.replace(re, ' '), words.slice(1).join(' ')).includes(TOKEN_VAR)) return deny(`\`${programName(words[0])}\` is given the name ${TOKEN_VAR}`);
+  }
+  for (const words of bashCommands(call)) {
+    if (programName(words[0]) === 'ps' && words.slice(1).some((w) => !w.startsWith('-') && /^[a-zA-Z]+$/.test(w) && w.includes('e'))) return deny('`ps` with `e` prints the environment of processes');
   }
   return null;
 };
@@ -309,7 +358,7 @@ function writtenPaths(words: string[]): string[] {
   const inPlace = (prog === 'sed' || prog === 'perl') && words.some((w) => /^-[A-Za-z]*i/.test(w) || w.startsWith('--in-place'));
   const out = redirectTargets(words);
   if (WRITERS.has(prog) || inPlace) out.push(...pathCandidates(words));
-  else if (COPIERS.has(prog)) out.push(...pathCandidates(words).slice(-1));
+  else if (COPIERS.has(prog)) out.push(...pathCandidates(splitRedirects(words).plain).slice(-1)); // a redirection is not the destination
   else if (prog === 'dd') out.push(...words.filter((w) => w.startsWith('of=')).map((w) => w.slice(3)));
   return out;
 }
@@ -489,10 +538,10 @@ export const agentInHerdr: Rule = (call) => {
   const t = call.terminal();
   if (!t) return { degrade: 'agent-in-herdr: could not read this terminal from herdr' };
   if (isWorker(t)) return null;
-  // An hc terminal without a parent: a lead.
+  // An hc terminal without a parent: a lead, in a git repository or not (af-core gives both a scout command at start).
   return {
     rule: 'agent-in-herdr',
-    reason: 'agent-in-herdr: in a herdr lead session work goes to visible terminals, not hidden subagents. For a change: a worktree and `hc run --bg --rm --outlive-parent … worker "<task>"`; for a read-only look: a scout, `node <af-core>/scripts/worker.ts scout --name <n> --task "<question>"` (the path is in the lead rules), then `hc wait --children any`.',
+    reason: 'agent-in-herdr: in a herdr lead session work goes to visible terminals, not hidden subagents. This denial is not a reason to do the work alone: start scouts instead, several of them in parallel for independent questions — `node <af-core>/scripts/worker.ts scout --name <n> --task "<question>"` (the full path is in the session start context), then `hc wait --children any` and verify the answers. For a change in a git repository: a worker, as the lead rules say.',
   };
 };
 
@@ -501,7 +550,12 @@ export const reviewGate: Rule = (call) => {
   for (const words of bashCommands(call)) {
     const commit = parseGitCommit(words, call.cwd);
     if (!commit) continue;
-    const r = checkCommit(commit, call.cwd, call.env);
+    let r: ReturnType<typeof checkCommit>;
+    try {
+      r = checkCommit(commit, call.cwd, call.env); // loads the review code on demand
+    } catch (e) {
+      return { degrade: `review-gate: internal error (${e instanceof Error ? e.name : 'unknown'})` };
+    }
     if (!r) continue;
     return 'deny' in r ? { rule: 'review-gate', reason: r.deny } : r;
   }
@@ -509,4 +563,4 @@ export const reviewGate: Rule = (call) => {
 };
 
 /** In order; the first denial wins. */
-export const RULES: Rule[] = [secretsFile, secretsBash, secretCommand, secretEnv, managedConfig, worktreeScope, sleepPoll, hcRun, hcSend, agentInHerdr, reviewGate];
+export const RULES: Rule[] = [secretsFile, secretsBash, secretCommand, secretEnv, accountToken, managedConfig, worktreeScope, sleepPoll, hcRun, hcSend, agentInHerdr, reviewGate];

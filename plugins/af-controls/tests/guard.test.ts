@@ -1,11 +1,11 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { missingTwins, readCases, runCase } from '../../../scripts/lib/hook-cases.ts';
-import { applyEdits, changesGrants, matchesPrefix } from '../lib/guard/rules.ts';
+import { applyEdits, changesGrants, makeCall, matchesPrefix, worktreeScope } from '../lib/guard/rules.ts';
 import { norm, resolvePath, secretKind } from '../lib/guard/paths.ts';
 import { allCommands, commandWords, pathCandidates, redirectTargets, splitSegments, stripHeredocs } from '../lib/guard/shell.ts';
 
@@ -75,6 +75,19 @@ describe('paths', () => {
   });
 });
 
+test('worktree-scope: Windows path forms', () => {
+  const home = 'C:\\Users\\u';
+  const env = { HOME: home, HC_TERMINAL_ID: 't1', AF_DATA_DIR: path.win32.join(home, 'data') };
+  const wt = path.win32.join(home, '.herdr', 'worktrees', 'app', 'feat-x');
+  const rule = (file: string) => {
+    const r = worktreeScope(makeCall('Write', { file_path: file }, wt, env));
+    return r && 'rule' in r ? r.rule : null;
+  };
+  assert.equal(rule(path.win32.join(home, 'data', 'projects.json')), 'worktree-scope');
+  assert.equal(rule(path.win32.join(home, 'app', 'src', 'x.ts')), 'worktree-scope');
+  assert.equal(rule(path.win32.join(wt, 'src', 'x.ts')), null);
+});
+
 test('changesGrants: settings', () => {
   const before = { env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '300000', OTHER: 'x' }, permissions: { allow: ['Bash(ls)'], deny: ['Bash(npm publish*)', 'Read(x)'] }, model: 'a' };
   const t = JSON.stringify(before);
@@ -134,4 +147,17 @@ test('event log: a denial is logged with its rule, without the path', () => {
   const ev = JSON.parse(line);
   assert.deepEqual([ev.plugin, ev.hook, ev.kind, ev.rule, ev.tool], ['af-controls', 'guard', 'deny', 'secrets-bash', 'Bash']);
   assert.ok(!line.includes('.env'));
+});
+
+test('event log: a skipped check is logged with the guard rule that could not decide', () => {
+  const data = mkdtempSync(path.join(tmpdir(), 'af-guard-'));
+  mkdirSync(path.join(data, 'config'), { recursive: true });
+  writeFileSync(path.join(data, 'config', 'harness.json'), JSON.stringify({ guard: { agentInHerdr: true } }));
+  const stdin = JSON.stringify({ session_id: 's', cwd: '/fixtures/project-a', hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_input: { prompt: 'x' } });
+  // No `hc` on PATH: the terminal cannot be read.
+  const r = spawnSync(process.execPath, [HOOK], { input: stdin, encoding: 'utf8', env: { ...process.env, AF_DATA_DIR: data, HC_TERMINAL_ID: 't1', PATH: data } });
+  assert.equal(r.status, 0, r.stderr);
+  const ev = JSON.parse(readFileSync(path.join(data, 'metrics', 'events.jsonl'), 'utf8').trim());
+  assert.deepEqual([ev.kind, ev.rule], ['degraded', 'agent-in-herdr']);
+  rmSync(data, { recursive: true, force: true });
 });

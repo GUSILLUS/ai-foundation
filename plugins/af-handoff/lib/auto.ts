@@ -5,26 +5,39 @@
  *   at `strongTokens` "stop now and write the handoff"; at `toolOutputTokens` one note to read narrower.
  * - stop (Stop): over `warnTokens` with no handoff written → block with the instructions and the exact path;
  *   once written → the owning Claude process is registered, so the session after /clear restores it.
+ *   A session that started from a handoff (relay or /clear) asks for the next one only after real work: its
+ *   threshold is at least its first measured context + RESTORED_MIN_WORK_TOKENS (see handoffAt).
  * - restore (SessionStart): AF_HANDOFF_FILE (a relay pins it) → after /clear the file this process registered,
- *   else the handoff of the session /clear just ended (named by its `-clear-<session8>` snapshot; the process that
- *   wrote it may be gone, e.g. the session was resumed in a new process) unless a live process owns it →
- *   on a plain start the newest unclaimed handoff of the project younger than 12 h whose owner process is gone.
+ *   else the handoff of the session this process just cleared (`state/cleared-<pid>`, written with its
+ *   `-clear-<session8>` snapshot; the handoff may come from an earlier process of a resumed session) unless a live
+ *   process owns it →
+ *   on a plain start the newest unclaimed handoff of the project younger than 12 h whose owner process is gone and
+ *   whose session worked in the same checkout (a lead and its workers share the folder, not each other's handoffs).
  *   Claiming is a rename to `.md.done`: if the rename fails, another session got it first.
  *
  * Files live in the project's handoff folder in ~/ai-foundation-data, never in a repository:
  *   handoff/handoffs/<title-slug>-<session8>.md   the documents (and `.md.done` once claimed)
  *   handoff/owners/<pid>                          path of the handoff a live Claude process wrote
- *   handoff/state/<session8>.json                 transcript cursor: offset, context and tool-output tokens, title
+ *   handoff/state/<session8>.json                 transcript cursor: offset, context and tool-output tokens, title,
+ *                                                 first context, whether the session started from a handoff
  * Transcript content never leaves this module: only token counts and the session title are kept.
  */
 import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { loadHarnessConfig } from './shared/harness-config.ts';
 import type { HookInput, HookOutcome } from './shared/hook-runtime.ts';
 import { logEvent, once, shortSession } from './shared/hook-runtime.ts';
-import { notify, type Notice } from './shared/notify.ts';
-import { detectPlace, manualLine, startRelay, type Job } from './relay.ts';
-import { handoffPlace, latestClear } from './snapshot.ts';
+import type { Notice } from './shared/notify.ts';
+import type { Job } from './relay.ts';
+import { handoffPlace, latestClear, ownerPid } from './snapshot.ts';
+
+// The check runs after every tool call and needs neither: they are loaded when a notice or a relay is due (plan §6).
+const require = createRequire(import.meta.url);
+const relayModule = () => require('./relay.ts') as typeof import('./relay.ts');
+const notifyModule = () => require('./shared/notify.ts') as typeof import('./shared/notify.ts');
+
+export { ownerPid };
 
 export const CLAIM_WINDOW_MS = 12 * 3_600_000;
 export const GC_DAYS = 30;
@@ -32,7 +45,6 @@ export const GC_DAYS = 30;
 export const RESTORE_LIMIT = 8_000;
 /** A first read of a huge transcript starts this close to its end: context tokens come from the last entries anyway. */
 const MAX_FIRST_READ = 32 * 1024 * 1024;
-const SHELLS = new Set(['sh', 'bash', 'dash', 'zsh', 'fish']);
 
 const short = (id: string) => id.replace(/[^A-Za-z0-9]/g, '').slice(0, 8) || 'nosession';
 const str = (v: unknown) => (typeof v === 'string' ? v : undefined);
@@ -45,6 +57,28 @@ export interface Usage {
   tools: number;
   title?: string;
   customTitle?: string;
+  /** The first main-chain context of the session: what it costs before any work (system, tools, a restored handoff). */
+  start?: number;
+  /** The session started from a handoff (SessionStart claimed one for it). */
+  restored?: boolean;
+  /** Root of the linked worktree the session works in; empty or absent for the main checkout and outside git. */
+  home?: string;
+}
+
+/**
+ * Work a session started from a handoff gets before it may ask for the next handoff. Measured on 2026-12-17: a relayed
+ * session starts at ~47k context (system, tools, the restored handoff) and reaches ~90k after two minutes of re-reading;
+ * with `warnTokens` 80k every new session asked for a handoff at once and the relay restarted it every ~2 minutes.
+ */
+export const RESTORED_MIN_WORK_TOKENS = 60_000;
+
+/**
+ * The context size at which this session asks for a handoff: `warnTokens`, or for a session started from a handoff at
+ * least its first context + RESTORED_MIN_WORK_TOKENS, never above `strongTokens`.
+ */
+export function handoffAt(cfg: { warnTokens: number; strongTokens: number }, u: Usage): number {
+  if (!u.restored || u.start === undefined) return cfg.warnTokens;
+  return Math.min(cfg.strongTokens, Math.max(cfg.warnTokens, u.start + RESTORED_MIN_WORK_TOKENS));
 }
 
 function textLength(content: unknown): number {
@@ -69,6 +103,7 @@ export function applyLines(u: Usage, lines: string[]): void {
     if (e.type === 'assistant' && e.isSidechain !== true && msg?.usage) {
       const n = (k: string) => (typeof msg.usage?.[k] === 'number' ? (msg.usage[k] as number) : 0);
       u.context = n('input_tokens') + n('cache_read_input_tokens') + n('cache_creation_input_tokens');
+      u.start ??= u.context;
     }
     if (e.type === 'user' && Array.isArray(msg?.content)) {
       for (const b of msg.content as Array<Record<string, unknown>>) if (b?.type === 'tool_result') toolChars += textLength(b.content);
@@ -83,7 +118,7 @@ export function readUsage(transcript: string, prev: Usage | undefined): Usage {
   const fd = openSync(transcript, 'r');
   try {
     const size = fstatSync(fd).size;
-    if (size < u.offset) Object.assign(u, { offset: 0, context: 0, tools: 0 }); // rewritten: start over
+    if (size < u.offset) Object.assign(u, { offset: 0, context: 0, tools: 0, start: undefined }); // rewritten: start over
     if (u.offset === 0 && size > MAX_FIRST_READ) u.offset = size - MAX_FIRST_READ;
     const len = size - u.offset;
     if (len <= 0) return u;
@@ -106,11 +141,16 @@ export interface Places {
   handoffs: string;
   owners: string;
   state: string;
+  /** This session's checkout: a linked worktree's root, else empty. */
+  home: string;
+  /** The folder is the worktree's own, from before it was shared with the main checkout. */
+  own: boolean;
 }
 
 export function places(cwd: string, env: NodeJS.ProcessEnv = process.env): Places {
-  const root = handoffPlace(cwd, env).dir;
-  return { root, handoffs: path.join(root, 'handoffs'), owners: path.join(root, 'owners'), state: path.join(root, 'state') };
+  const { dir: root, worktree, shared } = handoffPlace(cwd, env);
+  const home = worktree ?? '';
+  return { root, handoffs: path.join(root, 'handoffs'), owners: path.join(root, 'owners'), state: path.join(root, 'state'), home, own: home !== '' && !shared };
 }
 
 export function titleSlug(t: string): string {
@@ -122,7 +162,14 @@ export function handoffPath(p: Places, session: string, u: Usage | undefined): s
   const suffix = `-${short(session)}.md`;
   const existing = existsSync(p.handoffs) ? readdirSync(p.handoffs).find((n) => n.endsWith(suffix)) : undefined;
   if (existing) return path.join(p.handoffs, existing);
-  return path.join(p.handoffs, `${titleSlug(u?.customTitle ?? u?.title ?? '') || 'session'}${suffix}`);
+  return path.join(p.handoffs, `${titleSlug(topicTitle(u)) || 'session'}${suffix}`);
+}
+
+/** The title that names the work. A lead's session title is `lead - <topic>`, or `lead <terminal>`, which names nothing. */
+function topicTitle(u: Usage | undefined): string {
+  const custom = u?.customTitle;
+  if (custom === undefined || /^lead t\d[0-9a-z]*$/.test(custom)) return u?.title ?? '';
+  return custom.replace(/^(lead - )+/, '');
 }
 
 /**
@@ -161,30 +208,6 @@ function saveUsage(p: Places, session: string, u: Usage): void {
 }
 
 // ---------- the owning Claude process ----------
-
-/** Parent pid and command name from /proc (Linux, WSL); undefined elsewhere. */
-function procInfo(pid: number): { ppid: number; name: string } | undefined {
-  try {
-    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
-    const close = stat.lastIndexOf(')');
-    const name = stat.slice(stat.indexOf('(') + 1, close);
-    const ppid = Number(stat.slice(close + 2).split(' ')[1]);
-    return Number.isInteger(ppid) ? { ppid, name } : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-/** The Claude process that runs this hook: the nearest ancestor that is not a shell (hooks run in exec form, so usually the parent). */
-export function ownerPid(start: number = process.ppid): number {
-  let pid = start;
-  for (let i = 0; i < 4; i++) {
-    const info = procInfo(pid);
-    if (!info || !SHELLS.has(info.name.replace(/^-/, ''))) return pid;
-    pid = info.ppid;
-  }
-  return pid;
-}
 
 export function alive(pid: number): boolean {
   try {
@@ -260,6 +283,7 @@ function context(input: HookInput, env: NodeJS.ProcessEnv): Ctx | undefined {
   if (!cwd || !transcript || !session || !existsSync(transcript)) return undefined;
   const p = places(cwd, env);
   const usage = readUsage(transcript, loadUsage(p, session));
+  usage.home = p.home;
   saveUsage(p, session, usage);
   const file = handoffPath(p, session, usage);
   return { p, session, usage, file, written: existsSync(file) };
@@ -282,7 +306,12 @@ export const HANDOFF_NOTICES = {
 /** A notification never changes the hook's outcome; a tool that could not start is logged as degraded. */
 function handoffNotice(send: Send | undefined, which: keyof typeof HANDOFF_NOTICES, input: HookInput, session: string, env: NodeJS.ProcessEnv): void {
   const n: Notice = { group: 'handoff', ...HANDOFF_NOTICES[which], session, cwd: str(input.cwd) };
-  const result = send ? send(n) : notify(n, { env });
+  let result: unknown;
+  try {
+    result = send ? send(n) : notifyModule().notify(n, { env });
+  } catch {
+    result = 'failed';
+  }
   if (result === 'failed') logEvent({ session: shortSession(session), plugin: 'af-handoff', hook: 'notify', kind: 'degraded', rule: 'notify-failed' }, str(input.cwd), env);
 }
 
@@ -290,7 +319,8 @@ export function check(input: HookInput, env: NodeJS.ProcessEnv = process.env, se
   const c = context(input, env);
   if (!c) return { kind: 'pass' };
   const cfg = loadHarnessConfig(env).handoff;
-  const usage = `${k(c.usage.context)} context tokens (handoff at ${k(cfg.warnTokens)})`;
+  const at = handoffAt(cfg, c.usage);
+  const usage = `${k(c.usage.context)} context tokens (handoff at ${k(at)})`;
   const notes: string[] = [];
   if (c.written) {
     if (once(c.session, 'handoff-registered', env)) register(c.p, c.file);
@@ -301,7 +331,7 @@ export function check(input: HookInput, env: NodeJS.ProcessEnv = process.env, se
     }
     // The note repeats; the desktop notification comes once per session.
     if (once(c.session, 'notify-handoff-strong', env)) handoffNotice(send, 'strong', input, c.session, env);
-  } else if (c.usage.context >= cfg.warnTokens && once(c.session, 'handoff-warn', env)) {
+  } else if (c.usage.context >= at && once(c.session, 'handoff-warn', env)) {
     handoffNotice(send, 'warn', input, c.session, env);
     notes.push(`Context budget reached: ${usage}. Keep working on the current task; when you end your turn a handoff is requested, then the user runs /clear and the next session continues from it automatically.`);
   }
@@ -320,39 +350,48 @@ export type StartRelay = (job: Job, env: NodeJS.ProcessEnv) => boolean;
  */
 function restartAfterHandoff(c: Ctx, input: HookInput, env: NodeJS.ProcessEnv, send: Send | undefined, start: StartRelay): HookOutcome {
   const cwd = str(input.cwd) ?? '';
-  const place = detectPlace(env);
   const name = path.basename(c.file);
+  const failed: HookOutcome = { kind: 'degrade', reason: `the handoff relay could not start; ${name} is saved, run /clear to continue from it`, rule: 'relay-spawn' };
+  let relay: ReturnType<typeof relayModule>;
+  try {
+    relay = relayModule();
+  } catch {
+    return failed;
+  }
+  const place = relay.detectPlace(env);
   if (place === 'other') {
     handoffNotice(send, 'saved', input, c.session, env);
-    return { kind: 'context', text: '', notice: `handoff saved (${name}). To continue, ${manualLine('restart', cwd, c.file)}` };
+    return { kind: 'context', text: '', notice: `handoff saved (${name}). To continue, ${relay.manualLine('restart', cwd, c.file)}` };
   }
   const job: Job = { mode: 'restart', place, file: c.file, cwd, session: c.session, owner: ownerPid(), terminal: env.HC_TERMINAL_ID };
-  if (!start(job, env)) return { kind: 'degrade', reason: `the handoff relay could not start; ${name} is saved, run /clear to continue from it`, rule: 'relay-spawn' };
+  if (!start(job, env)) return failed;
   handoffNotice(send, 'relay', input, c.session, env);
   const how = place === 'herdr' ? 'a fresh herdr terminal takes over and this one closes' : `/clear and the continue prompt are typed into this ${place} pane`;
   return { kind: 'context', text: '', notice: `handoff saved (${name}); ${how}.` };
 }
 
-export function stop(input: HookInput, env: NodeJS.ProcessEnv = process.env, send?: Send, start: StartRelay = startRelay): HookOutcome {
+export function stop(input: HookInput, env: NodeJS.ProcessEnv = process.env, send?: Send, start: StartRelay = (job, e) => relayModule().startRelay(job, e)): HookOutcome {
   const c = context(input, env);
   if (!c) return { kind: 'pass' };
   const cfg = loadHarnessConfig(env).handoff;
+  // A session restored from a handoff gets real work in before the gate (and so the relay) fires again.
+  const at = handoffAt(cfg, c.usage);
   if (c.written) {
     register(c.p, c.file);
-    if (c.usage.context >= cfg.warnTokens && once(c.session, 'handoff-saved', env)) {
+    if (c.usage.context >= at && once(c.session, 'handoff-saved', env)) {
       if (cfg.restart) return restartAfterHandoff(c, input, env, send, start);
       handoffNotice(send, 'saved', input, c.session, env);
       return { kind: 'context', text: '', notice: `handoff saved (${path.basename(c.file)}). Run /clear: the next session continues from it automatically.` };
     }
     return { kind: 'pass' };
   }
-  if (c.usage.context < cfg.warnTokens) return { kind: 'pass' };
+  if (c.usage.context < at) return { kind: 'pass' };
   if (input.stop_hook_active === true) {
     if (!once(c.session, 'handoff-missed', env)) return { kind: 'pass' };
     handoffNotice(send, 'missed', input, c.session, env);
     return { kind: 'degrade', reason: 'a handoff was requested but not written', rule: 'handoff-missed' };
   }
-  return { kind: 'block', reason: `Context budget reached: ${k(c.usage.context)} context tokens (handoff at ${k(cfg.warnTokens)}).\n${instructions(c.file, env)}` };
+  return { kind: 'block', reason: `Context budget reached: ${k(c.usage.context)} context tokens (handoff at ${k(at)}).\n${instructions(c.file, env)}` };
 }
 
 /** Removes handoffs, state and owner files older than GC_DAYS. Never throws. */
@@ -382,8 +421,8 @@ function announce(file: string, body: string): HookOutcome {
  * After /clear with no handoff registered by this process: the handoff of the session that was just cleared.
  * SessionEnd(clear) saves the `-clear-<session8>` snapshot before SessionStart(clear) runs; its id names the session.
  */
-function claimCleared(p: Places, now: number): HookOutcome | undefined {
-  const cleared = latestClear(p.root, new Date(now));
+function claimCleared(p: Places, now: number, pid: number): HookOutcome | undefined {
+  const cleared = latestClear(p.root, new Date(now), pid);
   if (!cleared || !existsSync(p.handoffs)) return undefined;
   const name = readdirSync(p.handoffs).find((n) => n.endsWith(`-${short(cleared.session)}.md`));
   if (!name) return undefined;
@@ -393,15 +432,42 @@ function claimCleared(p: Places, now: number): HookOutcome | undefined {
   return body !== undefined ? announce(file, body) : undefined;
 }
 
-/** SessionStart: claims a handoff for this session, or returns undefined to fall back to the snapshot pointers. */
-export function restoreHandoff(input: HookInput, env: NodeJS.ProcessEnv = process.env, now: number = Date.now()): HookOutcome | undefined {
+/**
+ * SessionStart: claims a handoff for this session, or returns undefined to fall back to the snapshot pointers.
+ * A claim marks the session as restored in its state file, so its Stop gate waits for real work (handoffAt).
+ */
+export function restoreHandoff(input: HookInput, env: NodeJS.ProcessEnv = process.env, now: number = Date.now(), pid: number = ownerPid()): HookOutcome | undefined {
+  const out = claimForSession(input, env, now, pid);
+  const cwd = str(input.cwd);
+  const session = str(input.session_id);
+  if (out && cwd && session) {
+    try {
+      const p = places(cwd, env);
+      saveUsage(p, session, { ...(loadUsage(p, session) ?? { offset: 0, context: 0, tools: 0 }), restored: true, home: p.home });
+    } catch {
+      // the mark is best-effort: the handoff is restored either way
+    }
+  }
+  return out;
+}
+
+/**
+ * The checkout the writer of a handoff (or fork) file worked in, from its session state; empty when none is recorded.
+ */
+function homeOf(p: Places, file: string): string {
+  const name = path.basename(file);
+  const id = (/^fork-.+-([A-Za-z0-9]{1,8})-\d{14}\.md$/.exec(name) ?? /-([A-Za-z0-9]{1,8})\.md$/.exec(name))?.[1];
+  return (id && loadUsage(p, id)?.home) || '';
+}
+
+function claimForSession(input: HookInput, env: NodeJS.ProcessEnv, now: number, pid: number): HookOutcome | undefined {
   const cwd = str(input.cwd);
   if (!cwd) return undefined;
   const source = str(input.source) ?? 'startup';
   if (source !== 'startup' && source !== 'clear') return undefined;
   const p = places(cwd, env);
   gc(p, now);
-  const mine = path.join(p.owners, String(ownerPid()));
+  const mine = path.join(p.owners, String(pid));
   let owned: string | undefined;
   try {
     owned = readFileSync(mine, 'utf8').trim();
@@ -419,14 +485,15 @@ export function restoreHandoff(input: HookInput, env: NodeJS.ProcessEnv = proces
   if (source === 'clear') {
     const body = owned ? claim(owned) : undefined;
     if (owned && body !== undefined) return announce(owned, body);
-    return claimCleared(p, now);
+    return claimCleared(p, now, pid);
   }
   if (!existsSync(p.handoffs)) return undefined;
   const busy = liveOwned(p);
   const fresh = readdirSync(p.handoffs)
     .filter((n) => n.endsWith('.md'))
     .map((n) => path.join(p.handoffs, n))
-    .filter((f) => !busy.has(f))
+    // The folder is shared by every checkout of the repository: only one's own checkout's handoffs.
+    .filter((f) => !busy.has(f) && (p.own || homeOf(p, f) === p.home))
     .map((f) => ({ f, t: statSync(f).mtimeMs }))
     .filter((x) => now - x.t < CLAIM_WINDOW_MS)
     .sort((a, b) => b.t - a.t);

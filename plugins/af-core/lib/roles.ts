@@ -21,9 +21,12 @@ export const SCOUT_DISALLOWED = ['Edit', 'Write', 'NotebookEdit', 'Agent'] as co
 /**
  * Program line per role (ADR 0008 T12: tiers are config, not code): `worker` runs `worker.command`; `scout` runs the
  * same program with `--model <roles.scout.model>` (default `haiku`) and `--disallowedTools` for the edit and agent tools.
+ * With the account launcher installed (ADR 0009), a leading bare `claude` becomes the launcher's path: `hc run` looks a
+ * program up on the herdr server's PATH, which lacks the shell profile's launcher folder.
  */
-export function roleCommands(cfg: Pick<HarnessConfig, 'worker' | 'roles'>): Record<string, string> {
-  const base = cfg.worker.command.trim() || 'claude';
+export function roleCommands(cfg: Pick<HarnessConfig, 'worker' | 'roles'>, launcher?: string): Record<string, string> {
+  let base = cfg.worker.command.trim() || 'claude';
+  if (launcher && !/\s/.test(launcher) && /^claude(\s|$)/.test(base)) base = launcher + base.slice('claude'.length);
   const model = MODEL.test(cfg.roles.scout.model) ? cfg.roles.scout.model : 'haiku';
   return { worker: base, scout: `${base} --model ${model} --disallowedTools ${SCOUT_DISALLOWED.join(' ')}` };
 }

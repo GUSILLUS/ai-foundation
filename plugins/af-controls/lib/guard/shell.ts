@@ -5,6 +5,7 @@
  * 1. Heredoc bodies are dropped — they are text, not commands.
  * 2. The command is split into segments on `;`, `|`, `&`, `&&`, `||`, newlines, `(`, `)`, `$(`
  *    and backticks outside quotes. Inside single quotes nothing is special; a backslash escapes outside them.
+ *    A redirection operator starts a new word (`cat<f` is `cat` `<f`).
  * 3. Each segment is a list of words with quotes removed; leading shell keywords, variable assignments
  *    and wrappers (`sudo`, `env`, `timeout`, …) are dropped, so the first word is the program.
  */
@@ -33,6 +34,9 @@ export function stripHeredocs(cmd: string): string {
   }
   return out.join('\n');
 }
+
+/** A word an operator may continue: empty, a descriptor (`2>`), `&>` or the operator itself (`>>`). */
+const REDIRECT_PREFIX = /^(\d*|&)[<>]*&?$/;
 
 /** Words of each segment, quotes removed. */
 export function splitSegments(cmd: string): string[][] {
@@ -101,6 +105,7 @@ export function splitSegments(cmd: string): string[][] {
     if (c === ';' || c === '|' || c === '&' || c === '\n' || c === '(' || c === ')' || c === '`') {
       // `2>&1`, `&>` are redirections, not separators
       if (c === '&' && (cmd[i - 1] === '>' || cmd[i + 1] === '>')) {
+        if (cmd[i - 1] !== '>' && !REDIRECT_PREFIX.test(word)) endWord();
         word += c;
         inWord = true;
         i++;
@@ -121,6 +126,7 @@ export function splitSegments(cmd: string): string[][] {
       i = nl < 0 ? cmd.length : nl;
       continue;
     }
+    if ((c === '<' || c === '>') && !REDIRECT_PREFIX.test(word)) endWord();
     word += c;
     inWord = true;
     i++;
@@ -232,13 +238,19 @@ const GREP_PROGRAMS: Record<string, GrepSpec> = {
 };
 const GIT_VALUE_FLAGS = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace']);
 
+/** The git subcommand and where its arguments start, global options skipped. */
+function gitCommand(words: string[]): { sub: string | undefined; from: number } {
+  let i = 1;
+  while (i < words.length && words[i]!.startsWith('-')) i += GIT_VALUE_FLAGS.has(words[i]!) ? 2 : 1;
+  return { sub: words[i], from: i + 1 };
+}
+
 /** The grep-family program of a command and its arguments: `grep`, `egrep`, `fgrep`, `rg`, `ag`, `git [opts] grep`. */
 function grepArgs(words: string[]): { prog: string; args: string[] } | undefined {
   const prog = programName(words[0]);
   if (prog !== 'git') return GREP_PROGRAMS[prog] ? { prog, args: words.slice(1) } : undefined;
-  let i = 1;
-  while (i < words.length && words[i]!.startsWith('-')) i += GIT_VALUE_FLAGS.has(words[i]!) ? 2 : 1;
-  return words[i] === 'grep' ? { prog: 'git grep', args: words.slice(i + 1) } : undefined;
+  const { sub, from } = gitCommand(words);
+  return sub === 'grep' ? { prog: 'git grep', args: words.slice(from) } : undefined;
 }
 
 const REDIRECT = /^\d*[<>]+&?/;
@@ -305,16 +317,103 @@ function grepPathCandidates(prog: string, args: string[]): string[] {
   return out;
 }
 
+/** A git pathspec that takes files out of the command: `:!x`, `:^x`, `:(exclude)x`. */
+const GIT_EXCLUDE = /^:(!|\^|\((?:[^)]*,)?exclude[,)])/;
+/** git subcommands whose `-S`, `-G` and `--grep` take a search pattern. */
+const GIT_HISTORY = new Set(['log', 'diff', 'show', 'rev-list', 'whatchanged']);
+const GIT_HISTORY_PATTERNS = new Set(['-S', '-G', '--grep']);
+/** Options whose value names files to leave out. */
+const EXCLUDE_FLAGS: Record<string, string> = { fd: '-E', tree: '-I' };
+
+/** Arguments of a command without the ones that are patterns or exclusions rather than files. */
+function withoutNonFiles(words: string[]): string[] {
+  const prog = programName(words[0]);
+  if (prog === 'git') {
+    const history = GIT_HISTORY.has(gitCommand(words).sub ?? '');
+    const out: string[] = [];
+    let options = history;
+    for (let i = 0; i < words.length; i++) {
+      const w = words[i]!;
+      if (w === '--') options = false;
+      if (options && GIT_HISTORY_PATTERNS.has(w)) i++;
+      else if (!(options && w.startsWith('--grep=')) && !GIT_EXCLUDE.test(w)) out.push(w);
+    }
+    return out;
+  }
+  if (prog === 'gh') {
+    // `-q` is `--jq` only where gh prints JSON
+    const jq = words[1] === 'api' || words.some((w) => w === '--json' || w.startsWith('--json='));
+    return words.filter((w, i) => !w.startsWith('--jq=') && words[i - 1] !== '--jq' && !(jq && words[i - 1] === '-q'));
+  }
+  if (prog === 'zip') {
+    // the list after `-x` runs to the next option or `@`
+    let excluding = false;
+    return words.filter((w) => {
+      if (w === '-x' || w === '--exclude') excluding = true;
+      else if (w === '@' || w.startsWith('-')) excluding = false;
+      else return !excluding;
+      return true;
+    });
+  }
+  const flag = EXCLUDE_FLAGS[prog];
+  if (!flag) return words;
+  // after `fd -x` / `-X` the options belong to the command it runs
+  const exec = prog === 'fd' ? words.findIndex((w) => /^(-[A-Za-z]*[xX]|--exec)/.test(w)) : -1;
+  return words.filter((w, i) => words[i - 1] !== flag || (exec >= 0 && i > exec));
+}
+
+/** Programs that use their arguments as text or look only at a file's name and metadata, never its content. */
+const NAME_ONLY = new Set(['echo', 'printf', 'test', '[', '[[', 'ls', 'stat']);
+/** Ways a name or an output reaches another command: a pipe, `$(…)`, backticks, process substitution, `$_`. */
+const FEEDS = /(?<![|>])\|(?!\|)|\$\(|`|[<>]\(|\$\{?_\b/;
+
+/** Whether the arguments of `words`, one command of the Bash call `script`, are only names to it and to the rest of the call. */
+export function onlyNames(words: string[], script: string): boolean {
+  if (FEEDS.test(script)) return false;
+  const prog = programName(words[0]);
+  if (prog === 'git') return gitCommand(words).sub === 'check-ignore';
+  return NAME_ONLY.has(prog) && !(prog === 'printf' && words.some((w) => w.startsWith('-v')));
+}
+
+/** The operator a redirection word starts with. */
+export const REDIRECT_OPERATOR = /^(\d*|&)[<>]+[&|]?/;
+
+/** The words of a command without its redirections, and the files those redirections name. */
+export function splitRedirects(words: string[]): { plain: string[]; targets: string[] } {
+  const plain: string[] = [];
+  const targets: string[] = [];
+  for (let i = 0; i < words.length; i++) {
+    // a later `<` or `>` can only come from quotes (`'<br>'`): that word is text, not a redirection
+    const w = words[i]!;
+    const op = REDIRECT_OPERATOR.exec(w)?.[0];
+    if (!op || /[<>]/.test(w.slice(op.length))) {
+      plain.push(words[i]!);
+      continue;
+    }
+    const target = words[i]!.slice(op.length) || words[++i];
+    if (target && !(op.endsWith('&') && /^(\d+|-)$/.test(target))) targets.push(target); // `2>&1` names no file
+  }
+  return { plain, targets };
+}
+
 /**
  * Words of a command that may name files: flags dropped, `key=value` split into its value,
  * `jq`'s filter dropped (its `-f <file>` kept), values of pattern flags dropped, redirection marks removed.
+ * History search patterns, `gh --jq` expressions and exclusions are not files.
  */
 export function pathCandidates(words: string[]): string[] {
   const out: string[] = [];
   const prog = programName(words[0]);
   const grep = grepArgs(words);
-  if (grep) return grepPathCandidates(grep.prog, grep.args);
+  if (grep) {
+    const files = grepPathCandidates(grep.prog, grep.args);
+    return grep.prog === 'git grep' ? files.filter((f) => !GIT_EXCLUDE.test(f)) : files;
+  }
+  // redirections are set aside first, so no option or exclusion list can swallow their files
+  const { plain, targets } = splitRedirects(words);
+  words = withoutNonFiles(plain);
   let jqFilterSeen = false;
+  const end = words.indexOf('--');
   for (let i = 1; i < words.length; i++) {
     let w = words[i]!;
     const flagEq = /^(--?[A-Za-z][\w-]*)=(.*)$/.exec(w);
@@ -324,7 +423,15 @@ export function pathCandidates(words: string[]): string[] {
     } else if (PATTERN_FLAGS.has(w)) {
       i++;
       continue;
-    } else if (w.startsWith('-') && !/^\d*[<>]/.test(w)) {
+    } else if (prog === 'jq' && (end < 0 || i < end) && (w === '--arg' || w === '--argjson' || w === '--indent')) {
+      i += w === '--indent' ? 1 : 2; // a variable name and its value, or a number
+      continue;
+    } else if (prog === 'jq' && (end < 0 || i < end) && (w === '--rawfile' || w === '--slurpfile')) {
+      const file = words[i + 2];
+      if (file) out.push(file);
+      i += 2;
+      continue;
+    } else if (w.startsWith('-')) {
       if (prog === 'jq' && (w === '-f' || w === '--from-file')) {
         jqFilterSeen = true; // the next word is a file: keep it
       }
@@ -334,11 +441,11 @@ export function pathCandidates(words: string[]): string[] {
       jqFilterSeen = true; // the first positional word is the filter
       continue;
     }
-    w = w.replace(/^\d*[<>]+&?/, '');
     const eq = ASSIGNMENT.exec(w);
     if (eq) w = w.slice(eq[0].length);
     if (w) out.push(w);
   }
+  out.push(...targets);
   return out;
 }
 

@@ -64,7 +64,7 @@ Read only when the task needs it:
 
 - `docs/vision.md` — what and why: directions, goals, scope, comparison with a friend's materials (roadmap, plugin, multi-session harness)
 - `docs/tech-start.md` — decisions before the first line of code, environment, checks, stage readiness criteria, comparison with the docs
-- `docs/decisions/` — individual decisions with the "why"; a new decision — a new file (0001 — Claude Code facts, 0002 — metrics baseline, 0003 — code review, 0004 — project context and knowledge base, 0005 — third-party plugins after the first audit, 0006 — Stage 3 direction, 0007 — harness gaps: sensors, boundaries, steering loop, 0008 — takeaways from a multi-session harness: workers, guard, handoff, friction)
+- `docs/decisions/` — individual decisions with the "why"; a new decision — a new file (0001 — Claude Code facts, 0002 — metrics baseline, 0003 — code review, 0004 — project context and knowledge base, 0005 — third-party plugins after the first audit, 0006 — Stage 3 direction, 0007 — harness gaps: sensors, boundaries, steering loop, 0008 — takeaways from a multi-session harness: workers, guard, handoff, friction, 0009 — Claude account by folder: launcher, token guard)
 - `docs/install-check.md` — checking installation from the marketplace
 - `docs/setup-wsl-herdr.md` — machine setup: WSL2 and herdr (ADR 0008, T15, T16), with a results table
 - `docs/stage-3-plan.md` — Stage 3 order, deliverables and implementation contracts (hook runtime, friction log, drift, guard, lead and workers on herdr, cleanup, handoff)

@@ -1,20 +1,22 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, test } from 'node:test';
-import { housekeeping, leadContext, leadPaths, renderLeadRules, sessionRole, type Housekeeping, type Role } from '../lib/lead.ts';
+import { housekeeping, leadContext, leadPaths, renderLeadRules, researchContext, sessionRole, unknownRoleContext, type Housekeeping, type Role } from '../lib/lead.ts';
 import { buildSessionContext, SESSION_START_LIMIT } from '../lib/session-context.ts';
 import { runTool } from '../lib/shared/hook-runtime.ts';
 import type { Run } from '../lib/worker.ts';
 
 // Synthetic repositories, terminals and paths only.
 const RULES_FILE = path.join(import.meta.dirname, '..', 'context', 'lead-rules.md');
+const RESEARCH_FILE = path.join(import.meta.dirname, '..', 'context', 'research-lead-rules.md');
 
 let base: string;
 beforeEach(() => {
-  base = mkdtempSync(path.join(tmpdir(), 'af-lead-'));
+  // The canonical path, as git prints it: on Windows the temp folder can be an 8.3 short path, which only `.native` expands.
+  base = realpathSync.native(mkdtempSync(path.join(tmpdir(), 'af-lead-')));
 });
 afterEach(() => rmSync(base, { recursive: true, force: true }));
 
@@ -82,10 +84,12 @@ describe('sessionRole', () => {
     assert.equal(sessionRole(r.root, 't2', fakeHc([{ address: 't2', parent: 't1' }]).run).kind, 'worker');
     assert.equal(sessionRole(r.root, 't2', fakeHc([{ address: 't2', labels: { 'harness.role': 'worker' } }]).run).kind, 'worker');
   });
-  test('not a repository → none; herdr silent → unknown', () => {
+  test('not a repository → research lead; herdr silent → unknown', () => {
     const dir = path.join(base, 'plain');
     mkdirSync(dir);
-    assert.equal(sessionRole(dir, 't1', fakeHc([{ address: 't1' }]).run).kind, 'none');
+    assert.deepEqual(sessionRole(dir, 't1', fakeHc([{ address: 't1' }]).run), { kind: 'research-lead', terminal: 't1' });
+    assert.equal(sessionRole(dir, 't2', fakeHc([{ address: 't2', parent: 't1' }]).run).kind, 'worker');
+    assert.equal(sessionRole(dir, undefined, fakeHc([]).run).kind, 'none');
     const r = repo();
     assert.equal(sessionRole(r.root, 't1', fakeHc([], { down: true }).run).kind, 'unknown');
     assert.equal(sessionRole(r.root, 't9', fakeHc([{ address: 't1' }]).run).kind, 'unknown');
@@ -107,6 +111,14 @@ describe('housekeeping', () => {
     const hk = housekeeping(r.porcelain(), r.wtDir, fakeHc([]).run);
     assert.deepEqual(hk.dirty, [{ worktree: dirty, branch: 'fix/a', changed: 2 }]);
     assert.deepEqual(hk.skipped, []);
+  });
+  test('a worktree path is reported in the native form, whatever form git printed', () => {
+    const r = repo();
+    const dirty = path.join(r.wtDir, 'shop', 'fix-a');
+    git(r.root, 'worktree', 'add', '-q', '-b', 'fix/a', dirty);
+    writeFileSync(path.join(dirty, 'x.ts'), 'x\n');
+    const printed = r.porcelain().replace(/^(worktree .*fix-a)$/m, '$1/./');
+    assert.deepEqual(housekeeping(printed, r.wtDir, fakeHc([]).run).dirty, [{ worktree: dirty, branch: 'fix/a', changed: 1 }]);
   });
   test('removes finished harness terminals only; hand-opened, live and remote ones stay', () => {
     const r = repo();
@@ -155,12 +167,13 @@ describe('lead context', () => {
     assert.match(rule1, /hc wait --children any/);
     assert.match(rule1, /verify its `path:line`/);
     assert.match(rule1, /a change — a worker/);
+    assert.match(rule1, /one scout per question/);
     assert.ok(readFileSync(RULES_FILE, 'utf8').length <= 2_000, 'lead rules budget');
   });
   test('a registered project keeps its lead folder in the project data folder', () => {
     const data = path.join(base, 'data');
     mkdirSync(data, { recursive: true });
-    writeFileSync(path.join(data, 'projects.json'), JSON.stringify({ version: 1, projects: [{ client: 'acme', project: 'shop', paths: ['/r/shop'] }] }));
+    writeFileSync(path.join(data, 'projects.json'), JSON.stringify({ version: 1, projects: [{ client: 'acme', project: 'shop', paths: [path.resolve('/r/shop')] }] }));
     assert.equal(leadPaths('/r/shop', '/w.ts', { AF_DATA_DIR: data }).ledger, path.join(data, 'projects', 'acme', 'shop', 'lead', 'ledger.md'));
   });
   test('housekeeping lines and the takeover note appear only when there is something', () => {
@@ -192,5 +205,68 @@ describe('lead context', () => {
     assert.ok(text.indexOf('LEAD') < text.indexOf('# Project acme/shop'));
     assert.ok(text.includes(lead.trim()), 'lead section is never cut');
     assert.match(text, /Knowledge base:/);
+  });
+});
+
+describe('research lead context (outside git)', () => {
+  const template = readFileSync(RESEARCH_FILE, 'utf8');
+  const text = researchContext(template, { kind: 'research-lead', terminal: 't7' }, '/plug/scripts/worker.ts');
+
+  test('names a runnable scout command and the terminal; no placeholder is left', () => {
+    assert.doesNotMatch(text, /\{\{/);
+    assert.match(text, /node \/plug\/scripts\/worker\.ts scout --name <name> --task "<question>"/);
+    assert.match(text, /Lead terminal: t7/);
+  });
+  test('independent questions go to parallel scouts, plans from other skills too; small lookups stay', () => {
+    assert.match(text, /in parallel/);
+    assert.match(text, /hc wait --children any/);
+    assert.match(text, /[Vv]erify/);
+    assert.match(text, /plan from another skill/);
+    assert.match(text, /~3 reads/);
+    assert.match(text, /lead session in that repository/);
+  });
+  test('no ledger, brief, worktree or merge rules; well under the git lead rules', () => {
+    assert.doesNotMatch(text, /ledger|brief|worktree|merge/i);
+    assert.ok(template.length <= readFileSync(RULES_FILE, 'utf8').length * 0.7, `${template.length}`);
+  });
+  test('herdr silent at start: a conditional note still names the scout command', () => {
+    const note = unknownRoleContext('t7', '/plug/scripts/worker.ts');
+    assert.match(note, /hc get t7 --json/);
+    assert.match(note, /node \/plug\/scripts\/worker\.ts scout --name <name> --task "<question>"/);
+    assert.match(note, /worker/);
+    assert.ok(note.length < 600);
+  });
+});
+
+describe('session-start hook title', () => {
+  test('a lead in herdr gets sessionTitle; hc down → no title and exit 0', () => {
+    const r = repo();
+    const bin = path.join(base, 'bin');
+    mkdirSync(bin);
+    // A fake `hc` that both Linux and Windows can start: a copy of node named `hc`, answered by a preload (Windows
+    // runs no shell script, and execFile finds only an `.exe`).
+    copyFileSync(process.execPath, path.join(bin, process.platform === 'win32' ? 'hc.exe' : 'hc'));
+    const preload = path.join(base, 'fake-hc.cjs');
+    writeFileSync(
+      preload,
+      `if (require('node:path').basename(process.execPath, '.exe') === 'hc') {\n  require('node:fs').writeSync(1, '{"address":"t5","parent":null,"labels":{},"state":"live"}');\n  process.exit(0);\n}\n`,
+    );
+    const hook = path.join(import.meta.dirname, '..', 'hooks', 'session-start.ts');
+    const go = (env: NodeJS.ProcessEnv, cwd = r.root) =>
+      spawnSync(process.execPath, [hook], { input: JSON.stringify({ hook_event_name: 'SessionStart', source: 'startup', cwd, session_id: 's' }), encoding: 'utf8', env });
+    const env = { PATH: `${bin}${path.delimiter}${process.env.PATH}`, NODE_OPTIONS: `--require "${preload.replaceAll('\\', '/')}"`, HOME: base, USERPROFILE: base, HC_TERMINAL_ID: 't5', AF_DATA_DIR: path.join(base, 'data') };
+    const ok = go(env);
+    assert.equal(ok.status, 0);
+    assert.equal(JSON.parse(ok.stdout).hookSpecificOutput.sessionTitle, 'lead t5');
+    const plain = path.join(base, 'plain');
+    mkdirSync(plain);
+    const research = JSON.parse(go(env, plain).stdout).hookSpecificOutput;
+    assert.equal(research.sessionTitle, 'lead t5');
+    assert.match(research.additionalContext, /Research lead rules[\s\S]*Lead terminal: t5/);
+    assert.doesNotMatch(research.additionalContext, /# Lead rules/);
+    const down = go({ ...env, PATH: '/nonexistent' });
+    assert.match(down.stdout, /worker\.ts scout/);
+    assert.equal(down.status, 0);
+    assert.equal(down.stdout.includes('sessionTitle'), false);
   });
 });

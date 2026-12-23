@@ -5,7 +5,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { formatFinding, formatFindings, type Finding } from '../lib/shared/finding.ts';
-import { choosePasses, findResidue, levelOf, newSourceFiles, parseDiff, planDiff } from '../lib/shared/review-diff.ts';
+import { choosePasses, findResidue, isConsoleProgram, levelOf, newSourceFiles, parseDiff, planDiff, printingFiles } from '../lib/shared/review-diff.ts';
+import { fileContent } from '../lib/shared/review-git.ts';
 import { buildPlan, formatPlan } from '../lib/review/plan.ts';
 
 /** A minimal `git diff` for one file. `added`/`removed` are line texts; status picks the header. */
@@ -85,6 +86,43 @@ describe('levelOf (ADR 0003 §2)', () => {
       assert.ok(r.reasons.includes(reason), JSON.stringify(r.reasons));
     });
   }
+  const markers = [
+    'res.cookie(name, id);', 'const token = next();', 'if (expiresAt < now) return;', 'const ttl = 60;', 'const x = { maxAge: DAY };',
+    'req.session.userId = id;', 'logIn(account);', 'function logout() {}', 'check(password);', 'const k = SESSION_SECRET;',
+    'const v = sign(id);', 'if (!verified) return;', 'csrfCheck(req);', 'const o = { httpOnly: true };', "const o = { sameSite: 'lax' };",
+    'if (!isAuthenticated(req)) return;', 'req.session.regenerate(done);', 'await store.destroy(id);',
+    'signin(account);', 'signup(a);', 'signout();', "hasPermission('admin')", 'const p = permissions;', 'bearer = h.credentials;',
+    'const c = credential;', 'rbac.check(x);', 'if (!acl.allows(x)) return;',
+  ];
+  for (const line of markers) {
+    test(`a session file changing \`${line}\` is level 3 auth`, () => {
+      const r = level(diff('src/lib/session.ts', [line]));
+      assert.equal(r.level, 3, JSON.stringify(r));
+      assert.deepEqual(r.reasons, ['auth and access']);
+    });
+  }
+  for (const p of ['src/sessions/store.ts', 'app/controllers/sessions_controller.rb', 'hooks/session-start.ts']) {
+    test(`${p} with a removed auth line is level 3`, () => {
+      assert.equal(level(diff(p, ['  return next();'], ['  requireUser(req);'])).level, 3);
+    });
+  }
+  test('a renamed session file with an auth line is level 3', () => {
+    const r = level('diff --git a/src/session.ts b/src/state.ts\nrename from src/session.ts\nrename to src/state.ts\n@@ -1 +1 @@\n-const ttl = 1;\n+const ttl = 2;\n');
+    assert.equal(r.level, 3, JSON.stringify(r));
+  });
+  test('session files without an auth marker are rated by their change', () => {
+    for (const p of ['lib/review/session.ts', 'hooks/session-end.ts', 'src/sessions/store.ts']) {
+      const r = level(diff(p, ['  const rounds = cycleRounds(record, head);'], ['  const rounds = record.rounds;']));
+      assert.deepEqual([r.level, r.reasons], [2, ['behavior change']], p);
+    }
+  });
+  test('a word that only contains a marker does not count', () => {
+    const line = 'const designer = assign(design, author, signal, tokenizer, userland, cattle, authority);';
+    assert.equal(level(diff('src/session.ts', [line])).level, 2);
+  });
+  test('an auth marker alone does not raise a file not named after sessions', () => {
+    assert.equal(level(diff('src/list.ts', ['const user = users[0];'])).level, 2);
+  });
   test('a test file inside an auth folder is level 1, not 3', () => {
     assert.equal(level(diff('src/auth/login.test.ts', ["test('ok', () => expect(1).toBe(1));"])).level, 1);
   });
@@ -103,7 +141,8 @@ describe('levelOf (ADR 0003 §2)', () => {
 });
 
 describe('findResidue (G4)', () => {
-  const rules = (d: string, unref: string[] = []) => findResidue(parseDiff(d), unref).map((f) => `${f.rule}@${f.where}`);
+  const rules = (d: string, unref: string[] = [], programs: string[] = []) =>
+    findResidue(parseDiff(d), unref, programs).map((f) => `${f.rule}@${f.where}`);
   test('debug output, debugger, focused test, conflict marker', () => {
     assert.deepEqual(rules(diff('src/a.ts', ['const a = 1;', "console.log('here', a);", 'debugger;'])), ['debug-print@src/a.ts:2', 'debugger@src/a.ts:3']);
     assert.deepEqual(rules(diff('src/a.py', ['print(x)'])), ['debug-print@src/a.py:1']);
@@ -113,6 +152,96 @@ describe('findResidue (G4)', () => {
   test('console output in scripts and tests is not residue', () => {
     assert.deepEqual(rules(diff('scripts/report.ts', ["console.log('done');"])), []);
     assert.deepEqual(rules(diff('src/a.test.ts', ["console.log('x');"])), []);
+  });
+  test('console output in a command-line program is not residue; the same line in a module is', () => {
+    const d = [diff('src/report.py', ['print(x)']), diff('src/module.py', ['print(x)'])].join('\n');
+    assert.deepEqual(rules(d, [], ['src/report.py']), ['debug-print@src/module.py:1']);
+    // only console output is excused
+    assert.deepEqual(rules(diff('src/report.py', ['print(x)', 'breakpoint()']), [], ['src/report.py']), ['debugger@src/report.py:2']);
+  });
+  test('printingFiles: only files whose print would be reported need their content read', () => {
+    const d = [
+      diff('src/a.ts', ["console.log('x');"]),
+      diff('src/b.ts', ['const b = 1;']),
+      diff('src/c.py', ['print(c)']),
+      diff('scripts/d.ts', ["console.log('x');"]),
+      diff('src/e.test.ts', ["console.log('x');"]),
+      diff('docs/f.md', ["console.log('x');"]),
+    ].join('\n');
+    assert.deepEqual(printingFiles(parseDiff(d)), ['src/a.ts', 'src/c.py']);
+  });
+  test('isConsoleProgram decides from the content', () => {
+    const yes: [string, string][] = [
+      ['a.py', "def main():\n    pass\n\nif __name__ == '__main__':\n    main()\n"],
+      ['a.py', 'if __name__ == "__main__":\r\n    main()\r\n'],
+      ['a.py', 'import argparse\n'],
+      ['a.py', 'import os, argparse\n'],
+      ['a.py', 'from click import command\n'],
+      ['a.py', 'import typer\n'],
+      ['a.py', '#!/usr/bin/env python3\n'],
+      ['a.ts', '#!/usr/bin/env node\nrun();\n'],
+      ['a.js', 'if (require.main === module) run();\n'],
+    ];
+    for (const [p, text] of yes) assert.equal(isConsoleProgram(p, text), true, text);
+    const no: [string, string][] = [
+      ['a.py', 'def f(x):\n    return x\n'],
+      ['a.py', "# if __name__ == '__main__':\n"],
+      ['a.py', 'import clicker\nfrom .argparse_utils import x\n'],
+      ['a.py', 'button.click()\n'],
+      ['a.ts', 'export const a = 1;\n#!/usr/bin/env node\n'],
+      ['a.ts', '// not require.main === module\n'],
+      ['a.ts', 'import argparse from "x";\n'],
+      ['a.py', ''],
+    ];
+    for (const [p, text] of no) assert.equal(isConsoleProgram(p, text), false, text);
+  });
+  test('several prints in one file are one finding with the first line and the count', () => {
+    const found = findResidue(parseDiff(diff('src/a.ts', ['console.log(1);', 'const a = 1;', 'console.debug(a);', 'console.log(2);'])));
+    assert.deepEqual(found.map((f) => `${f.rule}@${f.where}`), ['debug-print@src/a.ts:1']);
+    assert.match(found[0]?.actual ?? '', /3 lines/);
+    assert.deepEqual(rules([diff('src/a.py', ['print(1)', 'print(2)']), diff('src/b.py', ['print(1)'])].join('\n')), ['debug-print@src/a.py:1', 'debug-print@src/b.py:1']);
+  });
+  test('code inside a string literal is not residue', () => {
+    const quoted = [
+      `assert.deepEqual(rules(diff('a.test.ts', ["it.only('x', () => {});"])), []);`,
+      "const s = 'it.only(1)';",
+      "const s = 'it\\'s it.only(1)';",
+      'const s = `it.only(${n}, fn)`;',
+      'const s = `${a ? `describe.only(` : "fit("}`;',
+    ];
+    for (const l of quoted) assert.deepEqual(rules(diff('src/a.test.ts', [l])), [], l);
+    assert.deepEqual(rules(diff('src/a.ts', ["const hint = 'use console.log(x) here';", 'const s = "var_dump(x)";'])), []);
+    assert.deepEqual(rules(diff('src/a.py', ["HINT = 'call pdb.set_trace() here'", 'DOC = f"""pdb.set_trace()"""'])), []);
+  });
+  test('real code next to string literals is still residue', () => {
+    const real = [
+      "it.only('x', () => {});",
+      `it.only('says "it\\'s fine"', () => {});`,
+      'describe.only(`a ${b} c`, () => {});',
+      "const a = 'x'; it.only('y', fn);",
+      "/* don't */ it.only('y', fn);",
+      "it.only('unterminated",
+      "const q = /'/; it.only('y', fn);",
+      'const s = `${it.only("x", fn)}`;',
+    ];
+    for (const l of real) assert.deepEqual(rules(diff('src/a.test.ts', [l])), ['focused-test@src/a.test.ts:1'], l);
+    const prints = [
+      `if (/['"]/.test(s)) console.log('bad', s);`,
+      "<p>don't {console.log('x')}</p>",
+      'const s = `${console.log("x")}`;',
+      "// console.log('x');",
+      "const u = 'https://x'; console.log('y');",
+      "const r = a / b; const t = '/'; console.log('y');",
+    ];
+    for (const l of prints) assert.deepEqual(rules(diff('src/a.ts', [l])), ['debug-print@src/a.ts:1'], l);
+    assert.deepEqual(rules(diff('src/a.py', ["x = 'a'; pdb.set_trace()"])), ['debugger@src/a.py:1']);
+  });
+  test('unclosed nested templates and minified lines stay fast', () => {
+    const t0 = performance.now();
+    assert.deepEqual(rules(diff('src/a.ts', [`${'`${'.repeat(22)} console.log(1)`])), ['debug-print@src/a.ts:1']);
+    assert.deepEqual(rules(diff('src/a.ts', [`${"f('a');".repeat(100_000)}console.log(1);`])), ['debug-print@src/a.ts:1']);
+    const ms = performance.now() - t0;
+    assert.ok(ms < 1000, `${ms} ms`);
   });
   test('TODO needs a ticket', () => {
     assert.deepEqual(rules(diff('src/a.ts', ['// TODO: handle errors'])), ['todo-without-ticket@src/a.ts:1']);
@@ -139,6 +268,19 @@ describe('findResidue (G4)', () => {
       diff('docs/a.md', ['x'], [], 'added'),
     ].join('\n');
     assert.deepEqual(newSourceFiles(parseDiff(d)), ['src/util.ts']);
+  });
+  test('newSourceFiles skips migrations, which their framework loads by folder', () => {
+    const paths = [
+      'shop/migrations/0002_add_total.py', // Django
+      'db/migrate/20260101000000_add_total.rb', // Rails
+      'alembic/versions/1a2b_add_total.py', // Alembic
+      'migrations/20260101-add-total.js',
+      'shop/versions/total.py', // `versions/` alone is an ordinary folder
+      'shop/migrations_helper.py',
+      'src/total.py',
+    ];
+    const d = paths.map((p) => diff(p, ['x'], [], 'added')).join('\n');
+    assert.deepEqual(newSourceFiles(parseDiff(d)), ['shop/versions/total.py', 'shop/migrations_helper.py', 'src/total.py']);
   });
 });
 
@@ -206,8 +348,44 @@ describe('buildPlan on a real repository', () => {
     assert.match(formatPlan(r.plan).join('\n'), /code: runs — level 2/);
   });
 
-  test('--base on a branch; nothing to review', () => {
+  test('a print added to an existing command-line program is judged by the whole reviewed file', () => {
+    const program = (body: string) => `def main():\n${body}\n\n${'# filler\n'.repeat(10)}if __name__ == '__main__':\n    main()\n`;
+    const residueOf = (r: ReturnType<typeof buildPlan>) => (r.ok ? r.plan.residue.map((f) => `${f.rule}@${f.where}`) : [r.error]);
+    const write = (name: string, text: string) => writeFileSync(path.join(root, 'src', name), text);
+    write('prog.py', program('    pass'));
+    write('module.py', 'def f():\n    pass\n');
+    git('add', '.');
     git('commit', '-q', '-m', 'second');
+    write('prog.py', program('    print(1)'));
+    write('module.py', 'def f():\n    print(1)\n');
+    git('add', '.');
+    assert.deepEqual(residueOf(buildPlan(root)), ['debug-print@src/module.py:2']);
+    // the staged content counts, not the file on disk
+    write('prog.py', 'def main():\n    print(1)\n');
+    write('module.py', program('    print(1)'));
+    assert.deepEqual(residueOf(buildPlan(root)), ['debug-print@src/module.py:2']);
+    // --base reviews the working tree, so there the file on disk counts
+    assert.deepEqual(residueOf(buildPlan(root, { base: 'HEAD' })), ['debug-print@src/prog.py:2']);
+    git('checkout', '-q', 'HEAD', '--', 'src');
+  });
+
+  test('content that cannot be read: the print is reported as before', () => {
+    // git quotes this name in the diff, so the path parsed from it names no file
+    writeFileSync(path.join(root, 'src', 'é.py'), "print(1)\nif __name__ == '__main__':\n    pass\n");
+    git('add', '.');
+    const r = buildPlan(root);
+    assert.ok(r.ok && r.plan.residue.some((f) => f.rule === 'debug-print'));
+    git('reset', '-q');
+    rmSync(path.join(root, 'src', 'é.py'));
+  });
+
+  test('fileContent: unreadable content is undefined, not a throw', () => {
+    assert.equal(fileContent(root, { kind: 'staged' }, 'src/none.py'), undefined);
+    assert.equal(fileContent(root, { kind: 'base', ref: 'HEAD' }, 'src/none.py'), undefined);
+    assert.equal(fileContent(path.join(root, 'nowhere'), { kind: 'staged' }, 'src/a.ts'), undefined);
+  });
+
+  test('--base on a branch; nothing to review', () => {
     git('checkout', '-q', '-b', 'feat');
     const r = buildPlan(root, { base: 'main' });
     assert.ok(r.ok);

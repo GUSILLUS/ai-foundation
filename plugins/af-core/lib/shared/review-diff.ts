@@ -186,7 +186,7 @@ const PATH_SIGNALS: Signal[] = [
   {
     reason: 'auth and access',
     test: (p) =>
-      segs(p).some((s) => /^(auth|authn|authz|authentication|authorization|login|logout|signin|signup|sessions?|permissions?|rbac|acl|oauth2?|sso|saml|jwt|passwords?|crypto|security|guards?|policies)([._-]|$)/.test(s)),
+      segs(p).some((s) => /^(auth|authn|authz|authentication|authorization|login|logout|signin|signup|permissions?|rbac|acl|oauth2?|sso|saml|jwt|passwords?|crypto|security|guards?|policies)([._-]|$)/.test(s)),
   },
   {
     reason: 'money',
@@ -201,6 +201,16 @@ const CONTENT_SIGNALS: { reason: string; re: RegExp }[] = [
   { reason: 'auth and access', re: /\b(jwt|bcrypt|argon2|scrypt|hmac|createHash|createCipher|verifyToken|setCookie|cookie\s*\(|csrf|cors\s*\(|helmet\s*\()/i },
 ];
 
+/** `session` in a name is as often bookkeeping as sign-in: such a file is auth only if a changed line says so. */
+const SESSION_NAME = /^sessions?([._-]|$)/;
+const AUTH_WORD = /^(cookies?|tokens?|expir[a-z]*|ttl|maxage|users?|login|logout|signin|signup|signout|permissions?|rbac|acl|credentials?|passwords?|secrets?|sign|signed|signing|signature|verify|verified|verification|csrf|httponly|samesite|o?auth|authn|authz|authenticat[a-z]*|unauthenticated|authori[sz][a-z]*|unauthori[sz]ed|regenerat[a-z]*|destroy(s|ed)?)$/;
+
+/** Whole words, so `design` or `author` is no marker; camelCase and snake_case are split, neighbours joined for `maxAge`, `logIn`. */
+function hasAuthWord(line: string): boolean {
+  const words = line.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').toLowerCase().split(/[^a-z]+/);
+  return words.some((w, i) => AUTH_WORD.test(w) || AUTH_WORD.test(w + (words[i + 1] ?? '')));
+}
+
 const COMMENT = /^\s*(\/\/|#(?!!)|\/\*|\*|\*\/|<!--|-->|--\s|;;|%|rem\s)/i;
 const LOGGING = /^\s*(console\.(log|debug|info|warn|error|trace)|logger\.\w+|log\.(debug|info|warn|warning|error)|logging\.\w+|print\(|println!?\(|fmt\.Print|System\.out\.print)/;
 const TEST_REMOVAL = /\b(it|test|describe|expect|assert\w*|should)\b\s*[.(]|@Test\b|def test_|func Test/;
@@ -214,6 +224,8 @@ export function levelOf(f: FileDiff): FileLevel {
 
   const test = isTest(f.path);
   if (!test) for (const s of PATH_SIGNALS) if (s.test(f.path) || (f.oldPath && s.test(f.oldPath))) reasons.push(s.reason);
+  const session = !test && [f.path, f.oldPath ?? ''].some((p) => segs(p).some((s) => SESSION_NAME.test(s)));
+  if (session && [...f.added, ...f.removed].some((l) => hasAuthWord(l.text))) reasons.push('auth and access');
   if (base(f.path) === 'package.json' && [...f.added, ...f.removed].some((l) => /"(dev|peer|optional)?dependencies"|^\s*"(@[\w.-]+\/)?[\w.-]+"\s*:\s*"(\^|~|>|<|=|\*|\d|workspace:|npm:|git|file:|https?:)/i.test(l.text) || /"(scripts|engines|overrides|resolutions)"/.test(l.text))) {
     reasons.push('dependencies');
   }
@@ -271,6 +283,82 @@ function isScript(p: string): boolean {
   return /(^|\/)(scripts?|bin|tools|cli)\//.test(l) || /(^|\/)cli\.[a-z]+$/.test(l);
 }
 
+/** Console output on an added line outside tests and scripts; `code` has its string literals blanked. */
+const isPrint = (code: string, py: boolean) => /\bconsole\.(log|debug|trace)\(/.test(code) || (py && /^\s*print\(/.test(code));
+
+const PY = /\.py$/i;
+const PY_CLI = /^if\s+__name__\s*==\s*['"]__main__['"]|^\s*(from\s+(argparse|click|typer)\b|import\s+([\w.]+(\s+as\s+\w+)?\s*,\s*)*(argparse|click|typer)\b)/m;
+const NODE_MAIN = /^(?!\s*(\/\/|\*|\/\*)).*\brequire\.main\s*===?\s*module\b/m;
+
+/** A file whose job is console output, judged by its whole content: a shebang, a main guard, or a Python argument-parser import. */
+export function isConsoleProgram(p: string, content: string): boolean {
+  if (/^\uFEFF?#!/.test(content)) return true;
+  return PY.test(p) ? PY_CLI.test(content) : NODE_MAIN.test(content);
+}
+
+/** Longer lines are minified or generated: read as they are. */
+const MAX_CODE_LINE = 5000;
+
+/**
+ * The line with the text inside its string literals removed (quotes stay), so a rule sees only code. One line at a time:
+ * a quote that does not close on the line is left as it is, so real code is never hidden by a guess.
+ * Code in `${…}` stays; comments and JS regex literals are copied, so a quote inside them opens nothing.
+ */
+function blankStrings(line: string, py: boolean): string {
+  if (line.length > MAX_CODE_LINE) return line;
+  /** Index after the closing `q` of a literal whose content starts at `i`, or -1; `keep` collects `${…}` code. */
+  const closing = (i: number, q: string, keep: string[]): number => {
+    while (i < line.length) {
+      if (line[i] === '\\') i += 2;
+      else if (line[i] === q) return i + 1;
+      else if (q === '`' && line.startsWith('${', i)) {
+        const [code, end] = scan(i + 2, true);
+        if (end < 0) return -1;
+        keep.push(`\${${code}}`);
+        i = end;
+      } else i++;
+    }
+    return -1;
+  };
+  /** Copy code from `i`; with `nested`, up to the `}` that ends a `${`. Returns the code and the index after it (-1: not closed). */
+  const scan = (i: number, nested: boolean): [string, number] => {
+    let out = '';
+    let depth = 0;
+    while (i < line.length) {
+      const c = line[i] ?? '';
+      if (nested && c === '}' && depth-- === 0) return [out, i + 1];
+      if (nested && c === '{') depth++;
+      if (py ? c === '#' : line.startsWith('//', i)) {
+        out += line.slice(i);
+        break;
+      }
+      let end = -1;
+      let text = '';
+      if (!py && line.startsWith('/*', i)) {
+        const close = line.indexOf('*/', i + 2);
+        end = close < 0 ? line.length : close + 2;
+        text = line.slice(i, end);
+      } else if (!py && c === '/' && /(^|[(,=:[!&|?{};]|\breturn)\s*$/.test(line.slice(0, i))) {
+        const m = /^\/(\\.|\[(\\.|[^\]\\])*\]|[^/\\[])+\//.exec(line.slice(i));
+        if (m) {
+          end = i + m[0].length;
+          text = m[0];
+        }
+      } else if (c === '"' || (c === '`' && !py) || (c === "'" && (py || !/\w/.test(line[i - 1] ?? '')))) {
+        // an apostrophe after a letter is JSX or plain text (`don't`), not a string
+        const keep: string[] = [];
+        end = closing(i + 1, c, keep);
+        if (end < 0 && nested) return [out, -1]; // the outer literal is not closed either; no second try per level
+        text = c + keep.join('') + c;
+      }
+      out += end < 0 ? c : text;
+      i = end < 0 ? i + 1 : end;
+    }
+    return [out, nested ? -1 : i];
+  };
+  return scan(0, false)[0];
+}
+
 const residue = (rule: string, where: string, actual: string, expected: string, fix: string): Finding => ({
   pass: 'residue',
   rule,
@@ -282,15 +370,28 @@ const residue = (rule: string, where: string, actual: string, expected: string, 
   fix,
 });
 
-/** Residue in added lines (ADR 0007 G4). Reports, never blocks. `unreferenced` — new files nothing refers to (found by the caller). */
-export function findResidue(files: FileDiff[], unreferenced: string[] = []): Finding[] {
+/** Files with added console output that would be reported: the caller reads their content and names the console programs. */
+export function printingFiles(files: FileDiff[]): string[] {
+  return files
+    .filter((f) => !f.binary && f.status !== 'deleted' && !isDoc(f.path) && !isTest(f.path) && !isScript(f.path))
+    .filter((f) => f.added.some((l) => isPrint(blankStrings(l.text, PY.test(f.path)), PY.test(f.path))))
+    .map((f) => f.path);
+}
+
+/**
+ * Residue in added lines (ADR 0007 G4). Reports, never blocks. The caller finds the facts a diff does not hold:
+ * `unreferenced` — new files nothing refers to; `consolePrograms` — files whose job is console output.
+ */
+export function findResidue(files: FileDiff[], unreferenced: string[] = [], consolePrograms: string[] = []): Finding[] {
   const out: Finding[] = [];
+  const printing = new Set(printingFiles(files).filter((p) => !consolePrograms.includes(p)));
   for (const f of files) {
     if (f.binary || f.status === 'deleted') continue;
     const doc = isDoc(f.path);
     const test = isTest(f.path);
-    const script = isScript(f.path);
-    const py = /\.py$/i.test(f.path);
+    const py = PY.test(f.path);
+    let print: Finding | undefined;
+    let prints = 0;
     let run: DiffLine[] = [];
     const flushRun = () => {
       if (run.length >= 3 && run.filter((l) => CODE_LIKE.test(l.text.replace(LINE_COMMENT, ''))).length >= 2) {
@@ -304,12 +405,17 @@ export function findResidue(files: FileDiff[], unreferenced: string[] = []): Fin
       const t = l.text;
       if (/^(<{7}|={7}|>{7})( |$)/.test(t)) out.push(residue('conflict-marker', where, 'merge conflict marker', 'resolved file', 'resolve the conflict and remove the marker'));
       if (doc) continue;
-      if (!test && !script) {
-        if (/\bconsole\.(log|debug|trace)\(/.test(t)) out.push(residue('debug-print', where, 'console output added', 'no debug output', 'remove it or use the project logger'));
-        if (py && /^\s*print\(/.test(t)) out.push(residue('debug-print', where, 'print() added', 'no debug output', 'remove it or use logging'));
+      const code = blankStrings(t, py);
+      if (printing.has(f.path) && isPrint(code, py)) {
+        // one finding per file: the first line and the count
+        prints++;
+        if (!print) {
+          print = residue('debug-print', where, py ? 'print() added' : 'console output added', 'no debug output', py ? 'remove it or use logging' : 'remove it or use the project logger');
+          out.push(print);
+        } else print.actual = `${py ? 'print()' : 'console output'} added on ${prints} lines, the first one here`;
       }
-      if (/^\s*debugger;?\s*$|\bpdb\.set_trace\(|^\s*breakpoint\(\)|binding\.pry\b|\bvar_dump\(|\bdd\(/.test(t)) out.push(residue('debugger', where, 'debugger statement added', 'no debugger statements', 'remove it'));
-      if (test && /\b(it|test|describe)\.only\(|\b(fit|fdescribe)\(/.test(t)) out.push(residue('focused-test', where, 'focused test (.only)', 'the whole suite runs', 'remove .only'));
+      if (/^\s*debugger;?\s*$|\bpdb\.set_trace\(|^\s*breakpoint\(\)|binding\.pry\b|\bvar_dump\(|\bdd\(/.test(code)) out.push(residue('debugger', where, 'debugger statement added', 'no debugger statements', 'remove it'));
+      if (test && /\b(it|test|describe)\.only\(|\b(fit|fdescribe)\(/.test(code)) out.push(residue('focused-test', where, 'focused test (.only)', 'the whole suite runs', 'remove .only'));
       if (/\b(TODO|FIXME|XXX|HACK)\b/.test(t) && COMMENT.test(t) && !TICKET.test(t)) out.push(residue('todo-without-ticket', where, 'TODO without a ticket', 'a ticket or no TODO', 'add the ticket id or do it now'));
       if (LINE_COMMENT.test(t) && l.n === prev + 1) run.push(l);
       else {
@@ -324,6 +430,32 @@ export function findResidue(files: FileDiff[], unreferenced: string[] = []): Fin
   return out;
 }
 
+/**
+ * What makes a residue finding the same one in a later round: the rule and the place. `debug-print` is one finding
+ * per file, so its line does not count.
+ */
+export function residueKey(rule: string, where: string): string {
+  return `${rule}@${rule === 'debug-print' ? where.replace(/:\d+$/, '') : where}`;
+}
+
+/** Where `path:line` (or `path`) of the old side is after the diff `files`; a removed line keeps its old place. */
+export function movedWhere(where: string, files: FileDiff[]): string {
+  const m = /^(.+?):(\d+)$/.exec(where);
+  const p = m?.[1] ?? where;
+  const f = files.find((d) => (d.oldPath ?? d.path) === p);
+  if (!f) return where;
+  if (!m) return f.path;
+  const old = Number(m[2]);
+  if (f.removed.some((l) => l.n === old)) return `${f.path}:${old}`;
+  // the lines that stayed keep their order: count them, then step over the added ones
+  let n = old - f.removed.filter((l) => l.n < old).length;
+  for (const l of f.added) if (l.n <= n) n++;
+  return `${f.path}:${n}`;
+}
+
+/** Folders whose files a framework loads by itself: Django and most migration tools, Rails, Alembic. */
+const LOADED_BY_FOLDER = /(^|\/)(migrations|migrate|alembic\/versions)\//;
+
 /** New source files the residue check should look up (callers search the repo for each stem). */
 export function newSourceFiles(files: FileDiff[]): string[] {
   return files
@@ -331,7 +463,8 @@ export function newSourceFiles(files: FileDiff[]): string[] {
     .map((f) => f.path)
     .filter((p) => /\.(ts|tsx|js|jsx|mjs|cjs|vue|svelte|py|rb|go|rs|php|cs|java|kt|swift|scss|css|less)$/i.test(p))
     .filter((p) => !/^(index|main|app|server|mod|__init__|setup|manage|program|startup)\.[a-z]+$/i.test(base(p)))
-    .filter((p) => !/\.(config|conf)\.[a-z]+$/i.test(base(p)));
+    .filter((p) => !/\.(config|conf)\.[a-z]+$/i.test(base(p)))
+    .filter((p) => !LOADED_BY_FOLDER.test(lower(p)));
 }
 
 // ---------- passes ----------
@@ -362,9 +495,9 @@ export function choosePasses(files: FileLevel[], opts: PlanOptions = {}): PassCh
   ];
 }
 
-export function planDiff(diffText: string, opts: PlanOptions & { unreferenced?: string[] } = {}): DiffPlan {
+export function planDiff(diffText: string, opts: PlanOptions & { unreferenced?: string[]; consolePrograms?: string[] } = {}): DiffPlan {
   const parsed = parseDiff(diffText);
   const files = parsed.map(levelOf);
   const level = files.reduce<Level>((m, f) => (f.level > m ? f.level : m), 0);
-  return { level, files, passes: choosePasses(files, opts), residue: findResidue(parsed, opts.unreferenced) };
+  return { level, files, passes: choosePasses(files, opts), residue: findResidue(parsed, opts.unreferenced, opts.consolePrograms) };
 }
