@@ -9,9 +9,10 @@ import { herdrTerminal } from '../shared/hook-runtime.ts';
 import { MANAGED_KEYS } from '../shared/managed-settings.ts';
 import { dataDir } from '../shared/project-registry.ts';
 import { isWorker, terminalInfo, type TerminalInfo } from './herdr.ts';
+import { commitFolders } from './folders.ts';
 import { checkCommit, parseGitCommit } from './review-gate.ts';
 import { comparable, isHandoffPath, isInside, norm, normFor, pathContext, resolvePath, samePath, scratchDirs, secretKind, type PathContext } from './paths.ts';
-import { allCommands, allRawSegments, allScripts, commandWords, onlyNames, pathCandidates, programName, redirectTargets, splitRedirects, splitSegments, stripHeredocs } from './shell.ts';
+import { allCommands, allRawSegments, allScripts, commandWords, isSpacedPath, onlyNames, pathCandidates, programName, redirectTargets, splitRedirects, splitSegments, stripHeredocs } from './shell.ts';
 
 export interface Call {
   tool: string;
@@ -94,7 +95,7 @@ export const secretsBash: Rule = (call) => {
   const script = String(call.input.command);
   for (const words of bashCommands(call)) {
     for (const w of onlyNames(words, script) ? splitRedirects(words).targets : pathCandidates(words)) {
-      if (/\s/.test(w)) continue; // a message or a pattern with spaces, not a path
+      if (/\s/.test(w) && !isSpacedPath(w, words)) continue; // text that mentions a file, not a path
       const kind = secretKind(resolvePath(w, call.ctx), call.ctx);
       if (kind) return { rule: 'secrets-bash', reason: `secrets-bash: the command touches ${a(kind)} (${programName(words[0])}). ${ASK_ME}` };
     }
@@ -548,19 +549,23 @@ export const agentInHerdr: Rule = (call) => {
 
 export const reviewGate: Rule = (call) => {
   if (call.tool !== 'Bash' || !call.config.review.gate) return null;
-  for (const words of bashCommands(call)) {
-    const commit = parseGitCommit(words, call.cwd);
-    if (!commit) continue;
-    let r: ReturnType<typeof checkCommit>;
-    try {
-      r = checkCommit(commit, call.cwd, call.env); // loads the review code on demand
-    } catch (e) {
-      return { degrade: `review-gate: internal error (${e instanceof Error ? e.name : 'unknown'})` };
+  if (!bashCommands(call).some((words) => parseGitCommit(words, call.cwd))) return null; // folders are followed only for a commit
+  let degraded: RuleResult = null;
+  try {
+    for (const { words, dirs } of commitFolders(String(call.input.command), call.cwd, call.ctx.home, call.env)) {
+      for (const dir of dirs) {
+        const commit = parseGitCommit(words, dir);
+        if (!commit) break;
+        const r = checkCommit(commit, dir, call.env); // loads the review code on demand
+        if (!r) continue;
+        if ('deny' in r) return { rule: 'review-gate', reason: r.deny };
+        degraded = r;
+      }
     }
-    if (!r) continue;
-    return 'deny' in r ? { rule: 'review-gate', reason: r.deny } : r;
+  } catch (e) {
+    return { degrade: `review-gate: internal error (${e instanceof Error ? e.name : 'unknown'})` };
   }
-  return null;
+  return degraded;
 };
 
 /** In order; the first denial wins. */

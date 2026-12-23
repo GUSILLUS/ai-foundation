@@ -38,9 +38,20 @@ export function stripHeredocs(cmd: string): string {
 /** A word an operator may continue: empty, a descriptor (`2>`), `&>` or the operator itself (`>>`). */
 const REDIRECT_PREFIX = /^(\d*|&)[<>]*&?$/;
 
+/** A segment's words, the operator after it, or the start or end of a subshell or command substitution. */
+export type ShellToken = { words: string[]; cut?: boolean } | { op: '&&' | '||' | '|' | '&' | ';' | '\n' } | { paren: 'open' | 'close'; sub?: 'quoted' | 'bare' };
+
 /** Words of each segment, quotes removed. */
 export function splitSegments(cmd: string): string[][] {
-  const segments: string[][] = [];
+  return scanShell(cmd).flatMap((t) => ('words' in t ? [t.words] : []));
+}
+
+/** The segments with what stands between them. `cut`: a `$(…)` or backtick ends the segment, so its last word is incomplete. */
+export function scanShell(cmd: string): ShellToken[] {
+  const tokens: ShellToken[] = [];
+  let backtick = false;
+  /** For each `(` still open: whether it is a `$(`. */
+  const substitutions: boolean[] = [];
   let words: string[] = [];
   let word = '';
   let inWord = false;
@@ -49,9 +60,9 @@ export function splitSegments(cmd: string): string[][] {
     word = '';
     inWord = false;
   };
-  const endSegment = () => {
+  const endSegment = (cut = false) => {
     endWord();
-    if (words.length) segments.push(words);
+    if (words.length) tokens.push(cut ? { words, cut } : { words });
     words = [];
   };
   let i = 0;
@@ -76,7 +87,7 @@ export function splitSegments(cmd: string): string[][] {
         if (cmd[i] === '$' && cmd[i + 1] === '(') {
           // command substitution inside double quotes: its words form their own segment
           const end = matchParen(cmd, i + 1);
-          segments.push(...splitSegments(cmd.slice(i + 2, end)));
+          tokens.push({ paren: 'open', sub: 'quoted' }, ...scanShell(cmd.slice(i + 2, end)), { paren: 'close', sub: 'quoted' });
           word += '$(…)';
           i = end + 1;
           continue;
@@ -98,7 +109,9 @@ export function splitSegments(cmd: string): string[][] {
       continue;
     }
     if (c === '$' && cmd[i + 1] === '(') {
-      endSegment();
+      endSegment(true);
+      tokens.push({ paren: 'open', sub: 'bare' });
+      substitutions.push(true);
       i += 2;
       continue;
     }
@@ -111,7 +124,27 @@ export function splitSegments(cmd: string): string[][] {
         i++;
         continue;
       }
-      endSegment();
+      if (c === '(' || c === ')') {
+        endSegment();
+        if (c === '(') {
+          tokens.push({ paren: 'open' });
+          substitutions.push(false);
+        } else tokens.push(substitutions.pop() ? { paren: 'close', sub: 'bare' } : { paren: 'close' });
+      } else if (c === '`') {
+        endSegment(!backtick);
+        tokens.push({ paren: backtick ? 'close' : 'open', sub: 'bare' });
+        backtick = !backtick;
+      } else {
+        endSegment();
+        const two = cmd.slice(i, i + 2);
+        if ((two === '&&' && cmd[i + 2] !== '>') || two === '||') {
+          tokens.push({ op: two });
+          i++;
+        } else if (two === '|&') {
+          tokens.push({ op: '|' });
+          i++;
+        } else tokens.push({ op: c as ';' | '|' | '&' | '\n' });
+      }
       i++;
       continue;
     }
@@ -132,7 +165,7 @@ export function splitSegments(cmd: string): string[][] {
     i++;
   }
   endSegment();
-  return segments;
+  return tokens;
 }
 
 function matchParen(s: string, open: number): number {
@@ -144,10 +177,10 @@ function matchParen(s: string, open: number): number {
   return s.length;
 }
 
-const KEYWORDS = new Set(['if', 'then', 'else', 'elif', 'fi', 'do', 'done', 'while', 'until', 'for', 'in', '!', '{', '}', 'case', 'esac', 'function']);
+export const KEYWORDS = new Set(['if', 'then', 'else', 'elif', 'fi', 'do', 'done', 'while', 'until', 'for', 'in', '!', '{', '}', 'case', 'esac', 'function']);
 /** Programs that run their arguments as the actual command. Options of their own are skipped. */
 const WRAPPERS = new Set(['sudo', 'env', 'timeout', 'time', 'nice', 'nohup', 'stdbuf', 'command', 'builtin', 'exec', 'xargs', 'noglob', 'doas']);
-const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
+export const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
 /** Wrapper options that take a separate value: `sudo -u <user>`, `timeout -s <signal>`. */
 const WRAPPER_VALUE_FLAGS: Record<string, Set<string>> = {
   sudo: new Set(['-u', '-g', '-C', '-D', '-h', '-p', '-r', '-t', '-U', '--user', '--group', '--chdir', '--prompt']),
@@ -450,6 +483,47 @@ export function pathCandidates(words: string[]): string[] {
 }
 
 const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh', 'fish']);
+
+/** Programs whose arguments are files: any candidate of theirs is a path, with spaces or not. */
+const FILE_READERS = new Set([
+  'cat', 'tac', 'nl', 'head', 'tail', 'less', 'more', 'bat', 'batcat', 'source', '.', 'cp', 'mv', 'ln', 'install', 'scp', 'rsync', 'tar', 'zip', 'gzip',
+  'base32', 'base64', 'xxd', 'od', 'hexdump', 'strings', 'wc', 'sort', 'uniq', 'cut', 'paste', 'diff', 'cmp', 'sed', 'awk', 'gawk', 'vi', 'vim', 'nano', 'code',
+  'grep', 'egrep', 'fgrep', 'rg', 'ag',
+]);
+const GIT_FILE_COMMANDS = new Set(['add', 'blame', 'cat-file', 'checkout', 'diff', 'grep', 'hash-object', 'mv', 'restore', 'rm', 'show']);
+/** Options whose value is prose: a message, a title, a prompt. */
+const TEXT_FLAGS = new Set(['-m', '--message', '--body', '--title', '--subject', '--description', '--notes', '--comment', '--task', '--prompt', '--format', '--pretty']);
+/** A word that begins like a path: `/x`, `~/x`, `./x`, `$HOME/x`, `C:/x`, curl's `@/x`. */
+const ANCHORED = /^@?([\\/]|~[\\/]|\.\.?[\\/]|\$\{?HOME\}?[\\/]|[A-Za-z]:[\\/])/;
+
+/**
+ * Whether a candidate with spaces is a path and not text that mentions one. A redirection target or an argument of
+ * a file-reading program is a path; any other program's argument only if it begins like one. The value of a text
+ * option, a `sed` / `awk` script, inline code (`-e`, `-c`) and a nested shell script never are.
+ */
+export function isSpacedPath(word: string, words: string[]): boolean {
+  if (/[\r\n]/.test(word)) return false;
+  // `<<< text` is input, not a file
+  const here = words.map((w, i) => (/^\d*<<<$/.test(words[i - 1] ?? '') ? i : /^\d*<<<./.test(w) ? i : -1)).filter((i) => i >= 0);
+  if (here.some((i) => words[i]!.replace(/^\d*<<</, '') === word) && !words.some((w, i) => !here.includes(i) && (w === word || w.endsWith(`=${word}`)))) return false;
+  if (splitRedirects(words).targets.includes(word)) return true;
+  if (nestedScript(words) === word || programName(words[0]) === 'eval') return false; // its commands are checked on their own
+  const rtk = programName(words[0]) === 'rtk';
+  const cmd = rtk ? words.slice(1) : words;
+  const prog = programName(cmd[0]);
+  const at = cmd.findIndex((w, i) => i > 0 && (w === word || w.endsWith(`=${word}`)));
+  if (at > 0) {
+    const flag = cmd[at] === word ? cmd[at - 1]! : cmd[at]!.slice(0, -word.length - 1);
+    if (TEXT_FLAGS.has(flag) || (prog === 'git' && /^-[A-Za-z]*m$/.test(flag))) return false;
+    if (/^(sed|g?awk)$/.test(prog)) {
+      const given = cmd.some((w) => /^-[A-Za-z]*[ef]$/.test(w) || w === '--expression' || w === '--file');
+      if (flag === '-e' || flag === '--expression' || (!given && at === cmd.findIndex((w, i) => i > 0 && !w.startsWith('-')))) return false;
+    }
+    if (/^(node|deno|bun|python3?|ruby|perl|php)$/.test(prog) && /^(-[ecpr]|--eval|--print)$/.test(flag)) return false;
+  }
+  if (prog === 'git') return GIT_FILE_COMMANDS.has(gitCommand(cmd).sub ?? '') || ANCHORED.test(word);
+  return FILE_READERS.has(prog) || (rtk && prog === 'read') || ANCHORED.test(word);
+}
 
 /**
  * The script a command runs as a string, if any: `bash -c '<script>'` (also `-lc`, `-ec`), `eval <words>`.

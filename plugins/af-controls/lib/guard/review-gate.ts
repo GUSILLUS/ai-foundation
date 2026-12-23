@@ -27,14 +27,14 @@ const COMMIT_VALUE_LONG = new Set([
 const COMMIT_VALUE_SHORT = new Set(['m', 'F', 'c', 'C', 't']);
 
 /** `git -C <to>` from `from`. Under a Windows folder (a drive letter) Git Bash `/c/…` is `C:/…`. */
-function changeDir(from: string, to: string): string {
+export function changeDir(from: string, to: string): string {
   if (!/^[A-Za-z]:/.test(from)) return path.resolve(from, to);
   return path.win32.resolve(from, to.replace(/^\/([A-Za-z])(?=\/|$)/, (_, d: string) => `${d.toUpperCase()}:/`));
 }
 
 /** `git … commit …` → its options; anything else → null. */
 export function parseGitCommit(words: string[], cwd: string): GitCommit | null {
-  if (!words.length || programName(words[0] ?? '') !== 'git') return null;
+  if (!/^git(\.exe)?$/i.test(programName(words[0]))) return null;
   let i = 1;
   let dir: string | undefined;
   while (i < words.length && (words[i] ?? '').startsWith('-')) {
